@@ -475,6 +475,8 @@ bash .github/scripts/test-dup-attribution.sh
 python3 .github/scripts/validate-wiring.py   # manifests, hooks, links, skills table, 60-line skills
 ```
 
+Working in this repo: `.claude/settings.json` excludes the nested `plugins/coding-pipeline/CLAUDE.md`, so the installed copy is the one that loads. Verified on Claude Code 2.1.333: the nested plugin CLAUDE.md is not loaded.
+
 `validate-wiring.py` exists because nearly every capability is one file pointing at another, and
 nothing executes those links at authoring time. It also enforces that the six pipeline skills are model-invocable,
 every other skill is manual, every skill is at most 60 lines, and no skill invokes another.

@@ -1,5 +1,25 @@
 # Changelog
 
+## [Unreleased]
+
+Lean guides: the devkit measures what its guides cost and what they buy, and the guides are held to a token budget.
+
+### Added
+
+- **Guide benchmark (`plugins/coding-pipeline/scripts/bench.py`, maintainer tool).** A/B runs of the devkit's own guides on isolated arms with hidden `check.py` tasks. `--selftest` and `--plan` make no API call; a live run needs `--max-total-usd` and refuses when the worst-case cost exceeds it. Checkout only: it refuses to run from a flat install and is not staged there.
+- **Symbol index (`scripts/symbol-index.py`).** Prints the top-level names per directory, shared-looking directories first, within a character budget. `/map` and plan-review PR1 use it to find reusable code before a new symbol is planned. It is staged by `install-global.sh`.
+- **Order of options (CD9).** Before a hand-rolled line, the order is: reuse from the repo, then stdlib or platform, then an installed dependency, then one readable line, then minimum code.
+- **`Not checked:` line.** Coder handoffs and `CODER DONE` and review reports name what was not verified.
+- **Recorded shortcuts.** A `shortcut: <limit>, <upgrade trigger>` comment is a recorded decision, exempt from the session-state marker rule (PE15), and `scripts/verify/debt-ledger.sh` lists them.
+- **Guide budgets (`## Guide budgets` in `references/thresholds.md`).** `estimate-run.py --guides --check` fails CI when a guide grows past its own token budget. A graph file without a row is unmeasured, never a pass.
+- **`/retro` growth cap.** A guide edit shows its token delta, a CLAUDE.md addition must remove or move at least as many tokens, and a Prune category (or `Prune: nothing found`) is required. The guide check runs after each applied edit and reverts it on failure.
+
+### Changed
+
+- **Slimmer `CLAUDE.md`.** Content that a check or a reference already states is removed or pointed at. `coder.md` no longer restates the Security Defaults.
+- **Context budget hook.** `context-budget.sh` reads the transcript on a stride rather than on every tool call.
+- **Repo `claudeMdExcludes`.** The nested `plugins/coding-pipeline/CLAUDE.md` is no longer loaded a second time when working in this repository.
+
 ## [3.5.0] — 2026-11-26
 
 `/improve-codebase-architecture` runs a modularity audit (cohesion, coupling and connascence, after *Fundamentals of Software Architecture*, ch. 3). The audit is folded into the existing report rather than added as a second skill, and its connascence vocabulary is a shared reference the code reviewer also uses (#40).

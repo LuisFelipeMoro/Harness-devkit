@@ -45,4 +45,4 @@ instruction at 60% and 80%, so the ceiling no longer depends on the model estima
 - **Handoff state lives in `PROGRESS.md` and the handoff doc — never in the code.** No `TODO`, no
   `FIXME`, no commented-out stub, no placeholder marking where the session stopped. A source file
   must not record that an agent ran out of context; that is what the Memory leg is for, and a
-  marker left behind is a finding (CD6) in the next review.
+  marker left behind is a finding (CD6) in the next review. Exempt: `shortcut: <limit>, <upgrade trigger>`, a recorded ceiling (a MINOR PE15 finding when the trigger is missing).

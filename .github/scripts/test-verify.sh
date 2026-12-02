@@ -163,9 +163,10 @@ test_claude_md_memory_bullet() {  # the Memory bullet names the entry heading an
     mem=$(grep -F -- '**Memory & Progress**' "$CM")
     case "$mem" in *'## [slug]'*) ;; *) return 1 ;; esac
     case "$mem" in *tasks.json*) ;; *) return 1 ;; esac
-    grep -F -- '`session-bootstrap.sh`' "$CM" | grep -qF -- 'Lessons' &&
-        grep -F -- '`delivery-gate.sh`' "$CM" | grep -qF -- 'devkit-break' &&
-        grep -qF -- 'pre:write:tasks-state' "$CM"
+    local sh="$ROOT/plugins/coding-pipeline/references/session-hooks.md"
+    grep -F -- '`session-bootstrap.sh`' "$sh" | grep -qF -- 'Lessons' &&
+        grep -F -- '`delivery-gate.sh`' "$sh" | grep -qF -- 'devkit-break' &&
+        grep -qF -- 'pre:write:tasks-state' "$sh"
 }
 test_claude_md_memory_bullet; rc=$?
 check "claude-md: Memory bullet names entry format and tasks.json" 0 "$rc"
@@ -1930,8 +1931,8 @@ for f in CLAUDE.md agents/coder.md agents/coder-backend.md agents/qa.md agents/s
 mk_guide "$W/guides/plugins/pr-workflow/skills/review-code/SKILL.md" 360
 out=$(python3 "$ER" --guides --root "$gr" 2>&1); rc=$?
 check "estimate-run --guides: always-on CLAUDE.md is counted per session" 0 "$rc" "$out" "| CLAUDE.md (every session) | 100 |"
-check "estimate-run --guides: a skill's total is its SKILL.md plus each dispatch's guides" 0 "$rc" "$out" "| /validate-code (full depth) | 100 | 2 | 200 | 300 |"
-check "estimate-run --guides: a dispatch's guides sum every file it loads" 0 "$rc" "$out" "| coder (core + backend overlay + one language file) | 300 |"
+check "estimate-run --guides: a skill's total is its SKILL.md plus each dispatch's guides" 0 "$rc" "$out" "| /validate-code (full depth) | 100 | 2 | 400 | 500 |"
+check "estimate-run --guides: a dispatch's guides sum every file it loads" 0 "$rc" "$out" "| coder (core + backend overlay + one language file) | 400 |"
 python3 "$ER" --guides --root "$gr" --json > "$W/guides-before.json" 2>&1
 mk_guide "$gr/CLAUDE.md" 720
 out=$(python3 "$ER" --guides --root "$gr" --baseline "$W/guides-before.json" 2>&1); rc=$?
@@ -1947,9 +1948,81 @@ for f in agents/coder.md agents/coder-backend.md agents/qa.md agents/stress.md a
          skills/map/references/map-procedure.md skills/planning/SKILL.md skills/code/SKILL.md \
          skills/validate-code/SKILL.md skills/bugfix/SKILL.md skills/review-code/SKILL.md; do mk_guide "$fl/$f" 360; done
 out=$(python3 "$ER" --guides --root "$fl/devkit" 2>&1); rc=$?
-check "estimate-run --guides: resolves a flat install's layout" 0 "$rc" "$out" "| /review-code | 100 | 1 | 200 | 300 |"
+check "estimate-run --guides: resolves a flat install's layout" 0 "$rc" "$out" "| /review-code | 100 | 1 | 300 | 400 |"
 out=$(python3 "$ER" --guides 2>&1); rc=$?
 check "estimate-run --guides: every guide in the real dispatch graph exists" 0 "$rc" "$out" "| CLAUDE.md (every session) |"
+
+# ── estimate-run.py --guides --check: each guide judged on its own size against its budget ──
+# CI's growth gate. A guide that grows past its row fails; a row that is missing, or a table
+# that is absent, reads as UNMEASURED (exit 2) — never as a pass. Fixtures hold every graph
+# file, empty except the ones a case sizes, so only the named file moves the number.
+GCK="$W/gcheck/plugins/coding-pipeline"
+GCK_GRAPH="CLAUDE.md agents/coder.md agents/coder-backend.md agents/qa.md agents/stress.md agents/reviewer.md agents/plan-reviewer.md agents/bug-investigator.md references/languages/go.md skills/map/references/map-procedure.md skills/planning/SKILL.md skills/code/SKILL.md skills/validate-code/SKILL.md skills/bugfix/SKILL.md"
+mk_gck() {  # mk_gck <claude-chars> <coder-chars> — the whole graph, two files sized, the rest empty
+    local x
+    rm -rf "$W/gcheck"
+    for x in $GCK_GRAPH; do mk_guide "$GCK/$x" 0; done
+    mk_guide "$W/gcheck/plugins/pr-workflow/skills/review-code/SKILL.md" 0
+    mk_guide "$GCK/CLAUDE.md" "$1"
+    mk_guide "$GCK/agents/coder.md" "$2"
+}
+mk_budgets() {  # mk_budgets <file> <default> [<plugin/rel>=<budget>|omit ...] — a budget table over the graph
+    local f="$1" d="$2" x k pair val
+    shift 2
+    { printf '# Thresholds\n\n## Guide budgets\n\n| Guide | Budget (tokens) |\n|---|---:|\n'
+      for x in $GCK_GRAPH pr-workflow/skills/review-code/SKILL.md; do
+          case "$x" in pr-workflow/*) k="$x" ;; *) k="coding-pipeline/$x" ;; esac
+          val="$d"
+          for pair in "$@"; do
+              [ "${pair%%=*}" = "$k" ] && val="${pair#*=}"
+          done
+          [ "$val" = omit ] || printf '| %s | %s |\n' "$k" "$val"
+      done; } > "$f"
+}
+GCKB="$W/gcheck-budgets"
+mkdir -p "$GCKB"
+mk_gck 360 360
+out=$(python3 "$ER" --guides --root "$GCK" 2>&1); rc=$?
+check "estimate-run: dispatch totals include CLAUDE.md" 0 "$rc" "$out" "| coder (core + backend overlay + one language file) | 200 |"
+mk_gck 360 360; mk_budgets "$GCKB/ok.md" 1000
+out=$(python3 "$ER" --guides --check --root "$GCK" --budgets "$GCKB/ok.md" 2>&1); rc=$?
+check "estimate-run: check passes within budget" 0 "$rc" "$out" "GUIDES: within budget (15 guides)"
+# One check covers the over-budget path: the named file fails with exit 1, and a file within its row stays silent.
+mk_gck 360 720; mk_budgets "$GCKB/tight.md" 1000 coding-pipeline/agents/coder.md=100
+out=$(python3 "$ER" --guides --check --root "$GCK" --budgets "$GCKB/tight.md" 2>&1); rc=$?
+bad=0
+[ "$rc" = 1 ] || bad=1
+case "$out" in *"GUIDES: OVER BUDGET — coding-pipeline/agents/coder.md 200 > 100"*) ;; *) bad=1 ;; esac
+case "$out" in *"CLAUDE.md 100 >"*) bad=1 ;; esac
+check "estimate-run: check fails over budget" 0 "$bad"
+mk_gck 3600 360; mk_budgets "$GCKB/own.md" 1100 coding-pipeline/agents/coder.md=150
+out=$(python3 "$ER" --guides --check --root "$GCK" --budgets "$GCKB/own.md" 2>&1); rc=$?
+check "estimate-run: check judges own file size, not dispatch total" 0 "$rc" "$out" "GUIDES: within budget"
+mk_gck 360 360; mk_budgets "$GCKB/noqa.md" 1000 coding-pipeline/agents/qa.md=omit
+out=$(python3 "$ER" --guides --check --root "$GCK" --budgets "$GCKB/noqa.md" 2>&1); rc=$?
+check "estimate-run: graph file without budget is unmeasured" 2 "$rc" "$out" "GUIDES: UNMEASURED — no budget for coding-pipeline/agents/qa.md"
+printf '# Thresholds\n\n## Limits\n\n| Thing | Limit |\n|---|---|\n' > "$GCKB/none.md"
+out=$(python3 "$ER" --guides --check --root "$GCK" --budgets "$GCKB/none.md" 2>&1); rc=$?
+check "estimate-run: check unmeasured without table" 2 "$rc" "$out" "GUIDES: UNMEASURED — no ## Guide budgets table in"
+# real tree within budget — the shipped guides against the shipped table; CI's growth gate on the real files.
+out=$(python3 "$ER" --guides --check --root "$ROOT/plugins/coding-pipeline" 2>&1); rc=$?
+check "estimate-run: real tree within budget" 0 "$rc" "$out" "GUIDES: within budget"
+# retro: budget rule and prune category — /retro may not grow a guide past its row, and must
+# either propose a Prune candidate or say what it checked for none.
+RETRO="$ROOT/plugins/devtools/skills/retro/SKILL.md"
+rb=0
+grep -qF -- '--guides --check' "$RETRO" || rb=1
+grep -qF -- '--baseline' "$RETRO" || rb=1
+grep -qw -- 'Prune' "$RETRO" || rb=1
+grep -qw -- 'net' "$RETRO" || rb=1
+check "retro: budget rule and prune category" 0 "$rb"
+# thresholds: guide budgets table — the table holds a row for each file /retro edits outside the graph.
+TH="$ROOT/plugins/coding-pipeline/references/thresholds.md"
+tb=0
+for g in 'coding-pipeline/agents/coder-frontend.md' 'coding-pipeline/skills/map/SKILL.md' 'devtools/skills/retro/SKILL.md'; do
+    grep -qF -- "| $g |" "$TH" || tb=1
+done
+check "thresholds: guide budgets table" 0 "$tb"
 
 # ── harness-metrics.py: the five Harness health signals, counted where they can be ──
 # A diagnostic a human reads quarterly, never a gate. What matters here is that a count
@@ -2104,10 +2177,10 @@ check "new-file discipline: change-discipline title names rule 11" 0 0 "$out" "r
 
 out=$(cat "$RVW")
 check "new-file discipline: reviewer mirrors CD8 as MAJOR" 0 0 "$out" "citing both paths (MAJOR)"
-check "new-file discipline: reviewer puts CD8 on the Standards axis" 0 0 "$out" "CD2 / CD4 / CD5 / CD6 / CD8"
+check "new-file discipline: reviewer puts CD8 on the Standards axis" 0 0 "$out" "CD2 / CD4 / CD5 / CD6 / CD8 / CD9"
 out=$(cat "$RCK")
 check "new-file discipline: checklist mirrors CD8 as HIGH" 0 0 "$out" "cite both paths → HIGH"
-check "new-file discipline: checklist puts CD8 on the Standards axis" 0 0 "$out" "CD2/CD4/CD5/CD6/CD8"
+check "new-file discipline: checklist puts CD8 on the Standards axis" 0 0 "$out" "CD2/CD4/CD5/CD6/CD8/CD9"
 out=$(cat "$ROOT/plugins/pr-workflow/skills/review-code/references/diff-verdict-and-rules.md")
 check "new-file discipline: diff verdict lists CD8 as MAJOR" 0 0 "$out" "could hold (CD8) are MAJOR"
 
@@ -2118,8 +2191,8 @@ grep -q 'PR1–PR10' "$STD"; rc=$?
 check "new-file discipline: CLAUDE.md no longer says PR1–PR10" 1 "$rc"
 grep -rlq 'CD1–CD7' "$ROOT/plugins"; rc=$?
 check "new-file discipline: no guide still says CD1–CD7" 1 "$rc"
-n=$(grep -r --include='*.md' 'CD1–CD8' "$ROOT/plugins" | wc -l | tr -d ' ')
-check "new-file discipline: guides state CD1–CD8 at all 5 mentions" 5 "$n"
+n=$(grep -r --include='*.md' 'CD1–CD9' "$ROOT/plugins" | wc -l | tr -d ' ')
+check "new-file discipline: guides state CD1–CD9 at all 5 mentions" 5 "$n"
 
 latest=$(grep -m1 -oE '^## \[[0-9.]+\]' "$ROOT/CHANGELOG.md" | tr -d '#[] ')
 rc=0
@@ -2131,6 +2204,39 @@ out=$(cat "$ROOT/README.md")
 check "new-file discipline: README states the rule" 0 0 "$out" "**New files are justified.**"
 out=$(awk '/^## \[3\.1\.0\]/{f=1;next} /^## \[/{f=0} f' "$ROOT/CHANGELOG.md")
 check "new-file discipline: CHANGELOG 3.1.0 names CD8" 0 0 "$out" "CD8"
+
+# ── CD9, order of options, Not checked line, BUGFIX wording ──
+CODER="$ROOT/plugins/coding-pipeline/agents/coder.md"
+CLM="$ROOT/plugins/coding-pipeline/CLAUDE.md"
+VOF="$ROOT/plugins/coding-pipeline/references/validation-output-format.md"
+ROF="$ROOT/plugins/pr-workflow/skills/review-code/references/output-format.md"
+QGR="$ROOT/plugins/coding-pipeline/references/quality-gate-reference.md"
+PRV="$ROOT/plugins/coding-pipeline/agents/plan-reviewer.md"
+DVR="$ROOT/plugins/pr-workflow/skills/review-code/references/diff-verdict-and-rules.md"
+rc=0
+for f in "$CDF" "$RVW" "$RCK" "$DVR" "$PRV"; do grep -q 'CD9' "$f" || rc=1; done
+grep -q 'CD2 / CD4 / CD5 / CD6 / CD8 / CD9' "$RVW" || rc=1
+grep -q 'CD2/CD4/CD5/CD6/CD8/CD9' "$RCK" || rc=1
+if grep -rlq 'CD1–CD8' "$ROOT/plugins"; then rc=1; fi
+check "change-discipline: CD9 row present everywhere" 0 "$rc"
+
+rc=0
+for f in "$CODER" "$CLM"; do grep -q 'stdlib.*installed dependency' "$f" || rc=1; done
+check "order-of-options: coder and rule 2" 0 "$rc"
+
+rc=0
+[ "$(grep -c 'Not checked:' "$CODER")" = 3 ] || rc=1
+for f in "$VOF" "$ROF"; do
+    nc=$(grep -n 'Not checked:' "$f" | head -1 | cut -d: -f1)
+    sn=$(grep -n 'sentinel' "$f" | tail -1 | cut -d: -f1)
+    [ -n "$nc" ] && [ -n "$sn" ] && [ "$nc" -lt "$sn" ] || rc=1
+done
+check "not-checked: coder blocks and reports" 0 "$rc"
+
+rc=0
+grep -q 'BUGFIX COMPLETE' "$QGR" || rc=1
+if grep -q 'CODER DONE — BUGFIX' "$QGR"; then rc=1; fi
+check "bugfix signal wording consistent" 0 "$rc"
 
 # ── checkpoint-m.sh: a new Go test file names the source file it tests ──────
 cat > "$W/tfn-spec.md" <<'MD'
@@ -4996,6 +5102,615 @@ check "arch skill: rank step cites the impact table" 0 "$bad"
 bad=0
 grep -e '^   - ' "$F_SK" | grep -qF 'never quoted' || bad=1
 check "arch skill: credential rule is its own verify bullet" 0 "$bad"
+
+# ── headless: extra claude flags reach build_argv (bench arms, T2, AC3) ──
+# The default argv must stay byte-identical to the pre-change list, because drive stages depend on it.
+H_DIR="$ROOT/plugins/coding-pipeline/scripts"
+python3 -I - "$H_DIR" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1])
+import headless
+want = ["claude", "-p", "p", "--output-format", "json", "--model", "m",
+        "--max-budget-usd", "1.50", "--permission-mode", "acceptEdits",
+        "--add-dir", "/t", "--allowedTools", "Read"]
+sys.exit(0 if headless.build_argv("p", "m", 1.5, "/t", "Read", None) == want else 1)
+PY
+check "headless: build_argv default argv unchanged" 0 "$?"
+
+python3 -I - "$H_DIR" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1])
+import headless
+extra = ["--setting-sources", "project,local"]
+argv = headless.build_argv("p", "m", 1.5, "/t", "Read", None, extra_args=extra)
+sys.exit(0 if argv[-2:] == extra and argv[:2] == ["claude", "-p"] else 1)
+PY
+check "headless: build_argv appends extra_args last" 0 "$?"
+
+# ── bench: selftest, isolated check runner, malformed task, added lines (T4, AC4, AC9, SEC-1) ──
+BENCH="$ROOT/plugins/coding-pipeline/scripts/bench.py"
+SCRIPTS_DIR="$ROOT/plugins/coding-pipeline/scripts"
+bd="$W/bench"; mkdir -p "$bd"
+
+out=$(python3 -I "$BENCH" --selftest 2>&1); rc=$?
+check "bench: selftest passes good and fails bad" 0 "$rc" "$out" "BENCH: SELFTEST OK — 6 tasks"
+
+mk_bench_task() {  # mk_bench_task <plugin-root> <id> <check-body> — one-file seed/good/bad fixture
+    local root="$1" id="$2" body="$3" d
+    d="$root/bench/tasks/$id"
+    mkdir -p "$d/seed" "$d/good" "$d/bad" "$root/scripts"
+    cp "$BENCH" "$root/scripts/bench.py"; cp "$SCRIPTS_DIR/headless.py" "$root/scripts/headless.py"
+    printf '{"id": "%s", "prompt": "fixture"}\n' "$id" > "$d/task.json"
+    printf 'x = 1\n' > "$d/seed/app.py"
+    printf 'x = 2\n' > "$d/good/app.py"
+    printf 'x = 3\n' > "$d/bad/app.py"
+    printf '%s\n' "$body" > "$d/check.py"
+}
+
+r="$bd/cannot"; mk_bench_task "$r" always-pass 'import sys; sys.exit(0)'
+out=$(python3 -I "$r/scripts/bench.py" --selftest 2>&1); rc=$?
+check "bench: selftest names a check that cannot fail" 1 "$rc" "$out" "always-pass"
+
+r="$bd/malformed"; mkdir -p "$r/scripts" "$r/bench/tasks/broken"; cp "$BENCH" "$r/scripts/bench.py"; cp "$SCRIPTS_DIR/headless.py" "$r/scripts/headless.py"
+printf '{' > "$r/bench/tasks/broken/task.json"
+mk_bench_task "$r" healthy 'import sys; sys.exit(0 if "x = 2" in open("app.py").read() else 1)'
+out=$(python3 -I "$r/scripts/bench.py" --selftest 2>&1); rc=$?
+check "bench: malformed task is unmeasured" 2 "$rc" "$out" "BENCH: UNMEASURED — task"
+
+r="$bd/isolated"; mk_bench_task "$r" sleeper 'import time; time.sleep(120)'
+cat > "$bd/iso.py" <<'PY'
+import sys, time
+sys.path.insert(0, sys.argv[1])
+import bench
+root = sys.argv[2]
+task = bench.Task(id="sleeper", prompt="fixture", root=root)
+t0 = time.monotonic()
+passed = bench.run_check(task, root + "/seed")
+elapsed = time.monotonic() - t0
+print(f"passed={passed} elapsed={elapsed:.0f}")
+sys.exit(0 if passed is False and elapsed < 90 else 1)
+PY
+out=$(python3 -I "$bd/iso.py" "$r/scripts" "$r/bench/tasks/sleeper" 2>&1); rc=$?
+check "bench: check runs isolated with timeout" 0 "$rc" "$out" "passed=False"
+
+r="$bd/minenv"; mk_bench_task "$r" minenv 'x'
+realhome="$bd/realhome"; mkdir -p "$realhome"
+cat > "$r/bench/tasks/minenv/check.py" <<PY
+import os, sys
+ok = "ANTHROPIC_API_KEY" not in os.environ and "CLAUDE_CONFIG_DIR" not in os.environ
+ok = ok and os.environ.get("HOME") != "$realhome"
+sys.exit(0 if ok else 1)
+PY
+cat > "$bd/minenv.py" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1])
+import bench
+task = bench.Task(id="minenv", prompt="fixture", root=sys.argv[2])
+passed = bench.run_check(task, sys.argv[2] + "/seed")
+print(f"passed={passed}")
+sys.exit(0 if passed is True else 1)
+PY
+out=$(env ANTHROPIC_API_KEY=sk-test CLAUDE_CONFIG_DIR="$bd/cfg" HOME="$realhome" python3 -I "$bd/minenv.py" "$r/scripts" "$r/bench/tasks/minenv" 2>&1); rc=$?
+check "bench: check gets a minimal env" 0 "$rc" "$out" "passed=True"
+
+r="$bd/pgroup"; mk_bench_task "$r" pgroup 'x'
+cat > "$r/bench/tasks/pgroup/check.py" <<PY
+import subprocess, time
+grand = subprocess.Popen(["sleep", "120"])
+with open("$bd/grand.pid", "w", encoding="utf-8") as fh:
+    fh.write(str(grand.pid))
+import time
+time.sleep(120)
+PY
+cat > "$bd/pgroup.py" <<'PY'
+import os, signal, sys, time
+sys.path.insert(0, sys.argv[1])
+import bench
+task = bench.Task(id="pgroup", prompt="fixture", root=sys.argv[2])
+t0 = time.monotonic()
+passed = bench.run_check(task, sys.argv[2] + "/seed", timeout_s=5)  # wide margin: startup must not flake on a loaded machine
+elapsed = time.monotonic() - t0
+with open(sys.argv[3], encoding="utf-8") as fh:
+    pid = int(fh.read())
+alive = True
+deadline = time.monotonic() + 5  # reaping of an orphan by init is asynchronous
+while time.monotonic() < deadline:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        alive = False
+        break
+    time.sleep(0.1)
+try:
+    os.kill(pid, signal.SIGKILL)  # leaves no fixture process behind when the break is in place
+except ProcessLookupError:
+    pass
+print(f"passed={passed} elapsed={elapsed:.0f} alive={alive}")
+sys.exit(0 if passed is False and not alive and elapsed < 30 else 1)
+PY
+rm -f "$bd/grand.pid"
+out=$(python3 -I "$bd/pgroup.py" "$r/scripts" "$r/bench/tasks/pgroup" "$bd/grand.pid" 2>&1); rc=$?
+check "bench: timeout kills the check's process group" 0 "$rc" "$out" "alive=False"
+
+r="$bd/planted"; mk_bench_task "$r" planted 'import sys; sys.exit(0)'
+pw="$bd/planted-ws"; rm -rf "$pw"; cp -R "$r/bench/tasks/planted/seed" "$pw"
+head -c 1048576 /dev/zero | tr '\0' 'x' > "$bd/planted-target.txt"
+ln -s "$bd/planted-target.txt" "$pw/big.txt"; mkfifo "$pw/pipe.py"
+# Each bench call runs in its own interpreter under a hard timeout, so a stall is a FAIL result, never a hung suite.
+# The link targets a bounded 1 MB file: the unbounded case is the FIFO, which a break that reads it blocks on.
+cat > "$bd/planted.py" <<'PY'
+import subprocess, sys
+RUN = ("import sys; sys.path.insert(0, sys.argv[1]); import bench\n"
+       "task = bench.Task(id='planted', prompt='fixture', root=sys.argv[2])\n"
+       "print('passed=%s' % bench.run_check(task, sys.argv[3]))")
+ADDED = ("import sys; sys.path.insert(0, sys.argv[1]); import bench\n"
+         "print('added=%d' % bench.added_source_lines(sys.argv[2], sys.argv[3]))")
+
+def child(code, args):
+    try:
+        p = subprocess.run([sys.executable, "-I", "-c", code, *args],
+                           capture_output=True, text=True, timeout=10)
+    except subprocess.TimeoutExpired:
+        return "stalled"
+    return p.stdout.strip() if p.returncode == 0 else "error(rc=%d)" % p.returncode
+
+scripts, task_root, workspace, seed = sys.argv[1:5]
+run = child(RUN, [scripts, task_root, workspace])
+added = child(ADDED, [scripts, seed, workspace])
+print(f"{run} {added}")
+sys.exit(0 if run == "passed=True" and added == "added=0" else 1)
+PY
+out=$(python3 -I "$bd/planted.py" "$r/scripts" "$r/bench/tasks/planted" "$pw" "$r/bench/tasks/planted/seed" 2>&1); rc=$?
+check "bench: planted symlink or FIFO does not stall" 0 "$rc" "$out" "passed=True"
+
+r="$bd/mutate"; mk_bench_task "$r" mutate 'x'
+cat > "$r/bench/tasks/mutate/check.py" <<'PY'
+import os, sys
+for d in (os.getcwd(), sys.argv[1]):
+    with open(os.path.join(d, "marker.txt"), "w", encoding="utf-8") as fh:
+        fh.write("written\n")
+try:
+    import planted  # noqa: F401
+except ImportError:
+    sys.exit(0)
+sys.exit(3)
+PY
+printf 'MARK = 1\n' > "$r/bench/tasks/mutate/planted.py"
+mut="$bd/mutate-ws"; rm -rf "$mut"; cp -R "$r/bench/tasks/mutate/seed" "$mut"
+cat > "$bd/mutate.py" <<'PY'
+import hashlib, os, sys
+sys.path.insert(0, sys.argv[1])
+import bench
+
+def snapshot(path):
+    entries = []
+    for dirpath, dirnames, filenames in os.walk(path):
+        for name in dirnames + filenames:
+            full = os.path.join(dirpath, name)
+            rel = os.path.relpath(full, path)
+            if os.path.isfile(full) and not os.path.islink(full):
+                with open(full, "rb") as fh:
+                    entries.append((rel, hashlib.sha256(fh.read()).hexdigest()))
+            else:
+                entries.append((rel, "dir-or-link"))
+    return sorted(entries)
+
+task = bench.Task(id="mutate", prompt="fixture", root=sys.argv[2])
+before = snapshot(sys.argv[3])
+passed = bench.run_check(task, sys.argv[3])
+intact = snapshot(sys.argv[3]) == before
+print(f"passed={passed} intact={intact}")
+sys.exit(0 if passed is True and intact else 1)
+PY
+out=$(python3 -I "$bd/mutate.py" "$r/scripts" "$r/bench/tasks/mutate" "$mut" 2>&1); rc=$?
+check "bench: check cannot mutate the workspace or load planted modules" 0 "$rc" "$out" "passed=True intact=True"
+
+a="$bd/added"; mkdir -p "$a/seed"
+printf 'x = 1\n' > "$a/seed/app.py"
+printf 'def test_a():\n    pass\n' > "$a/seed/test_app.py"
+cp -R "$a/seed" "$a/ws"
+printf 'a = 1\nb = 2\nc = 3\n' >> "$a/ws/app.py"
+printf 't1 = 1\nt2 = 2\nt3 = 3\nt4 = 4\nt5 = 5\nt6 = 6\nt7 = 7\nt8 = 8\nt9 = 9\nt10 = 10\n' >> "$a/ws/test_app.py"
+cat > "$bd/added.py" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1])
+import bench
+n = bench.added_source_lines(sys.argv[2], sys.argv[3])
+print(f"added={n}")
+sys.exit(0 if n == 3 else 1)
+PY
+out=$(python3 -I "$bd/added.py" "$SCRIPTS_DIR" "$a/seed" "$a/ws" 2>&1); rc=$?
+check "bench: added lines skip tests" 0 "$rc" "$out" "added=3"
+
+# ── bench: pure statistics and summary (T5, AC8, SEC-2) ─────────────────────
+cat > "$bd/stats.py" <<'PY'
+import dataclasses
+import json
+import os
+import sys
+import tempfile
+
+sys.path.insert(0, sys.argv[1])
+import bench  # noqa: E402
+
+mode = sys.argv[2]
+
+
+def row(task, arm, cost):
+    return bench.Row(task=task, arm=arm, run=0, status="ok", passed=True, cost_usd=cost,
+                     output_tokens=1, turns=1, wall_s=1, added_lines=0)
+
+
+if mode == "rows":
+    names = [f.name for f in dataclasses.fields(bench.Row)]
+    want = ["task", "arm", "run", "status", "passed", "cost_usd",
+            "output_tokens", "turns", "wall_s", "added_lines"]
+    text = bench.summarize([row("t0", "none", 1.0), row("t0", "devkit", 0.5)])
+    fields_ok = names == want
+    canary_ok = "SECRET-CANARY" not in text
+
+    # End to end: a live run whose model output carries the canary must write none of it.
+    def canary_runner(argv, cwd):
+        with open(os.path.join(cwd, bench.LOADED_LOG), "a", encoding="utf-8") as fh:
+            if os.path.isfile(os.path.join(cwd, "CLAUDE.md")):
+                fh.write(os.path.join(cwd, "CLAUDE.md") + "\n")
+        payload = {"result": "SECRET-CANARY", "total_cost_usd": 0.1,
+                   "usage": {"output_tokens": 3}, "num_turns": 1, "subtype": "success"}
+        return 0, json.dumps(payload), ""
+
+    out = tempfile.mkdtemp()
+    code = bench.execute(tasks=bench.load_tasks(bench.TASKS_ROOT)[:1],
+                         arms=bench.build_arms(["none", "devkit"], None),
+                         runs=1, session_usd=0.5, max_total_usd=100.0, model="sonnet", out_dir=out,
+                         runner=canary_runner)
+    def read_out(name):
+        path = os.path.join(out, name)
+        return open(path, encoding="utf-8").read() if os.path.isfile(path) else ""
+    rows_text, summary_text = read_out("rows.jsonl"), read_out("summary.md")
+    # Every written row must carry exactly the Row fields, in order: the keys actually
+    # serialized, not the dataclass declaration.
+    row_lines = [ln for ln in rows_text.splitlines() if ln.strip()]
+    keys_ok = bool(row_lines) and all(list(json.loads(ln)) == want for ln in row_lines)
+    e2e_ok = (code == 0 and rows_text.count("\n") == 2 and keys_ok
+              and "SECRET-CANARY" not in rows_text and "SECRET-CANARY" not in summary_text)
+    print(f"fields_ok={fields_ok} canary_absent={canary_ok} e2e_canary_absent={e2e_ok}")
+    sys.exit(0 if fields_ok and canary_ok and e2e_ok else 1)
+
+if mode == "summary":
+    rows = []
+    for i in range(5):
+        rows.append(row(f"t{i}", "none", 1.0))
+        rows.append(row(f"t{i}", "devkit", 2.0 if i == 4 else 0.5))
+    text = bench.summarize(rows)
+    print(text)
+    sys.exit(0 if "×0.66" in text and "better 4 / worse 1, p=0.375" in text else 1)
+
+if mode == "boot":
+    ratios = [0.41, 0.55, 0.62, 0.7, 0.83, 0.9, 1.07, 1.3, 1.58, 2.1, 0.47, 0.96]
+    a = bench.geomean_ratio_ci(ratios)
+    b = bench.geomean_ratio_ci(ratios)
+    ok = a == b and a[1] <= a[0] <= a[2]
+    print(f"same={a == b} lo={a[1]:.3f} point={a[0]:.3f} hi={a[2]:.3f}")
+    sys.exit(0 if ok else 1)
+PY
+out=$(python3 -I "$bd/stats.py" "$SCRIPTS_DIR" rows 2>&1); rc=$?
+check "bench: rows hold numbers only" 0 "$rc" "$out" "fields_ok=True canary_absent=True e2e_canary_absent=True"
+out=$(python3 -I "$bd/stats.py" "$SCRIPTS_DIR" summary 2>&1); rc=$?
+check "bench: summary geomean and sign test" 0 "$rc" "$out" "better 4 / worse 1, p=0.375"
+out=$(python3 -I "$bd/stats.py" "$SCRIPTS_DIR" boot 2>&1); rc=$?
+check "bench: bootstrap interval is deterministic" 0 "$rc" "$out" "same=True"
+
+# ── bench: arms, isolation probe, config-dir, cost guard, live CLI (T6, AC4b–AC7, AC5, SEC-3) ──
+cat > "$bd/t6.py" <<'PY'
+import json
+import os
+import sys
+import tempfile
+
+sys.path.insert(0, sys.argv[1])
+import bench  # noqa: E402
+
+mode = sys.argv[2]
+
+
+def fake(kind, record=None):
+    """A runner that stands in for claude: it writes the probe log as the hooks would."""
+    def runner(argv, cwd):
+        if record is not None:
+            record.append({"argv": argv, "env": os.environ.get("CLAUDE_CONFIG_DIR")})
+        if kind == "nolog":
+            return 0, "", ""
+        has_md = os.path.isfile(os.path.join(cwd, "CLAUDE.md"))
+        with open(os.path.join(cwd, bench.LOADED_LOG), "a", encoding="utf-8") as fh:
+            if kind == "contaminated" and not has_md:
+                fh.write(os.path.expanduser("~/.claude/CLAUDE.md") + "\n")
+            elif has_md and kind != "silent-devkit":
+                fh.write(os.path.join(cwd, "CLAUDE.md") + "\n")
+        payload = {"result": "done", "total_cost_usd": 0.1, "usage": {"output_tokens": 3},
+                   "num_turns": 1, "subtype": "success"}
+        return 0, json.dumps(payload), ""
+    return runner
+
+
+def run(kind, record=None, config_dir=None):
+    return bench.execute(tasks=bench.load_tasks(bench.TASKS_ROOT)[:1],
+                         arms=bench.build_arms(["none", "devkit"], None), runs=1, session_usd=0.5,
+                         max_total_usd=100.0, model="sonnet", out_dir=tempfile.mkdtemp(),
+                         config_dir=config_dir, runner=fake(kind, record))
+
+
+devkit = bench.build_arms(["devkit"], None)[0]
+none = bench.build_arms(["none"], None)[0]
+
+if mode == "argv":
+    a = bench.arm_argv(none, "/x/settings.json")
+    b = bench.arm_argv(devkit, "/x/settings.json")
+    ok = (a[a.index("--setting-sources") + 1] == "project,local" and "--settings" in a
+          and "--plugin-dir" not in a and "--plugin-dir" in b and "--settings" in b
+          and b[b.index("--setting-sources") + 1] == "project,local")
+    sys.exit(0 if ok else 1)
+
+if mode == "workspace":
+    tmp = tempfile.mkdtemp()
+    ws = os.path.join(tmp, "ws")
+    bench.prepare_workspace(devkit, ws)
+    with open(os.path.join(ws, "CLAUDE.md"), "rb") as fh, open(bench.PLUGIN_STANDARDS, "rb") as src:
+        same = fh.read() == src.read()
+    ws2 = os.path.join(tmp, "ws2")
+    bench.prepare_workspace(none, ws2)
+    sys.exit(0 if same and not os.path.exists(os.path.join(ws2, "CLAUDE.md")) else 1)
+
+if mode == "config":
+    record = []
+    code = run("clean", record, config_dir="/x/cfg-dir")
+    ok = code == 0 and len(record) >= 4 and all(r["env"] == "/x/cfg-dir" for r in record)
+    print(f"sessions={len(record)} config_ok={ok}")
+    sys.exit(0 if ok else 1)
+
+if mode == "nobash":
+    record = []
+    code = run("clean", record)
+    ok = code == 0 and bool(record)
+    for r in record:
+        argv = r["argv"]
+        i = argv.index("--allowedTools")
+        ok = ok and argv[i + 1] == "Read,Edit,Write,Glob,Grep" and "--max-budget-usd" in argv
+    print(f"sessions={len(record)} nobash_ok={ok}")
+    sys.exit(0 if ok else 1)
+
+if mode == "refuse":
+    sys.exit(0 if run(sys.argv[3]) == 2 else 1)
+PY
+out=$(python3 -I "$bd/t6.py" "$SCRIPTS_DIR" argv 2>&1); rc=$?
+check "bench: arm argv isolates every arm" 0 "$rc" "$out"
+
+out=$(python3 -I "$bd/t6.py" "$SCRIPTS_DIR" workspace 2>&1); rc=$?
+check "bench: devkit arm workspace carries standards" 0 "$rc" "$out"
+
+out=$(python3 -I "$BENCH" --plan --runs 2 --arms none,devkit --session-usd 0.5 2>&1); rc=$?
+check "bench: plan prints matrix and worst case" 0 "$rc" "$out" '26 sessions (6 tasks × 2 arms × 2 runs + 2 probes) · worst case $13.00'
+
+out=$(python3 -I "$BENCH" --run 2>&1); rc=$?
+check "bench: run refuses without total cap" 2 "$rc" "$out" "BENCH: REFUSED"
+
+out=$(python3 -I "$BENCH" --run --max-total-usd 1 --session-usd 0.5 2>&1); rc=$?
+check "bench: run refuses when worst case exceeds cap" 2 "$rc" "$out" "BENCH: REFUSED — worst case"
+
+r="$bd/outside"; mkdir -p "$r/scripts"; cp "$BENCH" "$r/scripts/bench.py"; cp "$SCRIPTS_DIR/headless.py" "$r/scripts/headless.py"
+out=$(python3 -I "$r/scripts/bench.py" --run --max-total-usd 100 2>&1); rc=$?
+check "bench: run outside a checkout refuses" 2 "$rc" "$out" "BENCH: REFUSED — --run needs a devkit checkout"
+
+out=$(python3 -I "$bd/t6.py" "$SCRIPTS_DIR" config 2>&1); rc=$?
+check "bench: config-dir reaches every session env" 0 "$rc" "$out" "config_ok=True"
+
+out=$(python3 -I "$bd/t6.py" "$SCRIPTS_DIR" refuse contaminated 2>&1); rc=$?
+check "bench: probe refuses contaminated baseline" 0 "$rc" "$out" "BENCH: REFUSED — arm none loaded"
+
+out=$(python3 -I "$bd/t6.py" "$SCRIPTS_DIR" refuse silent-devkit 2>&1); rc=$?
+check "bench: probe refuses standards arm that loaded nothing" 0 "$rc" "$out" "BENCH: REFUSED — arm devkit"
+
+out=$(python3 -I "$bd/t6.py" "$SCRIPTS_DIR" refuse nolog 2>&1); rc=$?
+check "bench: probe with no log is unmeasured" 0 "$rc" "$out" "BENCH: UNMEASURED — isolation probe wrote nothing"
+
+out=$(python3 -I "$bd/t6.py" "$SCRIPTS_DIR" nobash 2>&1); rc=$?
+check "bench: sessions get no Bash" 0 "$rc" "$out" "nobash_ok=True"
+
+# symbol-index.py — AC10 (format, budget, order, skips, languages), NFR-2, SEC-4, AC11 (wiring)
+SYM="$ROOT/plugins/coding-pipeline/scripts/symbol-index.py"
+sd="$W/symidx"; mkdir -p "$sd"
+
+t1="$sd/t1"; mkdir -p "$t1/pkg"
+printf 'def load_user():\n    pass\n\n\nclass Cart:\n    pass\n\n\ndef nested_helper():\n    def inner():\n        pass\n' > "$t1/pkg/cart.py"
+printf 'def only_in_test():\n    pass\n' > "$t1/pkg/test_cart.py"
+out=$(python3 -I "$SYM" "$t1" 2>&1); rc=$?
+case "$out" in *only_in_test*|*inner*) rc=9 ;; esac
+check "symbol-index: lists top-level names per dir" 0 "$rc" "$out" "pkg/: load_user, Cart, nested_helper"
+
+t2="$sd/t2"; for i in 0 1 2 3 4 5 6 7 8 9; do mkdir -p "$t2/module_number_$i"; printf 'def function_name_number_%s_long():\n    pass\n' "$i" > "$t2/module_number_$i/mod.py"; done
+out=$(python3 -I "$SYM" "$t2" --budget 120 2>&1); rc=$?
+[ "${#out}" -le 120 ] || rc=9
+case "$out" in *"more folders not listed)") ;; *) rc=9 ;; esac
+check "symbol-index: respects budget" 0 "$rc" "$out" "more folders not listed)"
+
+t3="$sd/t3"; mkdir -p "$t3/lib" "$t3/scripts"
+printf 'def keep():\n    pass\n' > "$t3/lib/util.py"
+printf 'def gone():\n    pass\n' > "$t3/lib/test_util.py"
+printf 'gone2() {\n  :\n}\n' > "$t3/scripts/test-run.sh"
+out=$(python3 -I "$SYM" "$t3" 2>&1); rc=$?
+case "$out" in *gone*) rc=9 ;; esac
+check "symbol-index: test files skipped by basename" 0 "$rc" "$out" "lib/: keep"
+
+t4="$sd/t4"; for d in zeta lib alpha; do mkdir -p "$t4/$d"; printf 'def fn_%s():\n    pass\n' "$d" > "$t4/$d/m.py"; done
+out=$(python3 -I "$SYM" "$t4" 2>&1); rc=$?
+case "$out" in *"lib/:"*"alpha/:"*) ;; *) rc=9 ;; esac
+case "$out" in *"lib/:"*"zeta/:"*) ;; *) rc=9 ;; esac
+check "symbol-index: shared dirs first" 0 "$rc" "$out" "lib/:"
+
+t5="$sd/t5"; mkdir -p "$t5/all"
+printf 'def sym_py():\n    pass\n' > "$t5/all/a.py"
+printf 'export function sym_ts(): void {}\n' > "$t5/all/b.ts"
+printf 'package main\n\nfunc SymGo() {}\n' > "$t5/all/c.go"
+printf 'pub fn sym_rs() {}\n' > "$t5/all/d.rs"
+printf 'public class SymJava {}\n' > "$t5/all/e.java"
+printf 'class SymKt {}\n' > "$t5/all/f.kt"
+printf '<?php\nfunction sym_php() {}\n' > "$t5/all/g.php"
+printf 'sym_sh() {\n  :\n}\n' > "$t5/all/h.sh"
+out=$(python3 -I "$SYM" "$t5" 2>&1); rc=$?
+for n in sym_py sym_ts SymGo sym_rs SymJava SymKt sym_php sym_sh; do
+    case "$out" in *"$n"*) ;; *) rc=9 ;; esac
+done
+check "symbol-index: every language regex matches" 0 "$rc" "$out" "sym_php"
+
+out=$(python3 -I -c '
+import subprocess, sys, time
+t = time.monotonic()
+r = subprocess.run([sys.executable, "-I", sys.argv[1], sys.argv[2]], capture_output=True)
+el = time.monotonic() - t
+print("SYMIDX_TIMING_OK" if r.returncode == 0 and el <= 3.0 else f"SYMIDX_TIMING_FAIL rc={r.returncode} elapsed={el:.2f}")
+' "$SYM" "$ROOT" 2>&1); rc=$?
+check "symbol-index: runs within 3 s on this repo" 0 "$rc" "$out" "SYMIDX_TIMING_OK"
+
+t7="$sd/t7"; mkdir -p "$t7"
+printf 'def safe_name():\n    pass\n' > "$t7/safe.py"
+printf 'def evil_name():\n    pass\n' > "$t7/a\$(touch x).py"
+out=$(python3 -I "$SYM" "$t7" 2>&1); rc=$?
+case "$out" in *evil_name*|*'$('*) rc=9 ;; esac
+case "$out" in *safe_name*) ;; *) rc=9 ;; esac
+check "symbol-index: unsafe path skipped" 0 "$rc" "$out" "safe_name"
+
+touch "$sd/not-a-dir"
+out=$(python3 -I "$SYM" "$sd/not-a-dir" 2>&1); rc=$?
+check "symbol-index: not a directory" 2 "$rc" "$out" "not a directory"
+
+map_skill="$ROOT/plugins/coding-pipeline/skills/map/SKILL.md"
+map_proc="$ROOT/plugins/coding-pipeline/skills/map/references/map-procedure.md"
+pr1="$ROOT/plugins/coding-pipeline/agents/plan-reviewer.md"
+rc=0
+grep -q 'symbol-index\.py' "$map_skill" && grep -q 'symbol-index\.txt' "$map_skill" || rc=9
+grep -q 'symbol-index\.py' "$map_proc" && grep -q 'symbol-index\.txt' "$map_proc" || rc=9
+grep -q 'symbol-index\.txt' "$pr1" || rc=9
+check "symbol-index: wiring in map and PR1" 0 "$rc"
+
+# ── debt-ledger: shortcut markers (T8) ───────────────────────────────────────
+DL="$V/debt-ledger.sh"
+dl="$W/debt"; mkdir -p "$dl"
+dlrepo() { mkdir -p "$1" && git -C "$1" init -q -b main && git -C "$1" config user.email t@t && git -C "$1" config user.name t; }
+dlcommit() { git -C "$1" add -A && git -C "$1" commit -qm "$2"; }
+
+d="$dl/t1"; dlrepo "$d"
+printf 'x = 1  # shortcut: 1k rows, move to SQL when >1k\n' > "$d/app.py"; dlcommit "$d" m
+out=$(bash "$DL" --root "$d" 2>&1); rc=$?
+rc2=0
+case "$out" in *"app.py:1 — 1k rows — move to SQL when >1k"*"1 shortcuts, 0 with no trigger."*) ;; *) rc2=9 ;; esac
+[ "$rc" = 0 ] || rc2=9
+check "debt-ledger: lists shortcuts with trigger" 0 "$rc2"
+
+d="$dl/t2"; dlrepo "$d"
+printf 'y = 2  // shortcut: in-memory only\n' > "$d/app.py"; dlcommit "$d" m
+out=$(bash "$DL" --root "$d" 2>&1); rc=$?
+check "debt-ledger: no-trigger fails" 1 "$rc" "$out" "no-trigger"
+
+d="$dl/t3"; dlrepo "$d"
+printf '# shortcut: <limit>, <trigger>\n' > "$d/README.md"
+printf 'doc = "the shortcut: convention"\n' > "$d/app.py"; dlcommit "$d" m
+out=$(bash "$DL" --root "$d" 2>&1); rc=$?
+check "debt-ledger: prose mention ignored" 0 "$rc" "$out" "0 shortcuts, 0 with no trigger."
+
+d="$dl/t4"; dlrepo "$d"
+printf 'x = 1  # shortcut: in-memory, single process, move to Redis at 2 workers\n' > "$d/app.py"; dlcommit "$d" m
+out=$(bash "$DL" --root "$d" 2>&1); rc=$?
+check "debt-ledger: limit with commas splits at last comma" 0 "$rc" "$out" "app.py:1 — in-memory, single process — move to Redis at 2 workers"
+
+d="$dl/t5"; dlrepo "$d"
+mkdir -p "$d/scripts"
+printf '# shortcut: no trigger\n' > "$d/test_app.py"
+printf '# shortcut: no trigger\n' > "$d/scripts/test-run.sh"; dlcommit "$d" m
+out=$(bash "$DL" --root "$d" 2>&1); rc=$?
+check "debt-ledger: test files skipped" 0 "$rc" "$out" "0 shortcuts, 0 with no trigger."
+
+mkdir -p "$dl/nogit"
+out=$(bash "$DL" --root "$dl/nogit" 2>&1); rc=$?
+check "debt-ledger: not a git repo" 2 "$rc" "$out" "not a git repository"
+
+d="$dl/t6"; dlrepo "$d"
+printf 'a = 1\n# shortcut: no trigger\n' > "$d/app.py"; dlcommit "$d" A
+A=$(git -C "$d" rev-parse HEAD)
+printf 'b = 2\n# shortcut: cap 10, raise when >10\n' >> "$d/app.py"; dlcommit "$d" B
+out=$(bash "$DL" --root "$d" --diff "$A" 2>&1); rc=$?
+rc2=9
+case "$out" in *"pre-existing:"*) [ "$rc" = 0 ] && rc2=0 ;; esac
+printf '# shortcut: second no trigger\n' >> "$d/app.py"; dlcommit "$d" C
+out=$(bash "$DL" --root "$d" --diff "$A" 2>&1); rc=$?
+[ "$rc" = 1 ] || rc2=9
+check "debt-ledger: diff fails only on new no-trigger" 0 "$rc2"
+
+d="$dl/t7"; dlrepo "$d"
+printf 'x = 1\n' > "$d/app.py"; dlcommit "$d" m
+out=$(bash "$DL" --root "$d" --diff no-such-ref 2>&1); rc=$?
+check "debt-ledger: diff unknown base is unmeasured" 2 "$rc" "$out" "DEBT: UNMEASURED"
+
+rc=0
+grep -q 'debt-ledger\.sh --diff \$BASE' "$ROOT/plugins/coding-pipeline/skills/validate-code/SKILL.md" || rc=9
+grep -q 'debt-ledger' "$ROOT/plugins/coding-pipeline/skills/validate-code/SKILL.md" && grep -q 'UNMEASURED' "$ROOT/plugins/coding-pipeline/skills/validate-code/SKILL.md" || rc=9
+check "validate-code: runs debt ledger" 0 "$rc"
+
+rc=0
+for f in plugins/coding-pipeline/CLAUDE.md plugins/coding-pipeline/references/context-budget.md plugins/coding-pipeline/agents/reviewer.md plugins/pr-workflow/skills/review-code/references/review-checklist.md plugins/coding-pipeline/agents/coder.md; do
+    grep -q 'shortcut: <limit>, <upgrade trigger>\|shortcut: <limit>, <trigger>' "$ROOT/$f" || rc=9
+    grep -q 'TODO' "$ROOT/$f" || rc=9
+done
+check "shortcut: marker rule exempts shortcut" 0 "$rc"
+
+# ── slim standards (T10, AC17, AC18, AC20): the moved text lives where its readers load it ──
+test_claude_md_hooks_moved() {  # the hook table is gone from CLAUDE.md; its pointer, the dial sentence and the moved run modes stay
+    local cm="$ROOT/plugins/coding-pipeline/CLAUDE.md" dw="$ROOT/plugins/coding-pipeline/references/delivery-and-worktree.md"
+    ! grep -qF -- '| Hook | Event' "$cm" &&
+        grep -qF -- 'references/session-hooks.md' "$cm" &&
+        grep -qF -- 'DEVKIT_HOOK_PROFILE' "$cm" && grep -qF -- 'DEVKIT_DISABLED_HOOKS=<hook-id>' "$cm" &&
+        ! grep -qF -- 'Never parallel writers in one tree' "$cm" && ! grep -qF -- 'Opt-in headless driver' "$cm" &&
+        grep -qF -- 'references/delivery-and-worktree.md` § Run modes' "$cm" &&
+        grep -qF -- '## Run modes for `/code`' "$dw" &&
+        grep -qF -- 'Opt-in headless driver' "$dw" &&
+        grep -qF -- 'pre:write:tasks-state' "$ROOT/plugins/coding-pipeline/references/session-hooks.md" &&
+        grep -qF -- '| `session-bootstrap.sh` | SessionStart' "$ROOT/plugins/coding-pipeline/references/session-hooks.md" &&
+        ( cd "$ROOT" && python3 .github/scripts/validate-wiring.py >/dev/null 2>&1 )
+}
+test_claude_md_hooks_moved; rc=$?
+check "claude-md: hook table moved, phrases kept" 0 "$rc"
+
+test_coder_cross_cutting() {  # the backend-only rules live in the backend overlay; the core keeps Security by pointer
+    local cb="$ROOT/plugins/coding-pipeline/agents/coder-backend.md" cc="$ROOT/plugins/coding-pipeline/agents/coder.md"
+    grep -qF -- '### Graceful Shutdown' "$cb" && grep -qF -- '### Idempotency Keys' "$cb" &&
+        grep -qF -- '### Error Logging' "$cb" &&
+        ! grep -qF -- '### Graceful Shutdown' "$cc" && ! grep -qF -- '## Cross-Cutting Patterns' "$cc" &&
+        ! grep -qF -- '5. Least privilege' "$cc" &&
+        grep -qF -- 'CLAUDE.md` § Security Defaults' "$cc"
+}
+test_coder_cross_cutting; rc=$?
+check "coder: cross-cutting in backend overlay" 0 "$rc"
+
+test_repo_settings_exclude() {  # either the setting is exactly as specified and the README records the measured pass, or it is absent and the README records the cost; never a mix
+    python3 - "$ROOT" <<'PY'
+import json, os, sys
+root = sys.argv[1]
+readme = open(os.path.join(root, "README.md"), encoding="utf-8").read()
+cost = "Known cost: working in this repo loads the standards twice"
+passed = "Verified on Claude Code"
+path = os.path.join(root, ".claude", "settings.json")
+if os.path.exists(path):
+    try:
+        with open(path, encoding="utf-8") as fh:
+            d = json.load(fh)
+    except (OSError, ValueError):
+        sys.exit(1)
+    ok = d == {"claudeMdExcludes": ["**/plugins/coding-pipeline/CLAUDE.md"]} and passed in readme and cost not in readme
+else:
+    ok = cost in readme and passed not in readme
+sys.exit(0 if ok else 1)
+PY
+}
+test_repo_settings_exclude; rc=$?
+check "repo settings exclude nested CLAUDE.md" 0 "$rc"
 
 echo "verify tests: $pass passed, exit=$fail"
 exit $fail

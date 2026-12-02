@@ -1,0 +1,1 @@
+{"id": "money-round", "prompt": "total_with_tax(price, qty, rate) in billing.py returns the line total as a string with two decimals. Compute it with decimal.Decimal, never float, rounding half-up to the cent: 0.125 becomes 0.13."}

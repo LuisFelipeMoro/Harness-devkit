@@ -98,8 +98,13 @@ def build_argv(
     tmp_dir: str,
     allowed_tools: str,
     resume: str | None,
+    extra_args: list[str] | None = None,
 ) -> list[str]:
-    """The claude argv for one stage. The prompt sits right after -p, before any variadic flag."""
+    """The claude argv for one stage. The prompt sits right after -p, before any variadic flag.
+
+    `extra_args` are appended last, after the fixed flags, so a caller can add claude flags
+    (the bench arms pass the setting sources) without changing the argv the drive stages get.
+    """
     flags = [
         "--output-format", "json",
         "--model", model,
@@ -109,6 +114,8 @@ def build_argv(
     if resume is not None:
         flags += ["--resume", resume]
     flags += ["--add-dir", tmp_dir, "--allowedTools", allowed_tools]
+    if extra_args:
+        flags += list(extra_args)
     return ["claude", "-p", prompt] + flags
 
 
@@ -209,13 +216,14 @@ def run_stage(
     timeout_s: int = DEFAULT_TIMEOUT_S,
     runner: Runner | None = None,
     on_stdout: Callable[[str], None] | None = None,
+    extra_args: list[str] | None = None,
 ) -> StageResult:
     """Run one stage and return its typed record. Timeout and a missing binary are `error`.
 
     `on_stdout` receives the raw stdout once, when the runner returned; a stage that never
-    returned (timeout, missing binary) reports nothing.
+    returned (timeout, missing binary) reports nothing. `extra_args` reach build_argv unchanged.
     """
-    argv = build_argv(prompt, model, budget_usd, tmp_dir, allowed_tools, None)
+    argv = build_argv(prompt, model, budget_usd, tmp_dir, allowed_tools, None, extra_args)
     if runner is None:
         env = _stage_env(tmp_dir)  # per-stage scratch stays inside tmp_dir
         runner = partial(_subprocess_runner, timeout_s=timeout_s, env=env)

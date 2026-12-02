@@ -345,6 +345,16 @@ D="$H/.claude/devkit/scripts"
 check "installs_drive_scripts" "install exited $rc, or drive.py is not executable / headless.py is missing under ~/.claude/devkit/scripts" $?
 rm -rf "$H" "$WORK"
 
+# ships symbol index, not bench — /map runs symbol-index.py on flat installs, so it ships executable;
+# bench.py and bench/ are a maintainer tool for a devkit checkout and must never reach a flat install.
+H="$(newhome)"; WORK="$(newhome)"
+( cd "$WORK" && HOME="$H" bash "$PLUGIN/scripts/install-global.sh" ) >/dev/null 2>&1
+rc=$?
+D="$H/.claude/devkit/scripts"
+[ "$rc" = 0 ] && [ -x "$D/symbol-index.py" ] && [ ! -e "$D/bench.py" ] && [ ! -e "$H/.claude/devkit/bench" ]
+check "install: ships symbol index, not bench" "install exited $rc, or symbol-index.py is not executable, or bench.py / bench/ was staged under ~/.claude/devkit" $?
+rm -rf "$H" "$WORK"
+
 # retires_devkit_files — an upgrade from a 2.x flat install must not leave the retired
 # auto-invoked pipeline live beside 3.x: install-global.sh only adds and updates same-named
 # files, so a removed skill, agent or hook survives unless the installer acts on it. The names

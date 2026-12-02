@@ -76,3 +76,26 @@ a `--resume-from` run has a valid run-state.json.
 
 The driver never pushes and never opens a PR. It stops after review, and a usage-limit stop halts
 without a retry.
+
+## Bench (maintainer)
+
+`scripts/bench.py` measures the guides: each seeded task runs under three arms (`none`, `devkit`,
+`candidate`), judged by a hidden check. It is a maintainer tool for a devkit checkout only; the
+installer does not stage it.
+
+    python3 scripts/bench.py --plan --runs 3 --arms none,devkit --session-usd 1.0
+    python3 scripts/bench.py --run --max-total-usd 40 --session-usd 1.0 --runs 3 [--out docs/bench]
+
+- `--plan` prints the session count and the worst-case cost (task sessions plus one probe per arm)
+  and starts nothing.
+- `--run` refuses without `--max-total-usd`, and when the worst case exceeds it. The cap is checked
+  before the first session. Every session also gets `--max-budget-usd <--session-usd>`, no Bash
+  (`Read,Edit,Write,Glob,Grep`), and a workspace outside every git repo.
+- Before any task, one isolation probe runs per arm. A `none` arm that loads any instruction file,
+  or a standards arm that does not load its own `CLAUDE.md`, refuses the run (exit 2).
+- Config dir fallback: when `--setting-sources project,local` does not isolate on your install, log
+  in once with `CLAUDE_CONFIG_DIR=<empty dir> claude`, then run `--config-dir <that dir>`. The
+  variable is set before the probe, so every session inherits it.
+- Output: `rows.jsonl` and `summary.md` hold numbers, ids, arm names and statuses only.
+
+Exit codes: `0` ok · `1` selftest failure · `2` refused, unmeasured or usage.

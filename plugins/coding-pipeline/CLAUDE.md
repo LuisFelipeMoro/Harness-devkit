@@ -18,28 +18,12 @@ one of these seven, or it does not belong here.
 
 This devkit is a Harness. Four components, all mandatory:
 - **Guides** (feed-forward): this CLAUDE.md, the plan (`docs/plans/{slug}/plan.md`), specs, conventions — inject the right context per task.
-- **Sensors** (feedback): linters in ERROR mode + test runners that return exit 0/1, never prose to interpret. `git-hooks/pre-commit` (format+lint), `git-hooks/pre-push` (tests+coverage+vuln), and CI mirror each other. A task is not done until the sensors pass. Session-level sensors run as hooks (`hooks/hooks.json`) and are deterministic — no model in the loop:
-
-  | Hook | Event | Id (for `DEVKIT_DISABLED_HOOKS`) | Does |
-  |---|---|---|---|
-  | `env-guard.sh` | PreToolUse | `pre:read:env-guard` | Blocks any read of `.env` / `.envrc` |
-  | `destructive-guard.sh` | PreToolUse(Bash) | `pre:bash:destructive-guard` | Blocks force-push, remote branch deletion, `reset --hard` on a mainline, root/home recursive deletes, `curl \| sh`, `chmod 777`, destructive DDL run through a database client |
-  | `gate-filter.sh` | PreToolUse(Bash) | `pre:bash:gate-filter` | Opt-in (`DEVKIT_GATE_FILTER=1`) because Claude Code cannot pre-check the rewritten compound command and needs a broad Bash allow (auto/bypass or driver grant); rewrites a simple test/lint gate command so only failures and a 20-line tail reach context; full output kept in a file named in the last line |
-  | `secret-write-guard.sh` | PreToolUse(Write/Edit) | `pre:write:secret-guard` | Blocks writing a recognisable live credential into the tree |
-  | `go-test-name-guard.sh` | PreToolUse(Write) | `pre:write:go-test-name` | Blocks creating a `*_test.go` with no same-named source beside it (go.md naming rule); existing files are not judged |
-  | `tasks-state-guard.sh` | PreToolUse(Write/Edit) | `pre:write:tasks-state` | Blocks hand edits of a plan's `tasks.json` (parent dir resolved, basename case-folded); only `scripts/tasks_state.py` writes it |
-  | `session-tracker.sh` | PostToolUse | `post:session-tracker` | Records which source files changed and whether any gate command ran |
-  | `context-budget.sh` | PostToolUse | `post:context-budget` | Reads context fill from the session transcript; warns at 60%, calls the 80% ceiling |
-  | `dispatch-budget.sh` | PreToolUse(Agent\|Task) | `pre:agent:dispatch-budget` | Counts subagent dispatches, warns once past the session budget |
-  | `precompact-snapshot.sh` | PreCompact | `pre:compact:snapshot` | Records branch, dirty files, last commits and PROGRESS.md freshness before compaction; never blocks |
-  | `delivery-gate.sh` | Stop | `stop:delivery-gate` | Refuses to call a session done when source changed and no test/lint/typecheck ever ran; also warns on leftover `*.devkit-break` markers and `in_progress` rows in tasks.json |
-  | `pr-review-responder.sh` | PostToolUse(Bash) | — | After a push, says how many PR comments are open and suggests `/pr-fix` |
-  | `session-bootstrap.sh` | SessionStart | — | Injects `PROGRESS.md` and computed row status from each unfinished plan's tasks.json; carries the Lessons of entries it omits; after compaction also the snapshot, and re-arms the context latches |
+- **Sensors** (feedback): linters in ERROR mode + test runners that return exit 0/1, never prose to interpret. `git-hooks/pre-commit` (format+lint), `git-hooks/pre-push` (tests+coverage+vuln), and CI mirror each other. A task is not done until the sensors pass. Session-level sensors run as hooks (`hooks/hooks.json`) and are deterministic — no model in the loop; the table is in `references/session-hooks.md`.
 
   Dial them with `DEVKIT_HOOK_PROFILE` — `off`, `standard` (default), or `strict`, which makes `delivery-gate` block once instead of warn — or disable a single hook with `DEVKIT_DISABLED_HOOKS=<hook-id>,<hook-id>`. A guard that cannot parse its input exits 0 — failing open beats blocking every tool call on a payload change.
 - **Context ceiling — 80%, hard, and now measured.** `hooks/context-budget.sh` reads the real
   figure from the session transcript, so this stopped being a number the model reports about
-  itself. Model reliability degrades before the window is full: mid-context recall drops and confident invention rises, which in a multi-step run propagates through every step downstream. At 80%, checkpoint and continue — no human step: write the `PROGRESS.md` entries, commit the branch (push only if the user has asked for pushes), carry on; the harness compacts, and `precompact-snapshot.sh` + `session-bootstrap.sh` restore state. Never carry on past it without that checkpoint, and never record session state in the code — no `TODO`, no `FIXME`, no commented-out stub marking where an agent stopped. That state belongs to the Memory leg; a marker left in a source file is a CD6 finding in the next review.
+  itself. Model reliability degrades before the window is full: mid-context recall drops and confident invention rises, which in a multi-step run propagates through every step downstream. At 80%, checkpoint and continue — no human step: write the `PROGRESS.md` entries, commit the branch (push only if the user has asked for pushes), carry on; the harness compacts, and `precompact-snapshot.sh` + `session-bootstrap.sh` restore state. Never carry on past it without that checkpoint, and never record session state in the code — no `TODO`, no `FIXME`, no commented-out stub marking where an agent stopped. That state belongs to the Memory leg; a marker left in a source file is a CD6 finding in the next review. The exception is a recorded ceiling, `shortcut: <limit>, <upgrade trigger>`: a decision, exempt from this rule and listed by `scripts/verify/debt-ledger.sh`; without a trigger it is a MINOR finding.
 - **Memory & Progress**: `PROGRESS.md` at repo root — one appended `## [slug] YYYY-MM-DD — title` entry per checkpoint with `Done` / `Failed` / `Current State` / `Next` / `Lessons` bullets, never rewritten; row state lives in `docs/plans/{slug}/tasks.json` (written only by `tasks_state.py`). Read at session start by the SessionStart bootstrap hook. Atomic commits.
 - **Separation**: **implementer ≠ validator** — `coder` builds; `qa`, `reviewer` and `stress` validate. The acceptance contract (ACs + Test Case table) is frozen BEFORE any code. **The plan is validated the same way**: `plan-reviewer` reads the plan against the real codebase before it reaches the human, because the author of a plan cannot see what it does not say. Skills run one at a time. At a skill's `Next:` step Claude asks — run it now / you run it later / stop — and invokes the next pipeline skill only on "now"; a skill may dispatch agents but never another skill itself, and non-pipeline skills are started by the user.
 
@@ -108,11 +92,7 @@ Rules:
   the gate chain stays in the foreground. Inside a skill the main session coordinates
   (dispatches, runs sensors, merges returns); `/planning` drafts in-session, and implementation
   code is written only by `coder`.
-- **Run modes for `/code`** — the user chooses, after seeing token estimates from
-  `scripts/estimate-run.py`: inline (small change, no dispatch) · single coder · sequential (one
-  `coder` per Tasks row, default) · parallel (≤ 3 writers, each in its own worktree, only for rows with
-  no dependency and disjoint `Files`; see `references/delivery-and-worktree.md`). Never parallel writers in one tree.
-  Opt-in headless driver: `scripts/drive.py` runs an approved plan's stages headless (answers contract in `references/headless-runs.md`).
+- **Run modes for `/code`** — the user chooses after seeing token estimates from `scripts/estimate-run.py`: inline · single coder · sequential (default) · parallel (≤ 3 writers, each in its own worktree). The modes, their rules and the headless driver: `references/delivery-and-worktree.md` § Run modes.
 - **Agent teams** are experimental and off: nothing in the devkit enables them, and a user who does keeps them to read-only lanes — read `references/agent-teams.md` before setting the flag.
 - **Per session: 20 dispatches, advisory** (limit and derivation: `references/thresholds.md`) — `hooks/dispatch-budget.sh` counts and warns once. The
   per-turn cap never bound a multi-step run, which is how one spent sixty dispatches without
@@ -181,11 +161,11 @@ At a skill's `Next:` step Claude asks — run it now / you run it later / stop �
 
 ## Coding Discipline (12 rules — non-negotiable)
 
-These rules are enforced, not aspirational: the reviewer checks them as the CD1–CD8 rows in
+These rules are enforced, not aspirational: the reviewer checks them as the CD1–CD9 rows in
 `references/change-discipline.md`, which carries the severities and worked ❌/✅ examples.
 
 1. **Think before coding**: State assumptions, ask questions, stop when confused. Never guess.
-2. **Simplicity first**: Write the minimum code needed. No speculative abstractions. *Test*: an abstraction with one implementation and one call site is a finding (CD2).
+2. **Simplicity first**: Write the minimum code needed. No speculative abstractions. Order of options: does it need to exist → reuse from the repo → stdlib/platform → installed dependency → one readable line → minimum code (CD9). *Test*: an abstraction with one implementation and one call site is a finding (CD2).
 3. **Surgical changes**: Modify only necessary code, matching existing style. No drive-by refactors. *Test*: every changed line traces to a sentence of the request; clean up orphans your change created, never pre-existing dead code (CD1, CD5, CD6).
 4. **Goal-driven execution**: Define clear success criteria before starting. Tasks are verifiable goals.
 5. **Read before you write**: Review existing callers, exports, and related code before implementing.
@@ -204,7 +184,7 @@ the wrong one on a typo, so **ceremony scales with the change; the standards do 
 
 **Never scales — applies to a one-line change exactly as to an epic:**
 Security Defaults · the quality-gate table (duplication included) · Spec-First Test Discipline for
-any behaviour change · Change Discipline (CD1–CD8) · the principal-engineer bar (correct →
+any behaviour change · Change Discipline (CD1–CD9) · the principal-engineer bar (correct →
 legible → durable → small, with every finding naming its cost) · never commit or merge to `main` ·
 the session hooks.
 There is no "too small to test" and no "too small to gate."

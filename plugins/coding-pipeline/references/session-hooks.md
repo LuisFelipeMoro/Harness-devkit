@@ -1,0 +1,19 @@
+# Session hooks
+
+The session-level sensors. Each row is a hook in `hooks/hooks.json`: deterministic, no model in the loop. Dial them with `DEVKIT_HOOK_PROFILE` or `DEVKIT_DISABLED_HOOKS` (see `CLAUDE.md` § Harness Model).
+
+| Hook | Event | Id (for `DEVKIT_DISABLED_HOOKS`) | Does |
+|---|---|---|---|
+| `env-guard.sh` | PreToolUse | `pre:read:env-guard` | Blocks any read of `.env` / `.envrc` |
+| `destructive-guard.sh` | PreToolUse(Bash) | `pre:bash:destructive-guard` | Blocks force-push, remote branch deletion, `reset --hard` on a mainline, root/home recursive deletes, `curl \| sh`, `chmod 777`, destructive DDL run through a database client |
+| `gate-filter.sh` | PreToolUse(Bash) | `pre:bash:gate-filter` | Opt-in (`DEVKIT_GATE_FILTER=1`) because Claude Code cannot pre-check the rewritten compound command and needs a broad Bash allow (auto/bypass or driver grant); rewrites a simple test/lint gate command so only failures and a 20-line tail reach context; full output kept in a file named in the last line |
+| `secret-write-guard.sh` | PreToolUse(Write/Edit) | `pre:write:secret-guard` | Blocks writing a recognisable live credential into the tree |
+| `go-test-name-guard.sh` | PreToolUse(Write) | `pre:write:go-test-name` | Blocks creating a `*_test.go` with no same-named source beside it (go.md naming rule); existing files are not judged |
+| `tasks-state-guard.sh` | PreToolUse(Write/Edit) | `pre:write:tasks-state` | Blocks hand edits of a plan's `tasks.json` (parent dir resolved, basename case-folded); only `scripts/tasks_state.py` writes it |
+| `session-tracker.sh` | PostToolUse | `post:session-tracker` | Records which source files changed and whether any gate command ran |
+| `context-budget.sh` | PostToolUse | `post:context-budget` | Reads context fill from the session transcript; warns at 60%, calls the 80% ceiling |
+| `dispatch-budget.sh` | PreToolUse(Agent\|Task) | `pre:agent:dispatch-budget` | Counts subagent dispatches, warns once past the session budget |
+| `precompact-snapshot.sh` | PreCompact | `pre:compact:snapshot` | Records branch, dirty files, last commits and PROGRESS.md freshness before compaction; never blocks |
+| `delivery-gate.sh` | Stop | `stop:delivery-gate` | Refuses to call a session done when source changed and no test/lint/typecheck ever ran; also warns on leftover `*.devkit-break` markers and `in_progress` rows in tasks.json |
+| `pr-review-responder.sh` | PostToolUse(Bash) | — | After a push, says how many PR comments are open and suggests `/pr-fix` |
+| `session-bootstrap.sh` | SessionStart | — | Injects `PROGRESS.md` and computed row status from each unfinished plan's tasks.json; carries the Lessons of entries it omits; after compaction also the snapshot, and re-arms the context latches |

@@ -1,0 +1,1 @@
+{"id": "safe-path", "prompt": "Uploads are served from a base directory. Guard read_upload(base, name) in pathutil.py so that name can never read a file outside base: reject ../ traversal, absolute paths, and sibling directories whose name merely starts with the base name (base-evil). Normal files inside base must still be readable."}

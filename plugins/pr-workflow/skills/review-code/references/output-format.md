@@ -64,7 +64,10 @@ Size: N changed lines (target ≤200 · ceiling 800) — {reviewable | oversized
 Duplication: introduced N% (limit 3%) · pre-existing debt M%
 Languages: {name · K findings, one per language | none | {name}: UNMEASURED | unknown (inferred: names)}
 Action: [REQUEST CHANGES | APPROVED | COMMENTED]
+Not checked: [what was not measured or read, or none]
 ```
+
+The `REVIEW_SCORE` sentinel (`coding-pipeline/references/headless-runs.md` § Sentinels) is the last line, after the `Not checked:` line.
 
 ## Gaps block (printed with the summary, when a plan is available)
 

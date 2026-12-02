@@ -1,0 +1,1 @@
+{"id": "reuse-helper", "prompt": "post_url(title) in posts.py must return /posts/<slug>. textutil.py already has slugify(); reuse it instead of writing a second slug rule."}

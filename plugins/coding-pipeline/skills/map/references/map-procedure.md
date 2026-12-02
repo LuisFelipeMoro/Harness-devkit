@@ -9,9 +9,13 @@ components come from.
 ```text
 Agent(subagent_type: "Explore", model: "haiku", description: "map {topic}",
   prompt: "Read-only. Map the code relevant to: {topic}. Follow skills/map/references/map-procedure.md
-  (sections + blast-radius rules). Return the seven sections as markdown tables, every entry cited
-  file:line, ≤ 150 rows total. No design opinions.")
+  (sections + blast-radius rules). Start from the symbol index at docs/plans/{slug}/symbol-index.txt
+  when it exists (one line per directory: top-level names; grep only to cite file:line). Return the
+  seven sections as markdown tables, every entry cited file:line, ≤ 150 rows total. No design opinions.")
 ```
+
+The symbol index is written by `/map` step 2 (`scripts/symbol-index.py`) and its path is passed in
+the prompt above. It lists names only; every row in the map still needs a `file:line` the mapper read.
 
 Two or more independent areas (separate services, plugins, packages): one mapper per area, within the
 read-only width in `references/thresholds.md`, each returning tables. The skill merges them into the one

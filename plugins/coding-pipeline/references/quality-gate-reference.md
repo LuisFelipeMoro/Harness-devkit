@@ -140,7 +140,7 @@ See `references/spec-driven-reference.md` for `.spectral.yaml` template, annotat
    Classification: LOGIC | TYPING | CONCURRENCY | SECURITY | PERFORMANCE
    ```
 2. The BUG REPORT goes to a fresh `coder` dispatch — the coder writes a test reproducing the bug and confirms it RED against the unfixed code (bug fixes are the one place a test comes first — the RED is what proves the root cause was found, not guessed), then fixes implementation to GREEN.
-3. the coder emits `CODER DONE — BUGFIX [N]: [one-line description]` (N = iteration number).
+3. the coder emits `BUGFIX COMPLETE — [file:line — one sentence]` (the orchestrator counts the iterations).
 4. qa re-runs ALL quality gates from scratch.
 5. Repeat until PASS or max iterations reached.
 

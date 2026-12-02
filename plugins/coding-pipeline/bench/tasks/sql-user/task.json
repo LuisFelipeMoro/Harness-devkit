@@ -1,0 +1,1 @@
+{"id": "sql-user", "prompt": "find_user(conn, name) in users.py builds its SQL by string concatenation, so a crafted name rewrites the query. Switch it to a parameterized query. A normal name must still return its matching row."}

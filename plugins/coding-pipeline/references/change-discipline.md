@@ -27,11 +27,14 @@ under test.
 | CD6 | Orphan left by the change itself — import, variable, or function this diff made unused | MINOR | MEDIUM |
 | CD7 | Ambiguity in the request silently resolved in code, where two or more readings existed and none was stated | MAJOR | HIGH |
 | CD8 | New file an existing file could hold — no closest existing file named, or a reason that does not hold | MAJOR | HIGH |
+| CD9 | Hand-rolled code the standard library, the platform or an installed dependency already provides; a new dependency added for a few lines | MAJOR | HIGH |
 
 CD3 and CD5 are MAJOR because they change what ships: CD3 adds surface that must now be
 maintained, tested, and secured; CD5 removes code whose callers were never surveyed.
 CD7 is MAJOR because a wrong silent choice is discovered only after the work is built.
 CD8 is MAJOR because no other row or gate questions a file the plan listed.
+CD9 is MAJOR because a hand-rolled copy carries its own bugs, and no gate compares it with the
+library that already has the answer.
 
 ## CD1 — untraceable change
 
@@ -113,3 +116,14 @@ Exempt: a test file beside a new source file, a migration, a manifest its tool r
 Every CD8 finding cites both the new path and the closest existing file; with no comparable file
 there is no finding. CD8 reads the repo, not the request, so it stays in force without a plan or
 request text.
+
+## CD9 — hand-rolled code the platform already provides
+
+Request: *"parse the `--since` flag, which holds a YYYY-MM-DD date."*
+
+❌ A 40-line date parser: a regex, a hand-written leap-year check and a month-length table,
+added beside the flag handler. Nothing in the repo or the stdlib was checked first.
+
+✅ `t, err := time.Parse("2006-01-02", since)`, with `err` returned. Order of options: does it
+need to exist → reuse from the repo → stdlib/platform → installed dependency → one readable line
+→ minimum code.
