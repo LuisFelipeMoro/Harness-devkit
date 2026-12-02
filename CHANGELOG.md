@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [3.6.0] — 2026-12-02
 
 Lean guides: the devkit measures what its guides cost and what they buy, and the guides are held to a token budget.
 
