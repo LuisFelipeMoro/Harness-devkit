@@ -22,6 +22,7 @@ import subprocess
 import sys
 import tempfile
 from dataclasses import asdict, dataclass
+from datetime import datetime, timezone
 
 # -I drops the script directory from sys.path, so the sibling module is added explicitly.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -270,41 +271,81 @@ def sign_test(better: int, worse: int) -> float:
     return min(1.0, 2 * tail)
 
 
-def _task_median_cost(rows: list[Row], task: str, arm: str) -> float:
-    costs = [r.cost_usd for r in rows if r.task == task and r.arm == arm]
-    if not costs:
-        raise ValueError(f"no rows for task {task} arm {arm}")
-    return statistics.median(costs)
+# Every metric the summary ratios, as (label, Row attribute). Adding one here adds its line.
+METRICS = (
+    ("cost", "cost_usd"),
+    ("output tokens", "output_tokens"),
+    ("turns", "turns"),
+    ("wall time", "wall_s"),
+    ("added lines", "added_lines"),
+)
+
+
+def _has_ok(ok: list[Row], task: str, arm: str) -> bool:
+    return any(r.task == task and r.arm == arm for r in ok)
+
+
+def _ok_median(ok: list[Row], task: str, arm: str, attr: str) -> float | None:
+    """Median of attr over the ok sessions of task in arm; None when there are none."""
+    values = [getattr(r, attr) for r in ok if r.task == task and r.arm == arm]
+    return statistics.median(values) if values else None
+
+
+def _metric_line(
+    ok: list[Row], measured: list[str], arm: str, baseline: str, label: str, attr: str
+) -> str:
+    """One ratio line: per-task median ratio against the baseline, geometric mean with its
+    bootstrap interval and the sign test. A task whose baseline or arm median is not positive
+    has no ratio: it is skipped and counted, never divided by zero."""
+    ratios, skipped = [], 0
+    for task in measured:
+        base = _ok_median(ok, task, baseline, attr)
+        arm_median = _ok_median(ok, task, arm, attr)
+        if base is None or arm_median is None or base <= 0 or arm_median <= 0:
+            skipped += 1
+            continue
+        ratios.append(arm_median / base)
+    if not ratios:
+        return f"- {label}: UNMEASURED — no ratio to report · {skipped} skipped"
+    point, lo, hi = geomean_ratio_ci(ratios)
+    better = sum(1 for r in ratios if r < 1)
+    worse = sum(1 for r in ratios if r > 1)
+    p = sign_test(better, worse)
+    return (
+        f"- {label} ×{point:.2f} (95% CI ×{lo:.2f}–×{hi:.2f}) · "
+        f"better {better} / worse {worse}, p={p:.3f} · {skipped} skipped"
+    )
 
 
 def summarize(rows: list[Row], baseline: str = "none") -> str:
-    """Markdown report: for each non-baseline arm, the cost ratio against the baseline
-    (geometric mean of per-task median ratios, bootstrap interval, sign test) and the
-    hidden-check pass rate. Holds only numbers, ids and arm names (SEC-2)."""
-    tasks = sorted({r.task for r in rows})
-    arms = sorted({r.arm for r in rows if r.arm != baseline})
+    """Markdown report. Ratios use ok sessions only: non-ok sessions are counted and named,
+    never averaged in. For each non-baseline arm, every METRICS ratio against the baseline; a
+    task with no ok run in either arm is dropped and named. Every arm reports its hidden-check
+    pass rate over all its sessions. Holds only numbers, ids and arm names (SEC-2)."""
     if baseline not in {r.arm for r in rows}:
         raise ValueError(f"no rows for baseline arm {baseline}")
-    lines = ["# Bench summary", "", f"Baseline: `{baseline}`", ""]
+    ok = [r for r in rows if r.status == "ok"]
+    tasks = sorted({r.task for r in rows})
+    arms = [baseline] + sorted({r.arm for r in rows if r.arm != baseline})
+    lines = [
+        "# Bench summary", "", f"Baseline: `{baseline}`",
+        f"Ratios use ok sessions only: excluded {len(rows) - len(ok)} non-ok sessions.", "",
+    ]
     for arm in arms:
-        ratios = []
-        for task in tasks:
-            base = _task_median_cost(rows, task, baseline)
-            if base <= 0:
-                raise ValueError(f"baseline cost for task {task} is not positive")
-            ratios.append(_task_median_cost(rows, task, arm) / base)
-        point, lo, hi = geomean_ratio_ci(ratios)
-        better = sum(1 for r in ratios if r < 1)
-        worse = sum(1 for r in ratios if r > 1)
-        p = sign_test(better, worse)
+        lines.append(f"## {arm}")
+        if arm != baseline:
+            measured = []
+            for task in tasks:
+                if _has_ok(ok, task, baseline) and _has_ok(ok, task, arm):
+                    measured.append(task)
+                    continue
+                gap = [name for name in (baseline, arm) if not _has_ok(ok, task, name)]
+                lines.append(f"- dropped: {task} — no ok runs in {', '.join(gap)}")
+            for label, attr in METRICS:
+                lines.append(_metric_line(ok, measured, arm, baseline, label, attr))
         arm_rows = [r for r in rows if r.arm == arm]
         passed = sum(1 for r in arm_rows if r.passed)
-        lines.append(f"## {arm}")
-        lines.append(
-            f"- cost ×{point:.2f} (95% CI ×{lo:.2f}–×{hi:.2f}) · "
-            f"better {better} / worse {worse}, p={p:.3f}"
-        )
-        lines.append(f"- hidden check: {passed}/{len(arm_rows)} passed")
+        lines.append(f"- pass rate: {passed}/{len(arm_rows)} hidden checks passed")
         lines.append("")
     return "\n".join(lines)
 
@@ -470,6 +511,25 @@ def _session(
     )
 
 
+def _new_run_dir(out_dir: str) -> str:
+    """A fresh <out_dir>/<UTC stamp> directory. os.mkdir either creates it or fails, so a run in
+    the same second as another takes a -2, -3 suffix; an existing run is never written over."""
+    os.makedirs(out_dir, exist_ok=True)
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    n = 1
+    while True:
+        path = os.path.join(out_dir, stamp if n == 1 else f"{stamp}-{n}")
+        try:
+            os.mkdir(path)
+            return path
+        except FileExistsError:
+            n += 1
+
+
+def _session_order(tasks: list[Task], arms: list[Arm], runs: int) -> list[tuple[Task, Arm, int]]:
+    return [(task, arm, run) for task in tasks for arm in arms for run in range(1, runs + 1)]
+
+
 def execute(
     *,
     tasks: list[Task],
@@ -484,7 +544,10 @@ def execute(
 ) -> int:
     """The live run: cost guard, config-dir, isolation probe, every session, then the outputs.
 
-    Writes rows.jsonl (numbers, ids, arm names and statuses only) and summary.md. Returns 0, or 2
+    Writes into a fresh <out_dir>/<UTC stamp>/: rows.jsonl gets each row as its session completes
+    (flushed and fsynced, so a late failure keeps every paid session), and summary.md is written
+    from the rows at the end. Rows hold numbers, ids, arm names and statuses only. A session that
+    raises is reported and re-raised: the rows already written stay on disk. Returns 0, or 2
     when refused or unmeasured. Nothing starts until the cap and the probe have both passed.
     """
     if max_total_usd is None:
@@ -503,18 +566,22 @@ def execute(
     if verdict is not None:
         print(verdict)
         return 2
-    rows = [
-        _session(task, arm, run, model=model, session_usd=session_usd, runner=runner)
-        for task in tasks
-        for arm in arms
-        for run in range(1, runs + 1)
-    ]
-    os.makedirs(out_dir, exist_ok=True)
-    rows_path = os.path.join(out_dir, "rows.jsonl")
+    run_dir = _new_run_dir(out_dir)
+    rows_path = os.path.join(run_dir, "rows.jsonl")
+    rows: list[Row] = []
     with open(rows_path, "w", encoding="utf-8") as fh:
-        for row in rows:
+        for task, arm, run in _session_order(tasks, arms, runs):
+            try:
+                row = _session(task, arm, run, model=model, session_usd=session_usd, runner=runner)
+            except BaseException as exc:  # Ctrl-C too: say how many paid rows are on disk
+                print(f"BENCH: UNMEASURED — session {task.id}/{arm.name}/{run} raised "
+                      f"{type(exc).__name__} · {len(rows)} rows kept in {rows_path}")
+                raise
+            rows.append(row)
             fh.write(json.dumps(asdict(row)) + "\n")
-    summary_path = os.path.join(out_dir, "summary.md")
+            fh.flush()
+            os.fsync(fh.fileno())
+    summary_path = os.path.join(run_dir, "summary.md")
     with open(summary_path, "w", encoding="utf-8") as fh:
         fh.write(summarize(rows, baseline="none") + "\n")
     print(f"BENCH: DONE — {len(rows)} sessions · {rows_path} · {summary_path}")

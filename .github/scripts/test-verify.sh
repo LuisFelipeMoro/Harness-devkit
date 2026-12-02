@@ -5336,9 +5336,9 @@ import bench  # noqa: E402
 mode = sys.argv[2]
 
 
-def row(task, arm, cost):
-    return bench.Row(task=task, arm=arm, run=0, status="ok", passed=True, cost_usd=cost,
-                     output_tokens=1, turns=1, wall_s=1, added_lines=0)
+def row(task, arm, cost, status="ok", passed=True, added=0, output_tokens=1, turns=1, wall_s=1):
+    return bench.Row(task=task, arm=arm, run=0, status=status, passed=passed, cost_usd=cost,
+                     output_tokens=output_tokens, turns=turns, wall_s=wall_s, added_lines=added)
 
 
 if mode == "rows":
@@ -5364,7 +5364,8 @@ if mode == "rows":
                          runs=1, session_usd=0.5, max_total_usd=100.0, model="sonnet", out_dir=out,
                          runner=canary_runner)
     def read_out(name):
-        path = os.path.join(out, name)
+        stamps = [d for d in os.listdir(out) if os.path.isdir(os.path.join(out, d))]
+        path = os.path.join(out, stamps[0], name) if len(stamps) == 1 else ""
         return open(path, encoding="utf-8").read() if os.path.isfile(path) else ""
     rows_text, summary_text = read_out("rows.jsonl"), read_out("summary.md")
     # Every written row must carry exactly the Row fields, in order: the keys actually
@@ -5392,6 +5393,50 @@ if mode == "boot":
     ok = a == b and a[1] <= a[0] <= a[2]
     print(f"same={a == b} lo={a[1]:.3f} point={a[0]:.3f} hi={a[2]:.3f}")
     sys.exit(0 if ok else 1)
+
+if mode == "nonok":
+    # Each arm has two ok runs and one error run at cost 0: ratios use the ok runs only.
+    rows = [row("t0", "none", 1.0), row("t0", "none", 3.0),
+            row("t0", "none", 0.0, status="error", passed=False),
+            row("t0", "devkit", 0.5), row("t0", "devkit", 0.5),
+            row("t0", "devkit", 0.0, status="error", passed=False)]
+    text = bench.summarize(rows)
+    ok = "cost ×0.25" in text and "excluded 2 non-ok sessions" in text
+    print(f"nonok_ok={ok}")
+    sys.exit(0 if ok else 1)
+
+if mode == "dropped":
+    rows = [row("t0", "none", 1.0), row("t0", "devkit", 0.5),
+            row("t1", "none", 1.0), row("t1", "devkit", 0.5),
+            row("t3", "none", 1.0), row("t3", "devkit", 0.0, status="error", passed=False)]
+    text = bench.summarize(rows)
+    cost = next((ln for ln in text.splitlines() if ln.startswith("- cost ")), "")
+    ok = "dropped: t3" in text and "cost ×0.50" in text and cost.endswith("· 0 skipped")
+    print(f"dropped_ok={ok}")
+    sys.exit(0 if ok else 1)
+
+if mode == "zerobase":
+    rows = [row("t0", "none", 1.0, added=0), row("t0", "devkit", 0.5, added=3),
+            row("t1", "none", 1.0, added=2), row("t1", "devkit", 0.5, added=4)]
+    text = bench.summarize(rows)
+    added = next((ln for ln in text.splitlines() if ln.startswith("- added lines ")), "")
+    ok = "cost ×0.50" in text and "added lines ×2.00" in text and added.endswith("· 1 skipped")
+    print(f"zerobase_ok={ok}")
+    sys.exit(0 if ok else 1)
+
+if mode == "metrics":
+    rows = []
+    for i in range(3):
+        rows.append(bench.Row(task=f"t{i}", arm="none", run=1, status="ok", passed=True,
+                              cost_usd=1.0, output_tokens=10, turns=4, wall_s=20, added_lines=5))
+        rows.append(bench.Row(task=f"t{i}", arm="devkit", run=1, status="ok", passed=False,
+                              cost_usd=0.5, output_tokens=20, turns=2, wall_s=10, added_lines=10))
+    text = bench.summarize(rows)
+    want = ["- cost ×0.50", "- output tokens ×2.00", "- turns ×0.50", "- wall time ×0.50",
+            "- added lines ×2.00", "- pass rate: 3/3", "- pass rate: 0/3"]
+    missing = [w for w in want if w not in text]
+    print(f"metrics_ok={not missing} missing={missing}")
+    sys.exit(0 if not missing else 1)
 PY
 out=$(python3 -I "$bd/stats.py" "$SCRIPTS_DIR" rows 2>&1); rc=$?
 check "bench: rows hold numbers only" 0 "$rc" "$out" "fields_ok=True canary_absent=True e2e_canary_absent=True"
@@ -5399,6 +5444,14 @@ out=$(python3 -I "$bd/stats.py" "$SCRIPTS_DIR" summary 2>&1); rc=$?
 check "bench: summary geomean and sign test" 0 "$rc" "$out" "better 4 / worse 1, p=0.375"
 out=$(python3 -I "$bd/stats.py" "$SCRIPTS_DIR" boot 2>&1); rc=$?
 check "bench: bootstrap interval is deterministic" 0 "$rc" "$out" "same=True"
+out=$(python3 -I "$bd/stats.py" "$SCRIPTS_DIR" nonok 2>&1); rc=$?
+check "bench: non-ok sessions excluded from ratios" 0 "$rc" "$out" "nonok_ok=True"
+out=$(python3 -I "$bd/stats.py" "$SCRIPTS_DIR" dropped 2>&1); rc=$?
+check "bench: task with zero ok runs is dropped and named" 0 "$rc" "$out" "dropped_ok=True"
+out=$(python3 -I "$bd/stats.py" "$SCRIPTS_DIR" zerobase 2>&1); rc=$?
+check "bench: zero baseline median skips that ratio" 0 "$rc" "$out" "zerobase_ok=True"
+out=$(python3 -I "$bd/stats.py" "$SCRIPTS_DIR" metrics 2>&1); rc=$?
+check "bench: summary reports every metric and pass rate" 0 "$rc" "$out" "metrics_ok=True"
 
 # ── bench: arms, isolation probe, config-dir, cost guard, live CLI (T6, AC4b–AC7, AC5, SEC-3) ──
 cat > "$bd/t6.py" <<'PY'
@@ -5478,6 +5531,66 @@ if mode == "nobash":
     print(f"sessions={len(record)} nobash_ok={ok}")
     sys.exit(0 if ok else 1)
 
+if mode == "stamp":
+    import datetime as dt
+    import re
+
+    class FrozenClock:
+        """The same UTC second for every call, so the two runs below collide on purpose."""
+        @staticmethod
+        def now(tz=None):
+            return dt.datetime(2026, 12, 2, 12, 0, 0, tzinfo=dt.timezone.utc)
+
+    bench.datetime = FrozenClock
+    out = tempfile.mkdtemp()
+    kw = dict(tasks=bench.load_tasks(bench.TASKS_ROOT)[:1], arms=bench.build_arms(["none"], None),
+              runs=1, session_usd=0.5, max_total_usd=100.0, model="sonnet", out_dir=out,
+              runner=fake("clean"))
+    bench.execute(**kw)
+    first = sorted(os.listdir(out))[0]
+    with open(os.path.join(out, first, "rows.jsonl"), encoding="utf-8") as fh:
+        first_rows = fh.read()
+    bench.execute(**kw)
+    names = sorted(os.listdir(out))
+    dirs_ok = len(names) == 2 and all(
+        os.path.isfile(os.path.join(out, n, f)) for n in names for f in ("rows.jsonl", "summary.md"))
+    stamp_ok = all(re.fullmatch(r"20261202T120000Z(-\d+)?", n) for n in names)
+    with open(os.path.join(out, first, "rows.jsonl"), encoding="utf-8") as fh:
+        untouched = fh.read() == first_rows
+    ok = dirs_ok and stamp_ok and untouched
+    print(f"stamp_ok={ok} dirs={names}")
+    sys.exit(0 if ok else 1)
+
+if mode == "survive":
+    calls = []
+
+    def flaky(argv, cwd):
+        calls.append(1)
+        with open(os.path.join(cwd, bench.LOADED_LOG), "a", encoding="utf-8"):
+            pass
+        if len(calls) == 3:  # call 1 is the probe, call 2 session 1, call 3 session 2
+            raise RuntimeError("mid-run failure")
+        payload = {"result": "done", "total_cost_usd": 0.1, "usage": {"output_tokens": 3},
+                   "num_turns": 1, "subtype": "success"}
+        return 0, json.dumps(payload), ""
+
+    out = tempfile.mkdtemp()
+    raised = False
+    try:
+        bench.execute(tasks=bench.load_tasks(bench.TASKS_ROOT)[:1],
+                      arms=bench.build_arms(["none"], None), runs=2, session_usd=0.5,
+                      max_total_usd=100.0, model="sonnet", out_dir=out, runner=flaky)
+    except RuntimeError:
+        raised = True
+    stamps = os.listdir(out)
+    kept = []
+    if len(stamps) == 1:
+        with open(os.path.join(out, stamps[0], "rows.jsonl"), encoding="utf-8") as fh:
+            kept = [json.loads(ln) for ln in fh if ln.strip()]
+    ok = raised and len(kept) == 1 and kept[0]["run"] == 1 and kept[0]["status"] == "ok"
+    print(f"survive_ok={ok} raised={raised} kept={len(kept)}")
+    sys.exit(0 if ok else 1)
+
 if mode == "refuse":
     sys.exit(0 if run(sys.argv[3]) == 2 else 1)
 PY
@@ -5499,6 +5612,12 @@ check "bench: run refuses when worst case exceeds cap" 2 "$rc" "$out" "BENCH: RE
 r="$bd/outside"; mkdir -p "$r/scripts"; cp "$BENCH" "$r/scripts/bench.py"; cp "$SCRIPTS_DIR/headless.py" "$r/scripts/headless.py"
 out=$(python3 -I "$r/scripts/bench.py" --run --max-total-usd 100 2>&1); rc=$?
 check "bench: run outside a checkout refuses" 2 "$rc" "$out" "BENCH: REFUSED — --run needs a devkit checkout"
+
+out=$(python3 -I "$bd/t6.py" "$SCRIPTS_DIR" stamp 2>&1); rc=$?
+check "bench: run writes into a UTC stamp dir" 0 "$rc" "$out" "stamp_ok=True"
+
+out=$(python3 -I "$bd/t6.py" "$SCRIPTS_DIR" survive 2>&1); rc=$?
+check "bench: rows survive a mid-run failure" 0 "$rc" "$out" "survive_ok=True"
 
 out=$(python3 -I "$bd/t6.py" "$SCRIPTS_DIR" config 2>&1); rc=$?
 check "bench: config-dir reaches every session env" 0 "$rc" "$out" "config_ok=True"
@@ -5631,6 +5750,22 @@ check "debt-ledger: test files skipped" 0 "$rc" "$out" "0 shortcuts, 0 with no t
 mkdir -p "$dl/nogit"
 out=$(bash "$DL" --root "$dl/nogit" 2>&1); rc=$?
 check "debt-ledger: not a git repo" 2 "$rc" "$out" "not a git repository"
+
+d="$dl/t8"; dlrepo "$d"
+printf 'x = 1  # shortcut: x, trigger\n' > "$d/a\$(touch x).py"; dlcommit "$d" m
+out=$(bash "$DL" --root "$d" 2>&1); rc=$?
+rc2=0
+case "$out" in *'$('*) rc2=9 ;; esac
+case "$out" in *"0 shortcuts, 0 with no trigger."*) ;; *) rc2=9 ;; esac
+[ "$rc" = 0 ] || rc2=9
+[ -e "$d/x" ] && rc2=9
+check "debt-ledger: unsafe path skipped" 0 "$rc2"
+
+# A UTF-8 locale makes bash ranges like A-Z match accented letters; the allowlist must stay byte-exact.
+d="$dl/t9"; dlrepo "$d"
+printf 'x = 1  # shortcut: x, trigger\n' > "$d/$(printf 'caf\303\251').py"; dlcommit "$d" m
+out=$(LC_ALL=en_US.UTF-8 bash "$DL" --root "$d" 2>/dev/null); rc=$?
+check "debt-ledger: non-ASCII path skipped in a UTF-8 locale" 0 "$rc" "$out" "0 shortcuts, 0 with no trigger."
 
 d="$dl/t6"; dlrepo "$d"
 printf 'a = 1\n# shortcut: no trigger\n' > "$d/app.py"; dlcommit "$d" A

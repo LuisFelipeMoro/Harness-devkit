@@ -61,6 +61,16 @@ load_test_file_re "DEBT" || exit 2
 # (`the shortcut: convention`) has no comment prefix and does not match.
 GREP_RE='(#|//|/\*|--)[[:space:]]?shortcut:'
 MARKER_RE='(#|//|/\*|--)[[:space:]]?shortcut:(.*)$'
+# SEC-4: the same path character class symbol-index.py uses (SAFE_PATH). A path outside it is
+# skipped: never echoed, never counted. Written as a bracket expression with `]` and `[` first.
+SAFE_PATH_RE='^[][A-Za-z0-9._@+/()$-]+$'
+
+# is_safe_path <path> — byte-exact under any locale: in a UTF-8 locale bash ranges such as A-Z
+# also match accented letters, which would widen the SEC-4 allowlist.
+is_safe_path() {
+    local LC_ALL=C
+    [[ "$1" =~ $SAFE_PATH_RE ]]
+}
 
 # trim <text> — strip leading and trailing whitespace.
 trim() {
@@ -121,6 +131,7 @@ last_path=""
 added=" "
 
 while IFS= read -r -d '' path && IFS= read -r -d '' lineno && IFS= read -r content; do
+    is_safe_path "$path" || continue
     case "$path" in *.md) continue ;; esac
     if [[ "$(basename "$path")" =~ $TEST_FILE_RE ]]; then
         continue
