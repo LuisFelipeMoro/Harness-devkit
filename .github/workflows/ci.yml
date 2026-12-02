@@ -66,6 +66,10 @@ jobs:
         # Every capability here is one file pointing at another. None of those links
         # is exercised at authoring time, so a rename breaks them silently.
         run: python3 .github/scripts/validate-wiring.py
+      - name: guide token budgets
+        # Each guide is loaded by every session or dispatch, so growth is a cost on every run.
+        # A guide over its row in thresholds.md (## Guide budgets) fails here.
+        run: python3 plugins/coding-pipeline/scripts/estimate-run.py --guides --check
 
   hooks:
     name: hooks — guards behave

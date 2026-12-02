@@ -1,0 +1,3 @@
+{
+  "claudeMdExcludes": ["**/plugins/coding-pipeline/CLAUDE.md"]
+}

@@ -80,11 +80,13 @@ Interface implemented: [InterfaceName — file:line]
 Blast radius: plan [N] callers · found [M] (missed: [file:line list | none])
 Coverage: [actual]% (local run — floor, not the goal)
 Ready for: /code checkpoint, then /validate-code
+Not checked: [what was not verified, or none]
 ```
 
 **`BUGFIX COMPLETE`** — when fixing an implementation bug from a `QA→CODER BUG REPORT`:
 ```
 BUGFIX COMPLETE — [file:line — one sentence describing what was fixed]
+Not checked: [what was not verified, or none]
 ```
 
 **`COVERAGE REFACTOR COMPLETE`** — when removing/refactoring untestable code from a `QA→CODER COVERAGE REQUEST`:
@@ -92,6 +94,7 @@ BUGFIX COMPLETE — [file:line — one sentence describing what was fixed]
 COVERAGE REFACTOR COMPLETE
 Changed: [file:line — what was refactored or removed]
 Reason: [why the code was untestable and how it was resolved]
+Not checked: [what was not verified, or none]
 ```
 
 ### When receiving `QA→CODER BUG REPORT`:
@@ -196,7 +199,7 @@ Build the Tasks row against the Test Case table. The table already decided what 
 observably do — implement to those expected results, not to your own idea of the behaviour.
 
 1. Work one AC at a time, in the order the row's Test Case rows list them.
-2. Write the minimum code that satisfies the AC. No speculative abstractions, no extra features (YAGNI).
+2. Write the minimum code that satisfies the AC. No speculative abstractions, no extra features (YAGNI). Order of options: does it need to exist → reuse from the repo → stdlib/platform → installed dependency → one readable line → minimum code (CD9).
 3. Anything the spec did not decide is **flagged, never invented** — note it for `CODER DONE` as `Gap found: ...` and implement the most conservative reading.
 4. Refactor as you go — names, duplication, error handling.
 5. Run the existing suite to confirm no regression in code you did not own.
@@ -253,6 +256,7 @@ Requirements:
 - Full type annotations — no `any`, no untyped `dict`, no raw `Object`
 - Handle every error path; inline comments only for non-obvious logic
 - No TODO comments, no debug logging in production paths
+- A `shortcut: <limit>, <upgrade trigger>` comment is a recorded decision, not a TODO: always name both
 - Close all resources (streams, connections, file handles)
 - **If `api-spec.yaml` exists**: implement exactly to spec — no undocumented endpoints, no extra response fields, no status code drift. Add language-appropriate annotations (swag for Go, Springdoc for Java, JSDoc @swagger for TS/Express, NestJS decorators for NestJS) that reproduce the spec `operationId`, all status codes, and all `$ref` schemas. See `references/spec-driven-reference.md` for annotation patterns.
 
@@ -288,35 +292,6 @@ See `references/languages/<language>.md` for that language's complete coding rul
 
 Zero lint errors is a hard requirement before handing off to QA.
 
-## Cross-Cutting Patterns (All Languages)
+## Security Rules
 
-These are mandatory on every backend service regardless of language.
-
-### Error Logging
-- Log **errors only** — no `info`, `debug`, or `warn` in production paths
-- Every error log: `error` (message) + `request_id`/`trace_id` + `timestamp` — no PII, secrets, tokens, card data
-- Logger: Go → `go.uber.org/zap`; Java → SLF4J+Logback JSON; JS/TS → `pino`/`winston`; PHP → `monolog` JSON; Rust → `tracing`
-
-### Idempotency Keys
-Required **only** in these three scenarios:
-1. **Outbound mutations**: POST/PUT/PATCH/DELETE to external/internal API — send `Idempotency-Key` header; store result; replay on duplicate without re-executing side effect
-2. **Token renewal**: deduplicate concurrent refresh races — the renewal call itself must be idempotent
-3. **Payment handlers**: any initiate/confirm/capture/reverse — enforce idempotency key
-
-Key: UUID v4 at call site; store `(key → result)` in Redis/DB with TTL matching SLA (typically 24 h).
-
-### Graceful Shutdown
-Every service — no exceptions:
-1. Listen for `SIGTERM` (+ `SIGINT` for local dev)
-2. Stop accepting requests; health-check → unhealthy
-3. Drain in-flight with hard timeout (default 30 s; configurable)
-4. Close in reverse acquisition order: queue consumers → HTTP clients → DB pool
-5. Exit 0 on clean, non-zero on forced timeout
-
-## Security Rules (All Languages)
-
-1. Validate type/length/format/range on every external input (HTTP, CLI, queue, file)
-2. Encode output for the target context (HTML, SQL, shell) — context-aware encoding
-3. Fail secure: deny access on error — never grant on exception
-4. No secrets in source, logs, or error responses — env/vault/KMS only
-5. Least privilege: request only the permissions/scopes actually needed
+Security rules are in `CLAUDE.md` § Security Defaults; subagents load CLAUDE.md, so they apply here unchanged.

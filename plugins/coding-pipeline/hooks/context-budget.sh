@@ -48,6 +48,23 @@ if [ -z "$transcript" ] || [ ! -f "$transcript" ]; then
 fi
 [ -f "$transcript" ] || exit 0
 
+# AC19: measure the transcript only after it has grown by DEVKIT_CONTEXT_STRIDE
+# bytes since the last measurement, recorded in the session state dir. Unset means
+# 16384; a non-integer or 0 means measure every call. A missing or unreadable size
+# or record measures, so the stride can only ever skip a read it can account for.
+stride="${DEVKIT_CONTEXT_STRIDE-16384}"
+case "$stride" in ''|*[!0-9]*) stride=0 ;; esac
+size="$(stat -c %s "$transcript" 2>/dev/null || stat -f %z "$transcript" 2>/dev/null)"
+case "$size" in ''|*[!0-9]*) size="" ;; esac
+if [ -n "$size" ] && [ "$stride" -gt 0 ]; then
+    last="$(cat "$state/ctx-measured" 2>/dev/null)"
+    case "$last" in ''|*[!0-9]*) last="" ;; esac
+    if [ -n "$last" ]; then
+        grown=$((10#$size - 10#$last))
+        [ "$grown" -ge 0 ] && [ "$grown" -lt "$stride" ] && exit 0
+    fi
+fi
+
 read -r used pct ceiling warn <<<"$(tail -n 400 "$transcript" 2>/dev/null | CTX_PAYLOAD="$input" python3 -c '
 import sys, json, os
 last = peak = 0
@@ -141,6 +158,9 @@ print(last, last * 100 // window, frac("DEVKIT_CONTEXT_CEILING", 0.80), frac("DE
 
 # One interpreter per tool call, not three: this hook fires on every one.
 case "$used$pct$ceiling$warn" in ''|*[!0-9]*) exit 0 ;; esac
+if [ -n "$size" ]; then
+    printf '%s' "$size" > "$state/ctx-measured"
+fi
 [ "$used" -gt 0 ] || exit 0
 
 if [ "$pct" -ge "$ceiling" ]; then

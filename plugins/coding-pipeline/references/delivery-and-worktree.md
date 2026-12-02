@@ -4,6 +4,12 @@ The default is simple: work on the current branch, sequentially (`references/bra
 **git worktree** is an *execution mode*, used when `/code` runs Tasks rows in parallel and the user
 chose that mode. It is never mandatory, and nothing here applies to a sequential run.
 
+## Run modes for `/code`
+
+The user chooses, after seeing token estimates from `scripts/estimate-run.py`: inline (small change, no dispatch) · single coder · sequential (one `coder` per Tasks row, default) · parallel (≤ 3 writers, each in its own worktree, only for rows with no dependency and disjoint `Files`; the rules are in sections 1–4 below). Never parallel writers in one tree.
+
+Opt-in headless driver: `scripts/drive.py` runs an approved plan's stages headless (answers contract in `references/headless-runs.md`).
+
 ## 1. When a worktree is warranted
 
 Parallel mode is offered only when all of these hold; otherwise `/code` offers the sequential modes:

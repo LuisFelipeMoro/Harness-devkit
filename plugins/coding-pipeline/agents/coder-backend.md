@@ -34,6 +34,31 @@ If `api-spec.yaml` exists, the backend coder makes the spec real:
 ## Output
 Backend test files + implementation only (per core rules). Frameworks: Go `testify`+table-driven; Java JUnit5 + Mockito + AssertJ; JS/TS Jest/Vitest + `nock`/`msw`; PHP PHPUnit + Mockery; Rust `#[cfg(test)]` + `mockall`. Use context7 to verify the current test/mocking API before writing.
 
+## Cross-cutting patterns (backend services)
+
+These are mandatory on every backend service regardless of language.
+
+### Error Logging
+- Log **errors only** — no `info`, `debug`, or `warn` in production paths
+- Every error log: `error` (message) + `request_id`/`trace_id` + `timestamp` — no PII, secrets, tokens, card data
+- Logger: Go → `go.uber.org/zap`; Java → SLF4J+Logback JSON; JS/TS → `pino`/`winston`; PHP → `monolog` JSON; Rust → `tracing`
+
+### Idempotency Keys
+Required **only** in these three scenarios:
+1. **Outbound mutations**: POST/PUT/PATCH/DELETE to external/internal API — send `Idempotency-Key` header; store result; replay on duplicate without re-executing side effect
+2. **Token renewal**: deduplicate concurrent refresh races — the renewal call itself must be idempotent
+3. **Payment handlers**: any initiate/confirm/capture/reverse — enforce idempotency key
+
+Key: UUID v4 at call site; store `(key → result)` in Redis/DB with TTL matching SLA (typically 24 h).
+
+### Graceful Shutdown
+Every service — no exceptions:
+1. Listen for `SIGTERM` (+ `SIGINT` for local dev)
+2. Stop accepting requests; health-check → unhealthy
+3. Drain in-flight with hard timeout (default 30 s; configurable)
+4. Close in reverse acquisition order: queue consumers → HTTP clients → DB pool
+5. Exit 0 on clean, non-zero on forced timeout
+
 ## References — load on demand
 
 Read a file from this table only at the moment its trigger fires, only that file, once per dispatch; never pre-load the set. Exactly one `references/languages/<language>.md` is loaded at start (for the row's Language) — that is the only up-front read besides the plan rows you were given. The core's table (`agents/coder.md`) applies too; these are the backend triggers.

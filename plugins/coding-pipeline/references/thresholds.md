@@ -79,3 +79,28 @@ the same three scores; only the Stress label differs (`[folded]` vs `[dispatched
 | Push stdin bound | 10 s per line (`DEVKIT_PUSH_STDIN_TIMEOUT`, positive integer) — `git-hooks/pre-push` reading git's ref lines; no line → base-resolution fallback |
 | Background run stall | 10 minutes with no change to its output file — kill, say so, re-run with stdin closed (`</dev/null`) |
 | Auto-compact window (flat install) | 300000 — Claude Code `autoCompactWindow`, code.claude.com/docs/en/model-config#set-the-auto-compact-window · written by `scripts/wire-claude-settings.py` only when absent |
+
+## Guide budgets
+
+Token budget per guide file, checked against that file's own size (chars / 3.6) by `estimate-run.py --guides --check` in CI. Seeded at current size × 1.05, rounded up to the next 100; a guide that grows past its row fails the gate. Only a deliberate, reviewed edit to this table raises a budget.
+
+| Guide | Budget (tokens) |
+|---|---:|
+| coding-pipeline/CLAUDE.md | 7300 |
+| coding-pipeline/agents/bug-investigator.md | 3900 |
+| coding-pipeline/agents/coder-backend.md | 1700 |
+| coding-pipeline/agents/coder-frontend.md | 2500 |
+| coding-pipeline/agents/coder.md | 6400 |
+| coding-pipeline/agents/plan-reviewer.md | 3200 |
+| coding-pipeline/agents/qa.md | 7100 |
+| coding-pipeline/agents/reviewer.md | 8700 |
+| coding-pipeline/agents/stress.md | 3700 |
+| coding-pipeline/references/languages/go.md | 6600 |
+| coding-pipeline/skills/bugfix/SKILL.md | 1700 |
+| coding-pipeline/skills/code/SKILL.md | 1900 |
+| coding-pipeline/skills/map/SKILL.md | 600 |
+| coding-pipeline/skills/map/references/map-procedure.md | 1100 |
+| coding-pipeline/skills/planning/SKILL.md | 1500 |
+| coding-pipeline/skills/validate-code/SKILL.md | 2200 |
+| devtools/skills/retro/SKILL.md | 2100 |
+| pr-workflow/skills/review-code/SKILL.md | 2900 |

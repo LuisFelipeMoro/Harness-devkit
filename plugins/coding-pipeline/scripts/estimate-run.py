@@ -22,11 +22,16 @@ The Measured $ column is the median cost of this repo's recorded code stages in 
 (docs/plans/*/run-state.json, read by headless.load_runs from the working directory); `— (n=0)`
 when no run of that mode is recorded.
 
+--guides --check gates each guide's own size against the `## Guide budgets` table in
+thresholds.md (CI runs it). Exit 1 — a guide is over its budget.
+
 Usage: estimate-run.py --plan <docs/plans/{slug}/plan.md>
        estimate-run.py --guides [--root DIR] [--json] [--baseline FILE]
-Exit 0 — table printed.
+       estimate-run.py --guides --check [--root DIR] [--budgets FILE]
+Exit 0 — table printed, or within budget.
 Exit 2 — plan missing, no Tasks table, a malformed row, a duplicate ID or an unknown
-         dependency; for --guides, a guide file in the dispatch graph that cannot be read.
+         dependency; for --guides, a guide file in the dispatch graph that cannot be read;
+         for --check, a missing or malformed budget table or a graph file with no budget.
          "Could not estimate" is never printed as an estimate.
 """
 import json
@@ -296,7 +301,9 @@ def guide_tokens(root, paths, missing):
 def measure_guides(root):
     missing = []
     always_on = {label: guide_tokens(root, paths, missing) for label, paths in ALWAYS_ON.items()}
-    dispatch = {label: guide_tokens(root, paths, missing) for label, paths in DISPATCH.items()}
+    session = sum(always_on.values())
+    # Every subagent loads CLAUDE.md too, so each dispatch figure carries the session guides.
+    dispatch = {label: session + guide_tokens(root, paths, missing) for label, paths in DISPATCH.items()}
     skills = {}
     for name, (skill_md, agents) in SKILLS.items():
         own = guide_tokens(root, [skill_md], missing)
@@ -309,28 +316,127 @@ def measure_guides(root):
             "dispatch": dispatch, "skills": skills}
 
 
+USAGE = ("usage: estimate-run.py --guides [--root DIR] [--json] [--baseline FILE] "
+         "[--check [--budgets FILE]]")
+
+
+def graph_files():
+    """Every (plugin, path) the --guides graph measures: ALWAYS_ON, DISPATCH and each SKILL.md."""
+    files = {f for paths in list(ALWAYS_ON.values()) + list(DISPATCH.values()) for f in paths}
+    return files | {skill_md for skill_md, _ in SKILLS.values()}
+
+
+BUDGET_HEADING = "## Guide budgets"
+BUDGET_ROW = re.compile(r"\|\s*([A-Za-z0-9_.-]+)/([A-Za-z0-9_./-]+)\s*\|\s*(\d+)\s*\|")
+TABLE_SEPARATOR = re.compile(r"\|[\s:|-]+\|")
+
+
+def read_budgets(path):
+    """{(plugin, rel): tokens} from the `## Guide budgets` table. ValueError when the section
+    is missing or a row is malformed: a budget that cannot be read must never read as a pass."""
+    with open(path, encoding="utf-8") as fh:
+        lines = fh.read().splitlines()
+    budgets, in_section, header_seen = {}, False, False
+    for line in lines:
+        if line.startswith("## "):
+            if in_section:
+                break
+            in_section = line.strip() == BUDGET_HEADING
+            continue
+        if not in_section or not line.strip().startswith("|"):
+            continue
+        text = line.strip()
+        if not header_seen:
+            header_seen = True
+            continue
+        if TABLE_SEPARATOR.fullmatch(text):
+            continue
+        m = BUDGET_ROW.fullmatch(text)
+        if not m:
+            raise ValueError(f"malformed budget row in {path}: {text}")
+        budgets[(m.group(1), m.group(2))] = int(m.group(3))
+    if not header_seen:
+        raise ValueError(f"no {BUDGET_HEADING} table in {path}")
+    return budgets
+
+
+def check_budgets(root, budgets):
+    """(over_lines, unmeasured_reasons). Each budgeted file is judged on its own size, never on a
+    dispatch total; a graph file with no row, or a budgeted file that cannot be read, is unmeasured."""
+    over, unmeasured = [], []
+    for key in sorted(budgets):
+        plugin, rel = key
+        missing = []
+        tokens = guide_tokens(root, [key], missing)
+        if missing:
+            unmeasured.append(f"cannot read {plugin}/{rel}")
+        elif tokens > budgets[key]:
+            over.append(f"GUIDES: OVER BUDGET — {plugin}/{rel} {tokens} > {budgets[key]}")
+    for plugin, rel in sorted(graph_files() - set(budgets)):
+        unmeasured.append(f"no budget for {plugin}/{rel}")
+    return over, unmeasured
+
+
+def check_guides(root, budgets_path):
+    if budgets_path is None:
+        budgets_path = resolve(root, "coding-pipeline", "references/thresholds.md")
+        if budgets_path is None:
+            print(f"GUIDES: UNMEASURED — no references/thresholds.md under {root}")
+            return 2
+    try:
+        budgets = read_budgets(budgets_path)
+    except (OSError, ValueError) as e:
+        print(f"GUIDES: UNMEASURED — {e}")
+        return 2
+    over, unmeasured = check_budgets(root, budgets)
+    for line in over:
+        print(line)
+    if unmeasured:
+        for reason in unmeasured:
+            print(f"GUIDES: UNMEASURED — {reason}")
+        return 2
+    if over:
+        return 1
+    print(f"GUIDES: within budget ({len(budgets)} guides)")
+    return 0
+
+
 def guides(argv):
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    as_json, baseline = False, None
+    as_json, check, baseline, budgets = False, False, None, None
     it = iter(argv[1:])
     for a in it:
-        if a == "--root":
-            root = next(it, None)
-        elif a == "--json":
+        if a == "--json":
             as_json = True
-        elif a == "--baseline":
-            baseline = next(it, None)
+        elif a == "--check":
+            check = True
+        elif a in ("--root", "--baseline", "--budgets"):
+            value = next(it, None)
+            if value is None:
+                print(USAGE, file=sys.stderr)
+                sys.exit(2)
+            if a == "--root":
+                root = value
+            elif a == "--baseline":
+                baseline = value
+            else:
+                budgets = value
         else:
-            root = None
-        if root is None or (a == "--baseline" and baseline is None):
-            print("usage: estimate-run.py --guides [--root DIR] [--json] [--baseline FILE]", file=sys.stderr)
+            print(USAGE, file=sys.stderr)
             sys.exit(2)
+    if budgets is not None and not check:
+        print(USAGE, file=sys.stderr)
+        sys.exit(2)
+    if check:
+        return check_guides(root, budgets)
     r = measure_guides(root)
     if as_json:
         print(json.dumps(r, indent=2))
         return 0
     n = "{:,}".format
     print(f"# Guide tokens — {root} (≈ chars / {CHARS_PER_TOKEN}, ±10%; compare runs, not absolutes)")
+    print()
+    print(f"Dispatch rows include CLAUDE.md ({n(r['always_on'])} tokens): every subagent loads it.")
     print()
     print("| Loaded | Tokens per load |")
     print("|---|---:|")

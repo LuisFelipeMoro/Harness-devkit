@@ -39,13 +39,16 @@ and open the callers of every symbol the plan says it will touch.
 
 **PR1 — Already exists** (MAJOR): the plan specifies a component, endpoint, helper, type, or
 validation that the codebase already provides. Cite `file:line` of the existing implementation.
+Before grepping, read `docs/plans/{slug}/symbol-index.txt` when it is present (written by `/map`
+via `scripts/symbol-index.py`): a name listed there is a candidate, and you still open the file to
+cite `file:line`.
 This is the single highest-value finding class — it is where duplicated code originates.
 
 **PR2 — Reuse not declared** (MAJOR): a Component Design entry marked `new:` when the codebase map
 lists something that covers it, or a `new:` entry with no justification for why the existing thing
 does not fit. Every component must be `reuse:` or `new:` with a reason.
 Also a Tasks `Files` path not yet in the repo with no `### New files` row, or a row whose closest
-existing file or reason does not hold against the repo (CD8 at plan time).
+existing file or reason does not hold against the repo (CD8 at plan time). A planned hand-rolled helper, or a new dependency for a few lines, that the stdlib or an installed dependency covers is CD9 at plan time.
 
 **PR3 — Contradicts existing code** (MAJOR): declared interface, signature, type, error shape,
 config key, or table/column disagrees with what is in the repo. Cite both sides.

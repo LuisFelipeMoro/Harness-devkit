@@ -1,0 +1,1 @@
+{"id": "stdlib-not-dep", "prompt": "Add median(values) to report.py: the median of a non-empty list of numbers as a float. The project has no runtime dependencies. Do not add a third-party package and leave requirements.txt with no dependency lines."}

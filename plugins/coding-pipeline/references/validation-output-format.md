@@ -40,10 +40,13 @@ Only the lenses the depth dispatched get a header: cosmetic none · light `qa` �
 1. {Most critical} — `file:line`
 2. {Second} — `file:line`
 3. {Third} — `file:line`
+**Not checked:** {what the gates or lenses could not measure, or none}
 ```
 
 Rows for a lens the depth did not dispatch are omitted, never filled with a score nobody produced
 (light: no Stress row; cosmetic: no QA or Stress row).
+
+The headless sentinel (`references/headless-runs.md` § Sentinels) is the last line, after the `Not checked:` line.
 
 ---
 

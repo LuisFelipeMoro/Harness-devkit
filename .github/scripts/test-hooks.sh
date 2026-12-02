@@ -426,6 +426,50 @@ expect_win "context-budget: malformed settings.json falls back to inference" wf 
     "claude-x[1m]" 850000 '{'
 rm -rf "$CTX" "${TMPDIR:-/tmp}/claude-devkit/ctx"* "${TMPDIR:-/tmp}"/claude-devkit/w[a-f]
 
+# ── context-budget: the stride skips the transcript read between measurements (AC19) ──
+# Each case measures a quiet transcript first, which records its size, then grows it
+# and asserts whether the next call re-reads it. Growth is appended in exact byte
+# counts, so the stride boundary is what decides, not the fill.
+SD="${TMPDIR:-/tmp}/claude-devkit-stride"
+rm -rf "$SD"; mkdir -p "$SD"
+stride_run() {      # stride_run <session> [env...] -> stdout of the hook
+    local sess="$1"; shift
+    printf '{"session_id":"%s","transcript_path":"%s"}' "$sess" "$SD/t.jsonl" \
+        | env -u DEVKIT_CONTEXT_STRIDE DEVKIT_CONTEXT_WINDOW=100000 "$@" bash "$HOOKS/context-budget.sh" 2>&1
+}
+grow_turn() {       # grow_turn <tokens> <bytes> -> appends one assistant turn of exactly <bytes> bytes
+    local head tail pad n
+    head='{"type":"assistant","message":{"usage":{"input_tokens":2,"cache_read_input_tokens":'"$1"',"cache_creation_input_tokens":0}},"p":"'
+    tail='"}'
+    n=$(( $2 - ${#head} - ${#tail} - 1 ))
+    pad="$(printf '%*s' "$n" '' | tr ' ' x)"
+    printf '%s%s%s\n' "$head" "$pad" "$tail" >> "$SD/t.jsonl"
+}
+# quiet baseline at 30% fill: records the measured size, warns nothing
+printf '{"type":"assistant","message":{"usage":{"input_tokens":2,"cache_read_input_tokens":30000,"cache_creation_input_tokens":0}}}\n' > "$SD/t.jsonl"
+rm -rf "${TMPDIR:-/tmp}/claude-devkit/strs"
+stride_run strs >/dev/null
+grow_turn 85000 100
+out=$(stride_run strs)
+if [ -z "$out" ]; then pass=$((pass + 1)); else echo "FAIL: context-budget: small growth skips the read — got: $out"; fail=1; fi
+
+printf '{"type":"assistant","message":{"usage":{"input_tokens":2,"cache_read_input_tokens":30000,"cache_creation_input_tokens":0}}}\n' > "$SD/t.jsonl"
+rm -rf "${TMPDIR:-/tmp}/claude-devkit/strg"
+stride_run strg >/dev/null
+grow_turn 85000 20000
+out=$(stride_run strg)
+case "$out" in *"CEILING"*) pass=$((pass + 1)) ;;
+    *) echo "FAIL: context-budget: growth past stride measures — expected CEILING, got: $out"; fail=1 ;; esac
+
+printf '{"type":"assistant","message":{"usage":{"input_tokens":2,"cache_read_input_tokens":30000,"cache_creation_input_tokens":0}}}\n' > "$SD/t.jsonl"
+rm -rf "${TMPDIR:-/tmp}/claude-devkit/strx"
+stride_run strx DEVKIT_CONTEXT_STRIDE=abc >/dev/null
+grow_turn 85000 100
+out=$(stride_run strx DEVKIT_CONTEXT_STRIDE=abc)
+case "$out" in *"CEILING"*) pass=$((pass + 1)) ;;
+    *) echo "FAIL: context-budget: invalid stride measures every call — expected CEILING, got: $out"; fail=1 ;; esac
+rm -rf "$SD" "${TMPDIR:-/tmp}/claude-devkit/strs" "${TMPDIR:-/tmp}/claude-devkit/strg" "${TMPDIR:-/tmp}/claude-devkit/strx"
+
 # ── precompact-snapshot + session-bootstrap: compaction with nobody watching ──
 # The loop that replaces "human opens a fresh session": snapshot before the
 # summary, re-inject after it, re-arm the latches for the next climb.

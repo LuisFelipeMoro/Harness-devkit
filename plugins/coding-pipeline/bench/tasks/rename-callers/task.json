@@ -1,0 +1,1 @@
+{"id": "rename-callers", "prompt": "Rename fetch_user_record to load_user in store.py and update every caller in the workspace, so the old name appears in no .py file. Behaviour is unchanged."}
