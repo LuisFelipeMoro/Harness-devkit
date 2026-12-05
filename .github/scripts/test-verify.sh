@@ -586,6 +586,40 @@ check "tautology-scan --diff: unchanged tautology ignored" 0 "$rc"
 case "$out" in *old.test.js*) echo "FAIL: tautology-scan --diff: unchanged tautology ignored — old.test.js (outside the diff) leaked into output"; fail=1 ;; *) pass=$((pass + 1)) ;; esac
 cd - >/dev/null || exit
 
+# Touched file: s.test.js carries a pre-existing tautology on line 1 (shared history). The
+# feature appends to the same file, so the file is in the diff but line 1 is not this change's.
+tsr3="$W/tsr3"
+mkrepo "$tsr3"
+cd "$tsr3" || exit
+printf 'expect(a).toBe(a);\n' > s.test.js
+git -c user.email=t@t -c user.name=t add s.test.js
+git -c user.email=t@t -c user.name=t commit -q -m "add s.test.js (shared by release and feat)"
+git branch -f release/x-abc HEAD
+printf 'expect(f(1)).toBe(2);\n' >> s.test.js
+git -c user.email=t@t -c user.name=t commit -q -am "feat: append a clean test"
+out=$(python3 "$V/tautology-scan.py" --diff release/x-abc 2>&1); rc=$?
+check "tautology-scan --diff: pre-existing line in touched file ignored" 0 "$rc" "$out" "PASS — 1 test file(s)"
+printf 'expect(b).toBe(b);\n' >> s.test.js
+git -c user.email=t@t -c user.name=t commit -q -am "feat: append a tautology"
+out=$(python3 "$V/tautology-scan.py" --diff release/x-abc 2>&1); rc=$?
+check "tautology-scan --diff: added line in touched file reported" 1 "$rc" "$out" "s.test.js:3 — expect(b).toBe(b);"
+case "$out" in *s.test.js:1*) echo "FAIL: tautology-scan --diff: added line in touched file reported — pre-existing s.test.js:1 leaked into output"; fail=1 ;; *) pass=$((pass + 1)) ;; esac
+cd - >/dev/null || exit
+
+# The spy check is file-level: an assertion on a pre-existing line still reads a spy the change adds.
+tsrspy="$W/tsrspy"
+mkrepo "$tsrspy"
+cd "$tsrspy" || exit
+printf 'expect(onSave).toHaveBeenCalled();\n' > spy.test.js
+git -c user.email=t@t -c user.name=t add spy.test.js
+git -c user.email=t@t -c user.name=t commit -q -m "add spy.test.js (shared by release and feat)"
+git branch -f release/x-abc HEAD
+printf 'const onSave = jest.fn();\n' >> spy.test.js
+git -c user.email=t@t -c user.name=t commit -q -am "feat: install the spy"
+out=$(python3 "$V/tautology-scan.py" --diff release/x-abc 2>&1); rc=$?
+check "tautology-scan --diff: spy read on an old line counts" 0 "$rc" "$out" "PASS — 1 test file(s)"
+cd - >/dev/null || exit
+
 # No test file in diff
 tsr4="$W/tsr4"
 mkrepo "$tsr4"
@@ -1348,7 +1382,7 @@ check "checkpoint-m: leftover break marker fails" 1 "$rc" "$out" "M: FAIL break-
 case "$out" in *"m_test.go.devkit-break"*) pass=$((pass + 1)) ;; *) echo "FAIL: checkpoint-m: leftover break marker fails — missing marker path in output"; fail=1 ;; esac
 cd - >/dev/null || exit
 
-# ── checkpoint-m.sh: reports every failure at once ───────────────────────────
+# ── checkpoint-m.sh: reports every cheap-check failure at once─────────────────────────
 cp9="$W/cp9"
 mkrepo "$cp9"
 cd "$cp9" || exit
@@ -1358,14 +1392,18 @@ cat > "$W/cp9-spec.md" <<'MD'
 | Test Name | Input | Expected |
 |---|---|---|
 | `TestN` | a | b |
+| `TestNeverWritten` | a | b |
 MD
+# Two cheap failures (file-set, spec-rows). --gates false would be a third, but the gate chain is
+# skipped once a cheaper check has failed: it is the slow part and must be rerun after the fix.
 out=$(bash "$V/checkpoint-m.sh" --base release/x-abc --spec "$W/cp9-spec.md" --tests filler_test.go --expect filler_test.go filler.go never_here.go --gates false 2>&1); rc=$?
-check "checkpoint-m: reports every failure at once" 1 "$rc" "$out" "M: FAIL (2)"
+check "checkpoint-m: reports every cheap-check failure at once" 1 "$rc" "$out" "M: FAIL (2)"
+check "checkpoint-m: gates skipped after an earlier failure" 1 "$rc" "$out" "M: gates SKIPPED — an earlier check failed"
 # The summary line "M: FAIL (2)" itself starts with "M: FAIL " — matched
 # separately (a check name followed by an em-dash) so it is never counted
 # as one of the individual failures it is summarising.
 fail_lines=$(printf '%s\n' "$out" | grep -cE '^M: FAIL [a-z-]+ — ')
-[ "$fail_lines" = "2" ] && pass=$((pass + 1)) || { echo "FAIL: checkpoint-m: reports every failure at once — expected 2 'M: FAIL' lines, got $fail_lines"; fail=1; }
+[ "$fail_lines" = "2" ] && pass=$((pass + 1)) || { echo "FAIL: checkpoint-m: reports every cheap-check failure at once — expected 2 'M: FAIL' lines, got $fail_lines"; fail=1; }
 cd - >/dev/null || exit
 
 # ── checkpoint-m.sh: gates command failure is reported ───────────────────────
@@ -1373,12 +1411,14 @@ cp10="$W/cp10"
 mkrepo "$cp10"
 cd "$cp10" || exit
 printf 'func TestG(t *testing.T) {}\n' > g_test.go
+# The filler clears the dup check: gates run only when every cheaper check passed.
+write_dup_filler g.go
 cat > "$W/cp10-spec.md" <<'MD'
 | Test Name | Input | Expected |
 |---|---|---|
 | `TestG` | a | b |
 MD
-out=$(bash "$V/checkpoint-m.sh" --base release/x-abc --spec "$W/cp10-spec.md" --tests g_test.go --expect g_test.go --gates false 2>&1); rc=$?
+out=$(bash "$V/checkpoint-m.sh" --base release/x-abc --spec "$W/cp10-spec.md" --tests g_test.go --expect g_test.go g.go --gates false 2>&1); rc=$?
 check "checkpoint-m: gates command failure is reported" 1 "$rc" "$out" "M: FAIL gates"
 cd - >/dev/null || exit
 

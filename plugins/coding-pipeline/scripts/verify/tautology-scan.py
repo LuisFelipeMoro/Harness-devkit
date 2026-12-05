@@ -36,7 +36,7 @@ import os
 import re
 import subprocess
 import sys
-from typing import List, Union
+from typing import List, Set, Union
 
 SKIP_DIRS = {"node_modules", "vendor", ".git", "testdata", "__pycache__", "target", "dist"}
 
@@ -175,6 +175,29 @@ def diff_files(base: str, paths: List[str]) -> Union[List[str], str]:
     return [os.path.join(top, f) for f in files]
 
 
+HUNK_RE = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
+
+
+def added_lines(base: str, path: str) -> Union[Set[int], str]:
+    """Line numbers of path that the diff base...HEAD added, or a str UNMEASURED reason.
+    A touched test file keeps its pre-existing lines out of the scan: they are not this
+    change's tests, and flagging them sends QA to clear history instead of the diff."""
+    # base was validated by diff_files (BASE_REF_RE: leading alnum), so it cannot read as an option.
+    diff = subprocess.run(
+        ["git", "diff", "-U0", "--no-color", "--no-ext-diff", f"{base}...HEAD", "--", path],
+        capture_output=True, check=False,
+    )
+    if diff.returncode != 0:
+        return "git diff -U0 failed"
+    added: Set[int] = set()
+    for raw in diff.stdout.decode("utf-8", errors="replace").splitlines():
+        m = HUNK_RE.match(raw)
+        if m:
+            start, count = int(m.group(1)), int(m.group(2) or "1")
+            added.update(range(start, start + count))
+    return added
+
+
 def walk(paths):
     for p in paths:
         if os.path.isfile(p):
@@ -187,7 +210,8 @@ def walk(paths):
                     yield full
 
 
-def scan(path, hits, unmeasured):
+def scan(path, hits, unmeasured, only=None):
+    """only: the line numbers to report (--diff), or None for every line."""
     try:
         with open(path, encoding="utf-8", errors="replace") as fh:
             lines = fh.read().splitlines()
@@ -202,6 +226,11 @@ def scan(path, hits, unmeasured):
     spy_read = False
 
     for i, line in enumerate(lines, 1):
+        if only is not None and i not in only:
+            # Still read for the file-level spy check: a reader on an old line counts.
+            if SPY_READ.search(line):
+                spy_read = True
+            continue
         for pat in SELF_ASSERT:
             if pat.search(line):
                 hits.append(("SELF-ASSERT", path, i, line.strip()[:110]))
@@ -234,6 +263,7 @@ def main(argv):
             print("usage: tautology-scan.py --diff <base> [<path>...]", file=sys.stderr)
             return 2
         base, paths = argv[1], argv[2:]
+        diff_base = base
         result = diff_files(base, paths)
         if isinstance(result, str):
             print(f"TAUTOLOGY-SCAN: UNMEASURED — {result}", file=sys.stderr)
@@ -246,6 +276,7 @@ def main(argv):
             print("TAUTOLOGY-SCAN: UNMEASURED — no test file in diff", file=sys.stderr)
             return 2
     else:
+        diff_base = None
         seen = []
         dedup = set()
         for f in walk(argv):
@@ -274,7 +305,13 @@ def main(argv):
         if not os.path.isfile(f):
             unmeasured.append(f)
             continue
-        scan(f, hits, unmeasured)
+        only = None
+        if diff_base is not None:
+            only = added_lines(diff_base, f)
+            if isinstance(only, str):
+                unmeasured.append(f)
+                continue
+        scan(f, hits, unmeasured, only)
 
     for label, path, line, text in hits:
         if label == "SYMLINK":

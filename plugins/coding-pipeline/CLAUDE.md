@@ -124,9 +124,7 @@ Front-load reasoning into planning so execution is mechanical: get the plan tigh
 - **context7 for docs**: Always fetch current docs via context7 for any library/framework/SDK/API — never rely on training data alone
 - **Notifications**: Use PushNotification when waiting >30s on external process, CI, or user input
 - **Branching**: work on the current branch; on `main`/`master` cut `feat/{slug}` (`fix/{slug}` for `/bugfix`) first. Never commit or merge to `main`; push or open a PR only when asked. See `references/branching.md`; worktrees are an execution mode for parallel `coder` rows only (`references/delivery-and-worktree.md`)
-- **Never read `.env` or `.envrc`**: May contain production secrets — never read, never echo, never log
 - **After git push**: the hook reports how many PR comments are open. `/pr-fix` triages them: a valid issue (bug/missing test/security hole) is fixed and answered with what changed; a non-actionable one (style preference/opinion/already done) is answered with why. Never leave PR comments unanswered.
-- **Load references lazily**: a reference is read only when its trigger fires, one file at a time; exactly one language file up front (see Quality Gates); dispatch prompts pass paths, never contents.
 
 ## Skills
 
