@@ -40,14 +40,15 @@ from datetime import datetime, timezone
 from functools import partial
 from typing import Any, Callable
 
-SCHEMA = 2
-SCHEMAS_READ = (1, 2)  # 1 predates StageResult.reason: its stages are read with reason ""
-STAGE_NAMES = ("code", "validate", "review")
+SCHEMA = 3
+# 1 predates StageResult.reason (read with reason ""); 1 and 2 predate StageResult.head (read with head "")
+SCHEMAS_READ = (1, 2, 3)
+STAGE_NAMES = ("code", "validate", "review", "security")
 STAGE_STATUSES = ("ok", "limit", "needs_user", "budget", "error")
 RUN_STATUSES = ("running", "done", "stopped", "refused")
 DEFAULT_TIMEOUT_S = 3600  # per stage; the driver and bench read this one value (ADR-7)
 DEFAULT_BUDGET_USD = 8.0  # per stage: room for three fix rounds (ADR-7, grill G6)
-SENTINEL_NAMES = ("VERDICT_LINE", "REVIEW_SCORE", "NEEDS_USER")
+SENTINEL_NAMES = ("VERDICT_LINE", "REVIEW_SCORE", "NEEDS_USER", "SECURITY_VERDICT")
 # The limit message must open a line: ordinary text that only mentions it is not a usage-limit stop.
 LIMIT_RE = re.compile(r"^\W*(?:you've |you have )?hit your [^\n]*limit", re.IGNORECASE | re.MULTILINE)
 # Markdown wrapping a sentinel line may carry: code ticks, bold stars, a blockquote mark, whitespace.
@@ -60,7 +61,7 @@ Runner = Callable[[list[str], str], tuple[int, str, str]]
 
 @dataclass
 class StageResult:
-    stage: str  # code | validate | review
+    stage: str  # code | validate | review | security
     status: str  # ok | limit | needs_user | budget | error
     exit_code: int  # -1 when claude never ran to an exit
     subtype: str  # JSON payload subtype only; "" when the stage did not run to an exit
@@ -73,9 +74,11 @@ class StageResult:
     cache_creation: int
     turns: int
     session_id: str  # audit only
-    sentinel: str | None  # last VERDICT_LINE / REVIEW_SCORE / NEEDS_USER line
+    sentinel: str | None  # last VERDICT_LINE / REVIEW_SCORE / NEEDS_USER / SECURITY_VERDICT line
     wall_s: int
     finished_at: str  # ISO-8601 UTC
+    # HEAD sha when the stage finished; "" when it was not read (schema 1 and 2 records, unrun stages)
+    head: str = ""
 
 
 @dataclass
@@ -322,6 +325,7 @@ _STAGE_FIELDS: dict[str, FieldSpec] = {
     "sentinel": ((str, type(None)), "str|None", None),
     "wall_s": ((int,), "int", None),
     "finished_at": ((str,), "str", None),
+    "head": ((str,), "str", None),
 }
 
 
@@ -353,11 +357,16 @@ def _check_fields(record: dict[str, Any], spec: dict[str, FieldSpec]) -> None:
 
 
 def _stage_from(item: Any, schema: int) -> StageResult:
-    """One stage record. Schema 1 predates `reason`, so its stages read with reason ""."""
-    expected = _names(StageResult) - ({"reason"} if schema == 1 else set())
+    """One stage record. Schema 1 predates `reason`; schemas 1 and 2 predate `head`. Absent fields read as ""."""
+    absent = set()
+    if schema == 1:
+        absent.add("reason")
+    if schema < 3:
+        absent.add("head")
+    expected = _names(StageResult) - absent
     if not isinstance(item, dict) or set(item) != expected:
         raise ValueError("a stage record does not match the declared fields")
-    record = {"reason": "", **item}
+    record = {"reason": "", "head": "", **item}
     _check_fields(record, _STAGE_FIELDS)
     return StageResult(**record)
 

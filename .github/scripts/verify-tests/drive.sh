@@ -90,6 +90,7 @@ printf '%s\0' "$@" > "$DRIVE_SPY/call-$n.argv"
 case "$2" in
     /validate-code*) stage=validate ;;
     /review-code*) stage=review ;;
+    /security-audit*) stage=security ;;
     *) stage=code ;;
 esac
 if [ -f "$DRIVE_FIX/$stage.write" ]; then
@@ -130,7 +131,7 @@ def value(argv, flag):
 def prompt(argv):
     return argv[argv.index("-p") + 1]
 def stage(argv):
-    return {"/code": "code", "/validate-code": "validate", "/review-code": "review"}.get(prompt(argv).split(" ")[0], "?")
+    return {"/code": "code", "/validate-code": "validate", "/review-code": "review", "/security-audit": "security"}.get(prompt(argv).split(" ")[0], "?")
 grant = bool(calls) and all(
     value(a, "--permission-mode") == "acceptEdits"
     and value(a, "--allowedTools") == GRANT
@@ -170,6 +171,8 @@ ds_new() {  # ds_new <name> <branch> — a repo with an approved plan and a happ
 VERDICT_LINE: PRODUCTION READY 8.5"
     ds_fix "$DS_FIX" review "Reviewed alpha.
 REVIEW_SCORE: 9 pass"
+    ds_fix "$DS_FIX" security "Audited alpha.
+SECURITY_VERDICT: APPROVED"
     echo "src/a.go" > "$DS_FIX/code.write"
     DS_FAIL=""
 }
@@ -210,8 +213,8 @@ cp "$DS_R/docs/plans/alpha/run-state.json" "$W/ds-resume-before.json"
 ds_fix "$DS_FIX" validate "VERDICT_LINE: PRODUCTION READY 8.5"
 ds_go --plan docs/plans/alpha/plan.md --resume-from validate
 same=$(python3 -c 'import json,sys; a=json.load(open(sys.argv[1]))["stages"][0]; b=json.load(open(sys.argv[2]))["stages"][0]; print("same" if a == b else "changed")' "$W/ds-resume-before.json" "$DS_R/docs/plans/alpha/run-state.json")
-[ "$DS_RC" = 0 ] && [ "$(ds_calls)" = 2 ] && [ "$same" = same ]; rc=$?
-check "drive: resume-from validate" 0 "$rc" "$DS_OUT $(ds_facts) code_record=$same" "calls=2 stages=validate,review resume=0 grant=ok answers=ok state=done recs=3 code_record=same"
+[ "$DS_RC" = 0 ] && [ "$(ds_calls)" = 3 ] && [ "$same" = same ]; rc=$?
+check "drive: resume-from validate" 0 "$rc" "$DS_OUT $(ds_facts) code_record=$same" "calls=3 stages=validate,review,security resume=0 grant=ok answers=ok state=done recs=4 code_record=same"
 
 # AC12b: a resume past the code stage needs a code commit, a code record, and (for review) a validate record.
 ds_new nothing feat/x; rm -f "$DS_FIX/code.write"
@@ -237,12 +240,12 @@ ds_new conditions feat/x; ds_fix "$DS_FIX" validate "VERDICT_LINE: READY WITH CO
 ds_go --plan docs/plans/alpha/plan.md
 setup=$(ds_stop)
 ds_go --plan docs/plans/alpha/plan.md --resume-from review
-[ "$setup" = "validate verdict READY WITH CONDITIONS 7.6" ] && [ "$DS_RC" = 0 ] && [ "$(ds_calls)" = 1 ]; rc=$?
-check "drive: resume-from review after conditions" 0 "$rc" "$DS_OUT $(ds_facts)" "calls=1 stages=review resume=0 grant=ok answers=ok state=done recs=3"
+[ "$setup" = "validate verdict READY WITH CONDITIONS 7.6" ] && [ "$DS_RC" = 0 ] && [ "$(ds_calls)" = 2 ]; rc=$?
+check "drive: resume-from review after conditions" 0 "$rc" "$DS_OUT $(ds_facts)" "calls=2 stages=review,security resume=0 grant=ok answers=ok state=done recs=4"
 
 ds_new happy feat/x; c0=$(ds_commits); ds_go --plan docs/plans/alpha/plan.md
-[ "$DS_RC" = 0 ] && [ "$(ds_commits)" = $((c0 + 1)) ] && [ "$(ds_calls)" = 3 ]; rc=$?
-check "drive: happy path three fresh stages" 0 "$rc" "$DS_OUT $(ds_facts)" "calls=3 stages=code,validate,review resume=0 grant=ok answers=ok state=done recs=3"
+[ "$DS_RC" = 0 ] && [ "$(ds_commits)" = $((c0 + 1)) ] && [ "$(ds_calls)" = 4 ]; rc=$?
+check "drive: happy path four fresh stages" 0 "$rc" "$DS_OUT $(ds_facts)" "calls=4 stages=code,validate,review,security resume=0 grant=ok answers=ok state=done recs=4"
 
 ds_new conditions feat/x; ds_fix "$DS_FIX" validate "VERDICT_LINE: READY WITH CONDITIONS 7.6"
 ds_go --plan docs/plans/alpha/plan.md
@@ -306,6 +309,43 @@ ds_happy
 rc=1; [ "$DS_RC" = 0 ] && ! grep -q '^push' "$DS_GLOG" && rc=0
 check "drive: never pushes" 0 "$rc" "$DS_OUT $(cat "$DS_GLOG")" "commit -m"
 
+# ── drive: security stage (AC11) ────────────────────────────────────────────
+# SECURITY_VERDICT advances only when it reads exactly APPROVED. The stage may not move HEAD or
+# write outside docs/. ds_last prints the final run-state record as stage:status.
+ds_last() { python3 -c 'import json,sys; s=json.load(open(sys.argv[1]))["stages"][-1]; print(s["stage"] + ":" + s["status"])' "$DS_R/docs/plans/alpha/run-state.json"; }
+
+ds_new sec-approved feat/x
+ds_go --plan docs/plans/alpha/plan.md
+[ "$DS_RC" = 0 ] && [ "$(ds_calls)" = 4 ] && [ "$(ds_last)" = security:ok ]; rc=$?
+check "drive: security stage advances only on SECURITY_VERDICT: APPROVED" 0 "$rc" "$DS_OUT $(ds_facts) last=$(ds_last)" "calls=4 stages=code,validate,review,security resume=0 grant=ok answers=ok state=done recs=4 last=security:ok"
+
+ds_new sec-conditions feat/x; ds_fix "$DS_FIX" security "Audited alpha.
+SECURITY_VERDICT: APPROVED WITH CONDITIONS"
+ds_go --plan docs/plans/alpha/plan.md
+[ "$DS_RC" = 1 ] && [ "$(ds_calls)" = 4 ] && [ "$(ds_last)" = security:ok ] \
+    && [ "$(ds_stop)" = "security verdict APPROVED WITH CONDITIONS" ]; rc=$?
+check "drive: APPROVED WITH CONDITIONS stops the run at security" 0 "$rc" "$DS_OUT $(ds_facts)" "STOPPED — security verdict APPROVED WITH CONDITIONS"
+
+ds_new sec-missing feat/x; ds_fix "$DS_FIX" security "Audited alpha; looks fine."
+ds_go --plan docs/plans/alpha/plan.md
+[ "$DS_RC" = 1 ] && [ "$(ds_calls)" = 4 ] && [ "$(ds_stop)" = "no SECURITY_VERDICT" ]; rc=$?
+check "drive: a missing security verdict stops the run" 0 "$rc" "$DS_OUT $(ds_facts)" "STOPPED — no SECURITY_VERDICT"
+
+ds_new sec-tree feat/x; ds_fix "$DS_FIX" security "Audited alpha.
+SECURITY_VERDICT: APPROVED"
+echo "src/x.go" > "$DS_FIX/security.write"
+ds_go --plan docs/plans/alpha/plan.md
+[ "$DS_RC" = 1 ] && [ "$(ds_calls)" = 4 ] && [ "$(ds_stop)" = "security stage modified the tree" ]; rc=$?
+check "drive: a security stage that changes the tree stops the run" 0 "$rc" "$DS_OUT $(ds_facts)" "STOPPED — security stage modified the tree"
+
+# AC11: --resume-from security needs a recorded review that ended ok and passed. A review that
+# ended needs_user is refused before any stage is dispatched.
+ds_happy
+python3 -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); [s.update(status="needs_user") for s in d["stages"] if s["stage"]=="review"]; json.dump(d, open(p,"w"))' "$DS_R/docs/plans/alpha/run-state.json"
+ds_go --plan docs/plans/alpha/plan.md --resume-from security
+[ "$DS_RC" = 2 ] && [ "$(ds_calls)" = 0 ]; rc=$?
+check "drive: --resume-from security needs a passing review record" 0 "$rc" "$DS_OUT" "--resume-from security: the recorded review stage ended needs_user"
+
 # ── drive: resume ancestry, failed code record, driver lock, stale tmp, template exemption ──
 # AC9 / AC18 / AC15 / SEC-3 / SEC-5. Every git call here sets its own identity, so nothing relies
 # on a global or repo config (CI runs with user.useConfigOnly=true).
@@ -333,8 +373,8 @@ check "drive: resume refused when HEAD does not descend from base" 0 "$rc" "$DS_
 
 ds_happy
 ds_go --plan docs/plans/alpha/plan.md --resume-from validate
-[ "$DS_RC" != 2 ] && [ "$(ds_calls)" = 2 ]; rc=$?
-check "drive: resume allowed when HEAD descends from base" 0 "$rc" "$DS_OUT $(ds_facts)" "calls=2 stages=validate,review"
+[ "$DS_RC" != 2 ] && [ "$(ds_calls)" = 3 ]; rc=$?
+check "drive: resume allowed when HEAD descends from base" 0 "$rc" "$DS_OUT $(ds_facts)" "calls=3 stages=validate,review,security"
 
 ds_new locked feat/x
 lock_ready="$W/drive-lock-ready"; rm -f "$lock_ready"
@@ -379,7 +419,7 @@ ds_new envtpl feat/x
 printf 'src/a.go\n%s\n' "$ENV_TPL" > "$DS_FIX/code.write"
 ds_go --plan docs/plans/alpha/plan.md
 committed=$(git -C "$DS_R" diff-tree --no-commit-id --name-only -r HEAD)
-[ "$DS_RC" = 0 ] && [ "$(ds_calls)" = 3 ] && printf '%s\n' "$committed" | grep -qxF "$ENV_TPL"; rc=$?
+[ "$DS_RC" = 0 ] && [ "$(ds_calls)" = 4 ] && printf '%s\n' "$committed" | grep -qxF "$ENV_TPL"; rc=$?
 check "drive: commits env template file" 0 "$rc" "$DS_OUT $committed" "$ENV_TPL"
 
 ds_new lookalike feat/x; c0=$(ds_commits)

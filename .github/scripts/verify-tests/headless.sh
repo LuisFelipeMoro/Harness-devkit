@@ -81,6 +81,8 @@ stage = dict(stage="code", status="ok", exit_code=0, subtype="success", reason="
              session_id="s", sentinel=None, wall_s=1, finished_at="2026-11-18T00:00:00+00:00")
 if schema == 1:
     del stage["reason"]
+if schema == 3:
+    stage["head"] = "f00dfeed"
 stage.update(over)
 state = dict(schema=schema, plan="docs/plans/x/plan.md", slug="x", branch="feat/x", base="main",
              mode="sequential", stages=[stage], status="done", stop_reason=None)
@@ -120,7 +122,7 @@ finally:
     shutil.rmtree(root, ignore_errors=True)
 PY
 ); rc=$?
-check "headless: state written as schema 2" 0 "$rc" "$out" "schema=2 reason_on_every_stage=True"
+check "headless: state written as schema 3" 0 "$rc" "$out" "schema=3 reason_on_every_stage=True"
 
 hl_s1="$W/hl-schema1"; hl_state "$hl_s1" 1 '{}'
 out=$(hl_py <<PY
@@ -130,6 +132,33 @@ print(f"runs={len(runs)} reasons={[s.reason for r in runs for s in r.stages]}")
 PY
 ); rc=$?
 check "headless: schema 1 record still read" 0 "$rc" "$out" "runs=1 reasons=['']"
+
+# AC11: schema 3 records each stage's head; schema 1 and 2 records still read, with head "".
+hl_s2="$W/hl-schema2-read"; hl_state "$hl_s2" 2 '{}'
+hl_s3="$W/hl-schema3-read"; hl_state "$hl_s3" 3 '{}'
+out=$(hl_py <<PY
+import os, shutil, tempfile
+from headless import load_runs, RunState, StageResult, write_state
+def heads(root):
+    return [s.head for r in load_runs(root) for s in r.stages]
+stage = StageResult(stage="code", status="ok", exit_code=0, subtype="success", reason="", model="sonnet",
+                    cost_usd=0.5, input_tokens=1, output_tokens=1, cache_read=0, cache_creation=0,
+                    turns=1, session_id="s", sentinel=None, wall_s=1, finished_at="2026-11-18T00:00:00+00:00",
+                    head="abc123")
+state = RunState(plan="docs/plans/x/plan.md", slug="x", branch="feat/x", base="main", mode="sequential",
+                 stages=[stage], status="done", stop_reason=None)
+rt_root = tempfile.mkdtemp(prefix="hl-head-")
+try:
+    os.makedirs(os.path.join(rt_root, "docs", "plans", "x"))
+    write_state(os.path.join(rt_root, "docs", "plans", "x", "run-state.json"), state)
+    roundtrip = heads(rt_root)
+finally:
+    shutil.rmtree(rt_root, ignore_errors=True)
+s1, s2, s3 = heads("$hl_s1"), heads("$hl_s2"), heads("$hl_s3")
+print(f"roundtrip={roundtrip} s1={s1} s2={s2} s3={s3}")
+PY
+); rc=$?
+check "headless: schema 3 records the stage head and still reads schema 1 and 2" 0 "$rc" "$out" "roundtrip=['abc123'] s1=[''] s2=[''] s3=['f00dfeed']"
 
 out=$(hl_py <<'PY'
 import json
@@ -340,7 +369,7 @@ try:
     top = {"schema", "plan", "slug", "branch", "base", "mode", "stages", "status", "stop_reason"}
     per_stage = {"stage", "status", "exit_code", "subtype", "reason", "model", "cost_usd", "input_tokens",
                  "output_tokens", "cache_read", "cache_creation", "turns", "session_id", "sentinel",
-                 "wall_s", "finished_at"}
+                 "wall_s", "finished_at", "head"}
     keys_ok = set(rec) == top and all(set(s) == per_stage for s in rec["stages"])
     print(f"keys={'declared' if keys_ok else 'MISMATCH'} secret={'absent' if 'SECRET-x' not in text else 'LEAKED'}")
 finally:

@@ -16,13 +16,15 @@ and no state is written. Under the lock, interrupted run-state.json.*.tmp files 
 
 Stages advance only on green: after code, a non-empty change outside docs/ that commits on the
 feature branch (only paths outside docs/ are staged, ADR-5 / G5); after validate, the last
-VERDICT_LINE reads `PRODUCTION READY`; after review, the last REVIEW_SCORE ends in `pass`. Any
-other outcome stops the run with `stop_reason` recorded. A usage limit stops it and is never
-retried (SEC-4). The driver never pushes and never opens a PR; it stops after review.
+VERDICT_LINE reads `PRODUCTION READY`; after review, the last REVIEW_SCORE ends in `pass`; after
+security, the last SECURITY_VERDICT is exactly `APPROVED` and the stage left HEAD and the worktree
+(outside docs/) as it found them. Any other outcome stops the run with `stop_reason` recorded. A
+usage limit stops it and is never retried (SEC-4). The driver never pushes and never opens a PR;
+the run ends after the security stage.
 
 Usage: drive.py --plan <docs/plans/{slug}/plan.md> [--model sonnet] [--mode sequential]
-                [--budget-usd 8] [--resume-from code|validate|review]
-Exit 0 — all three stages advanced.
+                [--budget-usd 8] [--resume-from code|validate|review|security]
+Exit 0 — all four stages advanced.
 Exit 1 — stopped by a rule (the reason is printed and recorded in run-state.json).
 Exit 2 — refused before any stage ran: a precondition failed, or the arguments were malformed.
 """
@@ -57,18 +59,23 @@ from headless import (
 SLUG_RE = re.compile(r"[a-z0-9-]+")  # fullmatch of this is ^[a-z0-9-]+$ with no trailing newline
 MODEL_RE = re.compile(r"[a-z0-9][a-z0-9.-]{0,39}")
 MODES = ("inline", "single", "sequential", "parallel")
-STAGES = ("code", "validate", "review")
+STAGES = ("code", "validate", "review", "security")
 MAINLINES = ("main", "master")
 FLAGS = ("--plan", "--model", "--mode", "--budget-usd", "--resume-from")
 DEFAULT_MODEL = "sonnet"
 DEFAULT_MODE = "sequential"
 USAGE = (
     "usage: drive.py --plan <docs/plans/{slug}/plan.md> [--model sonnet] [--mode sequential] "
-    "[--budget-usd 8] [--resume-from code|validate|review]"
+    "[--budget-usd 8] [--resume-from code|validate|review|security]"
 )
 # G1: the only tools a stage is granted. No WebFetch, no WebSearch; destructive-guard.sh stays active.
 ALLOWED_TOOLS = "Bash,Agent,Glob,Grep,Skill,Read(~/.claude/**)"
-STAGE_COMMAND = {"code": "/code", "validate": "/validate-code", "review": "/review-code"}
+STAGE_COMMAND = {
+    "code": "/code",
+    "validate": "/validate-code",
+    "review": "/review-code",
+    "security": "/security-audit",
+}
 # C4 answers keys, in table order. run_mode is the only key the driver varies.
 ANSWERS_TEMPLATE = (
     "plan_not_approved=stop; uncommitted=stop; run_mode={mode}; fix_rounds_exhausted=stop; "
@@ -77,6 +84,9 @@ ANSWERS_TEMPLATE = (
 )
 NEEDS_USER_RULE = (
     "A question with no key in Answers: print NEEDS_USER: <question> as the plain last line and stop. Never guess."
+)
+SECURITY_VERDICT_RULE = (
+    "Print SECURITY_VERDICT: <APPROVED | APPROVED WITH CONDITIONS | BLOCKED> as the plain last line of your reply."
 )
 VERDICT_RE = re.compile(r"VERDICT_LINE: (PRODUCTION READY|READY WITH CONDITIONS|NOT READY) (\d+(?:\.\d+)?)(?:/10)?")
 STOP_REASON_MAX = 300  # ≤ 300 chars, per AC11
@@ -269,7 +279,7 @@ def load_prior(opts: Options, ctx: Context, git: GitFn) -> RunState | None:
         if not os.path.exists(state_path):
             raise Refused(f"--resume-from {opts.resume_from}: no run-state.json at {state_path}; nothing to resume from")
         raise Refused(f"--resume-from {opts.resume_from}: run-state.json at {state_path} is not a schema-valid record")
-    if opts.resume_from in ("validate", "review") and prior is not None:
+    if opts.resume_from in ("validate", "review", "security") and prior is not None:
         _check_resume_record(opts.resume_from, prior, ctx, git)
     return prior
 
@@ -292,18 +302,41 @@ def _check_resume_record(stage: str, prior: RunState, ctx: Context, git: GitFn) 
         raise Refused(f"--resume-from {stage}: HEAD does not descend from the recorded base {prior.base}; the branch was rewritten")
     if ancestry != 0:
         raise Refused("cannot check ancestry of the recorded base")
-    if stage == "review" and "validate" not in recorded:
-        raise Refused("--resume-from review: the recorded run has no validate stage record; review would skip validation")
+    if stage in ("review", "security") and "validate" not in recorded:
+        raise Refused(f"--resume-from {stage}: the recorded run has no validate stage record; {stage} would skip validation")
+    if stage == "security":
+        _check_review_passed(stage, prior)
 
 
-def build_prompt(stage: str, opts: Options, ctx: Context) -> str:
-    """The stage's skill command, the Answers line (C4 keys) and the NEEDS_USER rule."""
+def _check_review_passed(stage: str, prior: RunState) -> None:
+    """Refuse a security resume unless the recorded review stage ended ok with a passing REVIEW_SCORE (AC11)."""
+    reviews = [run for run in prior.stages if run.stage == "review"]
+    if not reviews:
+        raise Refused(f"--resume-from {stage}: the recorded run has no review stage record; {stage} would skip review")
+    review = reviews[-1]
+    if review.status != "ok":
+        raise Refused(f"--resume-from {stage}: the recorded review stage ended {review.status}; rerun from review")
+    reason = _review_score(review.sentinel or "")
+    if reason is not None:
+        raise Refused(f"--resume-from {stage}: the recorded review did not pass ({reason})")
+
+
+def build_prompt(stage: str, opts: Options, ctx: Context, base: str) -> str:
+    """The stage's skill command, the Answers line (C4 keys) and the NEEDS_USER rule.
+
+    `base` is the commit the run started from: the security stage audits `base..HEAD`.
+    """
     if stage == "review":
         command = f"{STAGE_COMMAND[stage]} {ctx.branch} --spec {opts.plan}"
+    elif stage == "security":
+        command = f"{STAGE_COMMAND[stage]} {base}..HEAD"
     else:
         command = f"{STAGE_COMMAND[stage]} {opts.plan}"
     answers = ANSWERS_TEMPLATE.format(mode=opts.mode)
-    return f"{command}\nAnswers: {answers}\n{NEEDS_USER_RULE}"
+    prompt = f"{command}\nAnswers: {answers}\n{NEEDS_USER_RULE}"
+    if stage == "security":
+        prompt += f"\n{SECURITY_VERDICT_RULE}"
+    return prompt
 
 
 def _tail(text: str) -> str:
@@ -377,8 +410,39 @@ def _review_score(text: str) -> str | None:
     return "unreadable REVIEW_SCORE"
 
 
-def _advance(stage: str, result: StageResult, text: str, ctx: Context, git: GitFn) -> str | None:
-    """None when the stage advanced; else the rule that stopped the run."""
+def _security_verdict(text: str) -> str | None:
+    """None when the last SECURITY_VERDICT is exactly APPROVED; else the stop reason. No prefix match (AC11)."""
+    line = last_sentinel(text, "SECURITY_VERDICT")
+    if line is None:
+        return "no SECURITY_VERDICT"
+    verdict = _after(line, "SECURITY_VERDICT")
+    if verdict != "APPROVED":
+        return f"security verdict {verdict or '(empty)'}"
+    return None
+
+
+def _security_tree(pre_head: str, ctx: Context, git: GitFn) -> str | None:
+    """None when the security stage left HEAD and the worktree outside docs/ as it found them (AC11, SEC-3)."""
+    rc, head, _err = git(["rev-parse", "HEAD"], ctx.root)
+    if rc != 0 or not head.strip():
+        return "cannot read HEAD after the security stage"
+    rc, porcelain, _err = git(["status", "--porcelain", "-z", "--untracked-files=all"], ctx.root)
+    if rc != 0:
+        return "cannot read git status after the security stage"
+    if head.strip() != pre_head or _foreign_paths(porcelain):
+        return "security stage modified the tree"
+    return None
+
+
+def _head(root: str, git: GitFn) -> str | None:
+    """The HEAD sha, or None when git could not say. The caller stops on None: nothing unmeasured passes."""
+    rc, out, _err = git(["rev-parse", "HEAD"], root)
+    sha = out.strip()
+    return sha if rc == 0 and sha else None
+
+
+def _advance(stage: str, result: StageResult, text: str, ctx: Context, git: GitFn, pre_head: str) -> str | None:
+    """None when the stage advanced; else the rule that stopped the run. `pre_head` is HEAD before the security stage."""
     if result.status == "limit":
         return "usage limit: stopped, not retried"
     if result.status == "needs_user":
@@ -392,7 +456,9 @@ def _advance(stage: str, result: StageResult, text: str, ctx: Context, git: GitF
         return _code_stage(ctx, git)
     if stage == "validate":
         return _validate_verdict(text)
-    return _review_score(text)
+    if stage == "review":
+        return _review_score(text)
+    return _security_tree(pre_head, ctx, git) or _security_verdict(text)
 
 
 def _stop(state: RunState, state_path: str, reason: str) -> int:
@@ -430,9 +496,15 @@ def run_stages(
     try:
         for stage in STAGES[start:]:
             seen: list[str] = []
+            pre_head = ""
+            if stage == "security":
+                pre = _head(ctx.root, git)
+                if pre is None:
+                    return _stop(state, state_path, "cannot read HEAD before the security stage")
+                pre_head = pre
             result = run_stage(
                 stage,
-                build_prompt(stage, opts, ctx),
+                build_prompt(stage, opts, ctx, base),
                 opts.model,
                 ctx.root,
                 budget_usd=opts.budget_usd,
@@ -444,13 +516,20 @@ def run_stages(
             )
             state.stages.append(result)
             write_state(state_path, state)
-            reason = _advance(stage, result, result_text(seen[0] if seen else ""), ctx, git)
+            reason = _advance(stage, result, result_text(seen[0] if seen else ""), ctx, git, pre_head)
+            # HEAD once the stage finished: the code stage's commit is included, and the security
+            # stage's head is the one an --resume-from pr would have to match (AC11, AC12).
+            head = _head(ctx.root, git)
+            if head is None and reason is None:
+                reason = f"cannot read HEAD after the {stage} stage"
+            result.head = head or ""
+            write_state(state_path, state)
             if reason is not None:
                 return _stop(state, state_path, reason)
         state.status = "done"
         state.stop_reason = None
         write_state(state_path, state)
-        print("drive: done — code, validate and review advanced; nothing pushed, no PR opened")
+        print("drive: done — code, validate, review and security advanced; nothing pushed, no PR opened")
         return 0
     finally:
         shutil.rmtree(tmp_dir, ignore_errors=True)
