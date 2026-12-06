@@ -86,6 +86,24 @@ check "estimate-run: a file matched by a claimed glob clashes" 0 "$rc" "$out" "T
 check "estimate-run: a directory without trailing slash still contains its files" 0 "$rc" "$out" "T7 — shares docs/x.md with T6"
 check "estimate-run: a directory claimed after a file inside it clashes" 0 "$rc" "$out" "T9 — shares pkg/ with T8"
 check "estimate-run: a name-prefix sibling (src/ vs srcx/) stays parallel-safe" 0 "$rc" "$out" "Parallel-safe: T1, T3, T5, T6, T8"
+# AC21: an (append) entry only adds lines, so two rows that share a file only as append may run
+# together; a plain claim on either side of a shared file still clashes.
+cat > "$W/est-append.md" <<'MD'
+| ID | Task | Files | Test rows | Language | Tier | Depends on |
+|---|---|---|---|---|---|---|
+| T1 | a | `a.sh, pins.py (append)` | TestA | Go | Backend | — |
+| T2 | b | `b.sh, pins.py (append)` | TestB | Go | Backend | — |
+MD
+out=$(python3 "$ER" --plan "$W/est-append.md" 2>&1); rc=$?
+check "estimate-run: rows sharing a file only as append stay parallel-safe" 0 "$rc" "$out" "Parallel-safe: T1, T2"
+cat > "$W/est-append.md" <<'MD'
+| ID | Task | Files | Test rows | Language | Tier | Depends on |
+|---|---|---|---|---|---|---|
+| T1 | a | `pins.py` | TestA | Go | Backend | — |
+| T2 | b | `pins.py (append)` | TestB | Go | Backend | — |
+MD
+out=$(python3 "$ER" --plan "$W/est-append.md" 2>&1); rc=$?
+check "estimate-run: a plain claim still clashes with an append claim" 0 "$rc" "$out" "T2 — shares pins.py with T1"
 
 # ── Measured $ column: median code cost per run mode, from run-state.json ──
 # The run-state reader is headless.load_runs, read from the working directory. A fixture

@@ -174,7 +174,10 @@ Fill the header's `Gates:` line (`references/plan-template.md`) as one runnable 
 test commands for the plan's Language, from `references/quality-gate-reference.md`; or the repo's CI commands where CI
 already defines them. `/code` runs that line once, in the Final proof stage (`skills/code/references/loop.md` § Final proof).
 `Files` is complete: it becomes the checkpoint's `--expect` set and decides which rows can run in
-parallel (disjoint `Files`, no `Depends on`). A path not yet in the repo gets a `### New files` row.
+parallel (disjoint `Files` or shared only as `(append)`, no `Depends on`). A path not yet in the repo gets a `### New files` row.
+`Depends on` records a logical dependency: a row reads or changes what another row writes, a rename after
+text that names the old thing, or two rewrites of one document. An add-only shared file is not one; mark
+that Files entry `(append)` instead.
 
 Cut the rows as **vertical tracer-bullet slices**, per the Tasks rules in `references/plan-template.md`:
 a narrow but complete path through every layer of the row's tier, verifiable alone, sized for one fresh

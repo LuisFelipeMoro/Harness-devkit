@@ -135,19 +135,22 @@ def parallel_plan(rows):
     """First wave: rows with no dependency whose Files are disjoint from every earlier pick.
 
     Disjoint means no path overlap, not just unequal strings: `src/` and `src/a.go` are
-    the same file to two coders, and so are `lib/*.go` (its directory) and `lib/b.go`."""
+    the same file to two coders, and so are `lib/*.go` (its directory) and `lib/b.go`.
+    The one exception is an `(append)` Files entry (AC21): two overlapping claims that are
+    both append may run together; a plain claim on either side still clashes."""
     safe, reasons, taken = [], {}, []
     for r in rows:
         if r["deps"]:
             reasons[r["id"]] = "depends on " + ", ".join(r["deps"])
             continue
-        clash = [(f, owner) for f in r["files"] for c, owner in taken if overlaps(claim(f), c)]
+        clash = [(f, owner) for f in r["files"] for c, owner, c_app in taken
+                 if overlaps(claim(f), c) and not (f in r["append"] and c_app)]
         if clash:
             f, other = clash[0]
             reasons[r["id"]] = f"shares {f} with {other}"
             continue
         safe.append(r["id"])
-        taken.extend((claim(f), r["id"]) for f in r["files"])
+        taken.extend((claim(f), r["id"], f in r["append"]) for f in r["files"])
     return safe, reasons
 
 

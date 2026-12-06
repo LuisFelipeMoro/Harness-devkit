@@ -1357,3 +1357,12 @@ wcx="$W/wcx-src"; mkdir -p "$wcx"
 wcx_out="$W/wcx-out"; ( ROOT="$wcx"; wiring_copy "$wcx_out" )
 check "verify parts: scratch copies skip local agent worktrees" "keep=1 settings=1 agent=0 old=0" \
   "keep=$([ -f "$wcx_out/plugins/keep" ] && echo 1 || echo 0) settings=$([ -f "$wcx_out/.claude/settings.json" ] && echo 1 || echo 0) agent=$([ -e "$wcx_out/.claude/worktrees" ] && echo 1 || echo 0) old=$([ -e "$wcx_out/.worktrees" ] && echo 1 || echo 0)"
+
+# ── AC21: the parallel merge rule, the logical-dependency rule and the (append) Files note reach their readers ──
+test_parallel_rules_stated() {  # loop.md states the merge rule, phases.md the dependency rule, plan-template the Files note
+    grep -qF -- '(append)' "$CL" && grep -qF -- 'keeping both sides' "$CL" && grep -qF -- 're-run only when' "$CL" &&
+        grep -qF -- 'logical dependency' "$PP" && grep -qF -- '(append)' "$PP" &&
+        grep -qF -- '(append)' "$PT"
+}
+test_parallel_rules_stated; rc=$?
+check "wiring: parallel merge and dependency rules are stated" 0 "$rc"

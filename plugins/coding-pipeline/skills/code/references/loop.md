@@ -63,13 +63,16 @@ concurrent coders would overwrite each other. Row N clears checkpoint M before r
 
 ## Mode — Parallel coders
 
-Only rows with no `Depends on` (or whose dependencies are already merged) and pairwise-disjoint `Files`,
-as listed by `scripts/estimate-run.py`. At most **3 writers at once** (CLAUDE.md Sub-agent Discipline).
+Only rows with no `Depends on` (or whose dependencies are already merged) and pairwise-disjoint `Files`
+(an `(append)` entry may share its file with another `(append)` entry), as listed by `scripts/estimate-run.py`. At most **3 writers at once** (CLAUDE.md Sub-agent Discipline).
 - Each parallel row runs in its own worktree: dispatch with the Agent tool's `isolation: "worktree"` —
   never two writers in one tree. Worktree mechanics and cleanup: `references/delivery-and-worktree.md`.
 - When the batch returns, merge each row's worktree branch back into the work branch **in row-ID order**,
-  one at a time, and run checkpoint M plus the stack's gates after **each** merge. A merge conflict or a
-  red gate stops the merge sequence: the conflicting row is redone sequentially on the merged tree.
+  one at a time, and run checkpoint M after **each** merge. A conflict confined to `(append)` Files is
+  resolved by keeping both sides; any other conflict, or a red checkpoint, stops the merge sequence and
+  that row is redone sequentially on the merged tree.
+- The row's own test parts re-run only when a commit merged since its base touched one of its Files;
+  otherwise its green run on that base stands. The full gates stay in § Final proof.
 - Rows that are not parallel-safe run sequentially after the batch.
 
 ## Checkpoint M (every mode, after every row and every fix round, and after ANY agent exit — done, stalled, rate-limited or killed — before anything else runs)
