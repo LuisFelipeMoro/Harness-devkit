@@ -1304,3 +1304,27 @@ gr2="$W/guides-grown"; mkdir -p "$gr2"; cp -R "$ROOT/plugins" "$gr2/plugins"
 python3 -c "import sys; open(sys.argv[1],'a').write('x' * 4000)" "$gr2/plugins/coding-pipeline/CLAUDE.md"
 python3 "$ROOT/plugins/coding-pipeline/scripts/estimate-run.py" --guides --check --root "$gr2/plugins/coding-pipeline" >/dev/null 2>&1; rc=$?
 check "guides: CLAUDE.md is at least 10% smaller and no row grew — growing it past the budget fails" 1 "$rc"
+
+# ── judges and browser verification (T8, AC8 · AC9 · SEC-5): wiring checks, prose rows ──
+out=$(python3 "$ROOT/.github/scripts/validate-wiring.py" </dev/null 2>&1); rc=$?
+grep -qF -- 'a claim, not evidence' "$ROOT/plugins/coding-pipeline/agents/reviewer.md" || rc=1
+grep -qF -- 'a claim, not evidence' "$ROOT/plugins/coding-pipeline/agents/qa.md" || rc=1
+check "wiring: judges treat the implementer's rationale as a claim" 0 "$rc" "$out" "wiring OK"
+wa="$W/wiring-judge-claim-lost"; wiring_copy "$wa"
+sed 's/a claim, not evidence/an opinion/g' "$wa/plugins/coding-pipeline/agents/qa.md" > "$wa/qa.tmp" && mv "$wa/qa.tmp" "$wa/plugins/coding-pipeline/agents/qa.md"
+out=$(python3 "$wa/.github/scripts/validate-wiring.py" </dev/null 2>&1); rc=$?
+check "wiring: judges treat the implementer's rationale as a claim — a removed phrase fails" 1 "$rc" "$out" "must contain 'a claim, not evidence'"
+
+out=$(python3 "$ROOT/.github/scripts/validate-wiring.py" </dev/null 2>&1); rc=$?
+BV="$ROOT/plugins/coding-pipeline/references/browser-verification.md"
+grep -qF -- '--isolated' "$BV" && grep -qF -- '--no-usage-statistics' "$BV" &&
+    grep -qF -- '--no-performance-crux' "$BV" && grep -qF -- 'not a security boundary' "$BV" || rc=1
+check "wiring: browser verification is reachable and safe by default" 0 "$rc" "$out" "wiring OK"
+wa="$W/wiring-browser-isolated-lost"; wiring_copy "$wa"
+sed 's/--isolated/--scratch/g' "$wa/plugins/coding-pipeline/references/browser-verification.md" > "$wa/bv.tmp" && mv "$wa/bv.tmp" "$wa/plugins/coding-pipeline/references/browser-verification.md"
+out=$(python3 "$wa/.github/scripts/validate-wiring.py" </dev/null 2>&1); rc=$?
+check "wiring: browser verification is reachable and safe by default — dropping --isolated fails" 1 "$rc" "$out" "must contain '--isolated'"
+wa="$W/wiring-browser-unloaded"; wiring_copy "$wa"
+sed 's/browser-verification\.md/browser-check.md/g' "$wa/plugins/coding-pipeline/agents/bug-investigator.md" > "$wa/bi.tmp" && mv "$wa/bi.tmp" "$wa/plugins/coding-pipeline/agents/bug-investigator.md"
+out=$(python3 "$wa/.github/scripts/validate-wiring.py" </dev/null 2>&1); rc=$?
+check "wiring: browser verification is reachable and safe by default — an unloaded reference fails" 1 "$rc" "$out" "must contain 'browser-verification.md'"

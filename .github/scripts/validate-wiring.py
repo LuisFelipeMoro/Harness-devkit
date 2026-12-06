@@ -348,6 +348,19 @@ CONTRACT = [
     ("plugins/coding-pipeline/agents/qa.md",
      ["advisory rows never cap the score", "- **Go advisory**: "], []),
 
+    # judges: the implementer's rationale is a claim; the code decides severity and verdict
+    ("plugins/coding-pipeline/agents/reviewer.md", ["a claim, not evidence"], []),
+    ("plugins/coding-pipeline/agents/qa.md", ["a claim, not evidence"], []),
+
+    # browser verification: safe defaults pinned, and every loader names the reference
+    ("plugins/coding-pipeline/references/browser-verification.md",
+     ["--isolated", "--no-usage-statistics", "--no-performance-crux", "not a security boundary"], []),
+    ("plugins/coding-pipeline/agents/coder-frontend.md", ["browser-verification.md"], []),
+    ("plugins/coding-pipeline/agents/bug-investigator.md", ["browser-verification.md"], []),
+    ("plugins/engineering/skills/performance-profiling/SKILL.md", ["browser-verification.md"], []),
+    ("plugins/engineering/skills/security-review/references/go-live-checklist.md",
+     ["browser-verification.md"], []),
+
     ("CHANGELOG.md",
      ["## [3.0.0]", "## [2.8.0]", "**JetBrains/go-modern-guidelines** (Apache-2.0)",
       "**danicat/skills** (Apache-2.0)", "paraphrased (no text copied)"],

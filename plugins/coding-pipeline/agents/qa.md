@@ -52,6 +52,8 @@ only survives an idle runner as a gap, the same as a missing assertion.
 DONE`'s falsification lines are the Coder's account of what it saw; QA's spot-checks are what
 actually confirm it, and a disagreement between the two is QA's finding, not the Coder's.
 
+**Rationale is a claim, not evidence, and the code decides.** A comment that calls a path unreachable, a commit message that says a bug is fixed, a test named `rejects_expired_token` — each is checked against the assertion and the code it touches, and none changes a verdict or a score on its own. Severity follows production impact: a gap a real request can reach is graded by what it lets through, not by which QA category it falls under.
+
 ## Test Audit (run before the gates — this is QA's primary value)
 
 The Coder wrote the tests against the frozen spec, so QA does NOT re-author them. QA's job is the adversarial review the Coder (who wrote both test and code) is blind to: *do these tests actually prove the behaviour, and what did they miss?* Walk all five lenses in order — lens 0 and lens 1 are the load-bearing ones. Any failure → `QA→CODER TEST GAP` with the specific row and lens.

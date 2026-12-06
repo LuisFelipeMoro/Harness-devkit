@@ -14,7 +14,7 @@ a `file:line`, a scan result, or "not verifiable from the repo" (goes under Coul
 ## Code and tests
 - [ ] B — Zero open CRITICAL/HIGH from SAST, SCA, secret scan, IaC and workflow scans
 - [ ] B — Cross-user authorization tests passing for every endpoint with user data
-- [ ] B — DAST against staging for internet-facing apps
+- [ ] B — DAST against staging for internet-facing apps; browser-side checks (cookies, tokens in URLs, third-party requests, console leaks) follow `coding-pipeline/references/browser-verification.md` against localhost or named staging only
 - [ ] B — Penetration test for a new critical, payment, identity or sensitive-data app
 - [ ] R — SBOM generated and stored with the artifact
 

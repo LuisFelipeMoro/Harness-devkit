@@ -93,3 +93,4 @@ Read a file from this table only at the moment its trigger fires, only that file
 | `api-spec.yaml` exists — before writing the consumer mocks and tests | `references/spec-driven-reference.md` |
 | Rendering user-supplied content, or handling tokens/secrets client-side | `references/security-checklist.md` |
 | Writing a Security Test Case row or choosing a mock pattern | `references/test-audit-reference.md` |
+| The row's behaviour must be seen in a running page, or a page bug reproduces only in a browser (console, network, trace, heap) — to verify or debug, never as the test sensor | `references/browser-verification.md` |

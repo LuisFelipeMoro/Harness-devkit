@@ -20,4 +20,10 @@ Optimization never changes behaviour: the characterization test pins today's out
 6. **Measure.** Run the before/after benchmark per `references/optimize-and-benchmark.md` (`-count=5` or more; compare with `benchstat` when installed) — a gain inside the run-to-run noise is not a gain. The characterization test is still GREEN.
 7. **Report** the diagnosis, the change (`file:line`), the benchmark table and the test name. For production visibility, the continuous-profiling options in `references/pprof-setup-and-capture.md` apply.
 
+## References — load on demand
+
+| Load when… | File |
+|---|---|
+| The slow path is a web page in a browser (long main-thread tasks, a failing request chain, memory that grows per action), not a Go service | `coding-pipeline/references/browser-verification.md` |
+
 Next: `/validate-code`, then `/review-code`; `/observability` if the trace showed blind spots.
