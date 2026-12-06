@@ -96,15 +96,34 @@ account() {  # account <name>
     return 0
 }
 
-# JOBS=1: one part at a time, output teed line by line as it is produced. The part's
-# pid is written by the part itself so an interrupt can reach it while we wait.
+# in_group <cmd...> — exec <cmd> as the leader of its own process group. python calls
+# setpgid(0,0) then execs, so the pid it keeps is also the pgid (the break-run.sh idiom).
+# Every part runs through it, so an interrupt signals the part AND everything it started.
+in_group() {
+    python3 -c 'import os, sys
+os.setpgid(0, 0)
+os.execvp(sys.argv[1], sys.argv[1:])' "$@"
+}
+
+# part_cmd <name> — runs one part as the leader of its own group. The part writes its own
+# pid (== its pgid) first, so an interrupt can find the group while the part is running.
+# Callers run it inside a subshell, so the TMPDIR export never leaks into the runner.
+part_cmd() {  # part_cmd <name>
+    local name="$1"
+    TMPDIR="$RUN_TMP/$name"
+    export TMPDIR
+    in_group bash -c 'echo $$ >"$3"; . "$1"; . "$2"; echo "verify tests: $pass passed, exit=$fail"' \
+        _ "$REAL_PARTS/_lib.sh" "$PARTS_DIR/$name.sh" "$RUN_TMP/$name.pid" </dev/null
+}
+
+# JOBS=1: one part at a time, output teed line by line as it is produced. The subshell
+# holds the part's group leader and reaps it as soon as the part ends.
 run_streamed() {  # run_streamed <name>
     local name="$1"
     mkdir -p "$RUN_TMP/$name" || exit 1
-    TMPDIR="$RUN_TMP/$name" bash -c 'echo $$ >"$3"; . "$1"; . "$2"; echo "verify tests: $pass passed, exit=$fail"' \
-        _ "$REAL_PARTS/_lib.sh" "$PARTS_DIR/$name.sh" "$RUN_TMP/$name.pid" 2>&1 \
-        | tee "$RUN_TMP/$name.out" &
+    ( part_cmd "$name" 2>&1 | tee "$RUN_TMP/$name.out" ) &
     wait $!
+    : >"$RUN_TMP/$name.done"
 }
 
 # JOBS>1: the part runs in the background; its output goes to a file and a .done
@@ -113,16 +132,31 @@ start_part() {  # start_part <name>
     local name="$1"
     mkdir -p "$RUN_TMP/$name" || exit 1
     (
-        TMPDIR="$RUN_TMP/$name" bash -c '. "$1"; . "$2"; echo "verify tests: $pass passed, exit=$fail"' \
-            _ "$REAL_PARTS/_lib.sh" "$PARTS_DIR/$name.sh" >"$RUN_TMP/$name.out" 2>&1 &
-        echo $! >"$RUN_TMP/$name.pid"
-        wait $!
+        part_cmd "$name" >"$RUN_TMP/$name.out" 2>&1
         : >"$RUN_TMP/$name.done"
     ) &
 }
 
-# Interrupt: stop every part still running (its bash and its direct children), let the
-# launchers finish writing their markers, then exit; the EXIT trap removes RUN_TMP.
+# stop_group <pgid> — TERM the whole group, poll until it is gone or 5 s of wall clock have
+# passed (date +%s, so a wide tree cannot stretch the bound), then KILL the group. A group
+# that is already gone is not an error: its launcher writes the marker either way.
+stop_group() {  # stop_group <pgid>
+    local pgid="$1" deadline
+    {
+        kill -TERM -- "-$pgid" 2>/dev/null || kill -TERM "$pgid" 2>/dev/null
+        deadline=$(( $(date +%s) + 5 ))
+        while kill -0 -- "-$pgid" 2>/dev/null && [ "$(date +%s)" -lt "$deadline" ]; do
+            sleep 0.1
+        done
+        kill -KILL -- "-$pgid" 2>/dev/null
+        kill -KILL "$pgid" 2>/dev/null
+    } 2>/dev/null
+    return 0
+}
+
+# Interrupt: stop every part still running — its whole process group, so grandchildren and
+# deeper ones go too — let the launchers finish writing their markers, then exit; the EXIT
+# trap removes RUN_TMP.
 stop_parts() {  # stop_parts <exit-code>
     local i=0 name pid
     while [ "$i" -lt "$N" ]; do
@@ -131,8 +165,8 @@ stop_parts() {  # stop_parts <exit-code>
         [ -e "$RUN_TMP/$name.done" ] && continue
         [ -f "$RUN_TMP/$name.pid" ] || continue
         pid="$(cat "$RUN_TMP/$name.pid")"
-        pkill -TERM -P "$pid" 2>/dev/null
-        kill -TERM "$pid" 2>/dev/null
+        case "$pid" in ''|*[!0-9]*) continue ;; esac
+        stop_group "$pid"
     done
     wait 2>/dev/null
     exit "$1"

@@ -219,3 +219,54 @@ got=$?
 grep -qF 'FAIL: part b ended without a summary line' "$W/rv.out" || got=99
 [ "$(tail -n 1 "$W/rv.out")" = "verify tests: 2 passed, exit=1" ] || got=98
 check "verify runner: a part without a summary fails the parallel run" 1 "$got"
+
+# ── an interrupt stops every process a part started, not only its direct children ──
+# The part starts a grandchild (bash -c 'sleep 300; :' <marker>) that is orphaned to
+# init by a subshell, so it is no direct child of the part. Only a process-group TERM
+# reaches it. The runner is TERMed once the grandchild exists; a bounded poll then
+# checks that nothing matching the marker remains and that the run dir is gone.
+rd=$(rv_fixture interrupt)
+cat > "$rd/spawn.sh" <<'EOF'
+( bash -c 'sleep 300; :' "$DEVKIT_TEST_INTR_MARK" & )
+sleep 300
+EOF
+printf 'check "b: quick" 0 0\n' > "$rd/quick.sh"
+INTR_MARK="devkit-intr-$$"
+INTR_TMP="$W/intr-tmp"
+rm -rf "$INTR_TMP"; mkdir -p "$INTR_TMP"
+TMPDIR="$INTR_TMP" DEVKIT_TEST_INTR_MARK="$INTR_MARK" DEVKIT_VERIFY_JOBS=2 \
+    DEVKIT_VERIFY_PARTS_DIR="$rd" DEVKIT_VERIFY_MIN_CHECKS=1 \
+    bash "$RUNNER" >"$W/intr.out" 2>"$W/intr.err" &
+INTR_RP=$!
+i=0; up=0
+while [ "$i" -lt 100 ]; do
+    if pgrep -f "$INTR_MARK" >/dev/null 2>&1; then up=1; break; fi
+    sleep 0.1; i=$((i + 1))
+done
+kill -TERM "$INTR_RP" 2>/dev/null
+# A zombie still answers kill -0, so the runner's state is read from ps instead.
+i=0
+while [ "$i" -lt 100 ]; do
+    st="$(ps -o state= -p "$INTR_RP" 2>/dev/null)"
+    case "$st" in ''|Z*) break ;; esac
+    sleep 0.1; i=$((i + 1))
+done
+case "$st" in ''|Z*) runner_gone=1 ;; *) runner_gone=0; kill -KILL "$INTR_RP" 2>/dev/null ;; esac
+wait "$INTR_RP" 2>/dev/null
+INTR_RC=$?
+i=0; survivor=1
+while [ "$i" -lt 100 ]; do
+    if ! pgrep -f "$INTR_MARK" >/dev/null 2>&1; then survivor=0; break; fi
+    sleep 0.1; i=$((i + 1))
+done
+left_dir=0
+[ -z "$(ls -A "$INTR_TMP")" ] || left_dir=1
+got=0
+[ "$up" = 1 ] || got=97
+[ "$runner_gone" = 1 ] || got=96
+[ "$INTR_RC" = 143 ] || got=98
+[ "$survivor" = 0 ] || got=99
+[ "$left_dir" = 0 ] || got=95
+# Kill any survivor so a failing run never leaks a process.
+pkill -KILL -f "$INTR_MARK" 2>/dev/null
+check "verify runner: an interrupt stops every process a part started" 0 "$got"
