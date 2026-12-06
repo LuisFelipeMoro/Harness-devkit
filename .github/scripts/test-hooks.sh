@@ -727,6 +727,42 @@ ok = (carried == ["E%02d" % n for n in range(20, 5, -1)]
 sys.exit(0 if ok else 1)' "$d/out"
 bs_check "bootstrap: carried Lessons capped at 15 newest" $?
 
+# empty Lessons values are not carried (they cost tokens every session start); a real lesson beside them is
+d=$(bs_dir emptylesson)
+python3 -I -c '
+import sys
+out = []
+for i, lesson in enumerate(["none", "None new.", "n/a", "E04-lesson"], 1):
+    out.append("## [E%02d] entry %d\n- Lessons: %s\n" % (i, i, lesson))
+for i in range(5, 61):
+    out.append("## [E%02d] entry %d\n" % (i, i) + "x" * 280 + "\n")
+sys.stdout.write("".join(out))' > "$d/PROGRESS.md"
+bs_run "$d" startup
+python3 -I -c '
+import sys
+out = open(sys.argv[1], encoding="utf-8").read()
+carry = out.split("(Lessons carried from omitted entries, newest first:)", 1)
+lines = [l for l in carry[1].splitlines() if l.startswith("- Lessons:")] if len(carry) == 2 else []
+ok = (len(out) <= 9500 and "older PROGRESS.md entries omitted" in out and lines == ["- Lessons: E04-lesson"])
+sys.exit(0 if ok else 1)' "$d/out"
+bs_check "bootstrap: an empty lesson is not carried" $?
+
+# a Lessons value that only starts with "none" is a real lesson and is carried whole
+d=$(bs_dir nonepfx)
+python3 -I -c '
+import sys
+out = ["## [E01] entry 1\n- Lessons: none of the fixtures reset TMPDIR — reset per part\n"]
+for i in range(2, 61):
+    out.append("## [E%02d] entry %d\n" % (i, i) + "x" * 280 + "\n")
+sys.stdout.write("".join(out))' > "$d/PROGRESS.md"
+bs_run "$d" startup
+python3 -I -c '
+import sys
+out = open(sys.argv[1], encoding="utf-8").read()
+ok = ("- Lessons: none of the fixtures reset TMPDIR — reset per part" in out and len(out) <= 9500)
+sys.exit(0 if ok else 1)' "$d/out"
+bs_check "bootstrap: a lesson that only starts with none is still carried" $?
+
 # status block and Lessons stay within 9500: five unfinished plans, large PROGRESS with lessons, a snapshot
 d=$(bs_dir budget)
 # Six rows per plan, five in_progress: the status block plus the resume line outweigh one

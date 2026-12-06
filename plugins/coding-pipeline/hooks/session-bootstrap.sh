@@ -73,6 +73,9 @@ PLAN_CAP = 256 * 1024    # plan.md is read only for the Depends-on column
 LESSONS_MAX = 15
 LESSONS_CHARS = 1500
 LESSON = "- Lessons:"
+# A Lessons value that says there is nothing to learn: none / none new / n/a, any case, optional
+# trailing dot. Whole-value match only, so "none of the fixtures ..." is a real lesson and is kept.
+EMPTY_LESSON = re.compile(r"(?:none(?:\s+new)?|n/a)?\.?", re.IGNORECASE)
 CARRY = "(Lessons carried from omitted entries, newest first:)"
 OPEN = "=== PROGRESS.md (resume context — written by pipelines/handoff last session) ==="
 END = "=== end PROGRESS.md ==="
@@ -255,6 +258,8 @@ def lessons_of(segs):
     for seg in reversed(segs):
         for line in seg.splitlines():
             if not line.startswith(LESSON) or line in seen:
+                continue
+            if EMPTY_LESSON.fullmatch(line[len(LESSON):].strip()):
                 continue
             if len(out) == LESSONS_MAX or size + len(line) + 1 > LESSONS_CHARS:
                 return out
