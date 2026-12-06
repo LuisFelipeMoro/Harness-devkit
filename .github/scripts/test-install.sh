@@ -302,6 +302,14 @@ TSG="$(newhome)"; TSGW="$(newhome)"
 check "install: wires tasks-state-guard" "flat install does not wire tasks-state-guard.sh exactly once" $?
 rm -rf "$TSG" "$TSGW"
 
+# registers the read guard once — a fresh flat install run twice must not duplicate it
+RGI="$(newhome)"; RGIW="$(newhome)"
+( cd "$RGIW" && HOME="$RGI" bash "$PLUGIN/scripts/install-global.sh" ) >/dev/null 2>&1
+( cd "$RGIW" && HOME="$RGI" bash "$PLUGIN/scripts/install-global.sh" ) >/dev/null 2>&1
+[ "$(hook_count "$RGI/.claude/settings.json" read-guard.sh)" = "1" ]
+check "install: the read guard is registered once" "flat install run twice does not wire read-guard.sh exactly once" $?
+rm -rf "$RGI" "$RGIW"
+
 # detects_up_to_date — second run recognises the commit it already installed
 out2="$( cd "$WORK" && bash "$REPO/install.sh" --yes --no-deps --home "$H" 2>&1 )"
 printf '%s' "$out2" | grep -q "up to date"

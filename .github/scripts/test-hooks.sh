@@ -47,6 +47,82 @@ expect "env.production"    env-guard.sh '{"tool_input":{"file_path":"/r/.env.pro
 expect "ordinary file"     env-guard.sh '{"tool_input":{"file_path":"/r/main.go"}}' 0
 expect "environment word"  env-guard.sh '{"tool_input":{"command":"go test ./environment"}}' 0
 
+# ── read-guard: a whole read of a large text file is stopped, targeted reads pass ──
+# Every fixture lives under one temp tree; HOME and CLAUDE_PLUGIN_ROOT point inside it,
+# so no real ~/.claude or plugin root can exempt or block a case.
+RG="$(mktemp -d "${TMPDIR:-/tmp}/rg-test.XXXXXX")"
+mkdir -p "$RG/home/.claude/references" "$RG/plugin/agents" "$RG/repo/docs/plans/x" "$RG/repo/docs/plans-old"
+big_text() { head -c "$2" /dev/zero | tr '\0' 'a' > "$1"; }
+big_text "$RG/repo/big.txt" 40000
+big_text "$RG/repo/small.txt" 1000
+big_text "$RG/repo/exact.txt" 32768
+big_text "$RG/repo/over.txt" 101
+big_text "$RG/repo/docs/plans/x/plan.md" 40000
+big_text "$RG/repo/PROGRESS.md" 40000
+big_text "$RG/repo/docs/plans-old/x.md" 40000
+big_text "$RG/home/.claude/references/big.md" 40000
+big_text "$RG/home/big.txt" 40000
+big_text "$RG/plugin/agents/big.md" 40000
+big_text "$RG/repo/x.pdf" 40000
+big_text "$RG/repo/x.ipynb" 40000
+head -c 40000 /dev/zero > "$RG/repo/blob"
+RG_ENV=(HOME="$RG/home" CLAUDE_PLUGIN_ROOT="$RG/plugin" DEVKIT_READ_MAX_BYTES= DEVKIT_HOOK_PROFILE= DEVKIT_DISABLED_HOOKS=)
+rg_read() {     # rg_read <file_path> [extra tool_input fields] -> Read payload, cwd = the repo fixture
+    printf '{"cwd":"%s","tool_input":{"file_path":"%s"%s}}' "$RG/repo" "$1" "${2:-}"
+}
+rg_bash() {     # rg_bash <command> -> Bash payload, cwd = the repo fixture
+    printf '{"cwd":"%s","tool_input":{"command":"%s"}}' "$RG/repo" "$1"
+}
+rg_says() {     # rg_says <name> <payload> <substring> -> blocked (exit 2) and the output names the substring
+    RG_OUT=$(printf '%s' "$2" | env "${RG_ENV[@]}" bash "$HOOKS/read-guard.sh" 2>/dev/null); RG_RC=$?
+    case "$RG_OUT" in *"$3"*) [ "$RG_RC" = 2 ] && pass=$((pass + 1)) || { echo "FAIL: $1 — exit $RG_RC, want 2"; fail=1; } ;;
+        *) echo "FAIL: $1 — output lacks '$3': $RG_OUT"; fail=1 ;; esac
+}
+
+expect "read-guard: a whole read of a big file is blocked with the targeted route" read-guard.sh "$(rg_read "$RG/repo/big.txt")" 2 "${RG_ENV[@]}"
+rg_says "read-guard: a whole read of a big file is blocked with the targeted route" "$(rg_read "$RG/repo/big.txt")" "40000"
+rg_says "read-guard: a whole read of a big file is blocked with the targeted route" "$(rg_read "$RG/repo/big.txt")" "grep -n"
+rg_says "read-guard: a whole read of a big file is blocked with the targeted route" "$(rg_read "$RG/repo/big.txt")" "offset"
+
+expect "read-guard: a targeted read of the same file passes" read-guard.sh "$(rg_read "$RG/repo/big.txt" ',"offset":100,"limit":50')" 0 "${RG_ENV[@]}"
+expect "read-guard: a targeted read of the same file passes" read-guard.sh "$(rg_read "$RG/repo/big.txt" ',"limit":50')" 0 "${RG_ENV[@]}"
+
+expect "read-guard: the limit is inclusive and overridable" read-guard.sh "$(rg_read "$RG/repo/exact.txt")" 0 "${RG_ENV[@]}"
+expect "read-guard: the limit is inclusive and overridable" read-guard.sh "$(rg_read "$RG/repo/over.txt")" 2 "${RG_ENV[@]}" DEVKIT_READ_MAX_BYTES=100
+expect "read-guard: the limit is inclusive and overridable" read-guard.sh "$(rg_read "$RG/repo/big.txt")" 2 "${RG_ENV[@]}" DEVKIT_READ_MAX_BYTES=abc
+
+expect "read-guard: plan artifacts, PROGRESS.md and devkit guides are never blocked" read-guard.sh "$(rg_read "$RG/repo/docs/plans/x/plan.md")" 0 "${RG_ENV[@]}"
+expect "read-guard: plan artifacts, PROGRESS.md and devkit guides are never blocked" read-guard.sh "$(rg_read "$RG/repo/PROGRESS.md")" 0 "${RG_ENV[@]}"
+expect "read-guard: plan artifacts, PROGRESS.md and devkit guides are never blocked" read-guard.sh "$(rg_read "$RG/home/.claude/references/big.md")" 0 "${RG_ENV[@]}"
+expect "read-guard: plan artifacts, PROGRESS.md and devkit guides are never blocked" read-guard.sh "$(rg_read "$RG/plugin/agents/big.md")" 0 "${RG_ENV[@]}"
+
+expect "read-guard: a lookalike directory is not exempt" read-guard.sh "$(rg_read "$RG/repo/docs/plans-old/x.md")" 2 "${RG_ENV[@]}"
+
+expect "read-guard: relative and home paths resolve before the check" read-guard.sh "$(rg_read "big.txt")" 2 "${RG_ENV[@]}"
+expect "read-guard: relative and home paths resolve before the check" read-guard.sh "$(rg_read "~/big.txt")" 2 "${RG_ENV[@]}"
+expect "read-guard: relative and home paths resolve before the check" read-guard.sh "$(rg_read "docs/plans/x/plan.md")" 0 "${RG_ENV[@]}"
+
+expect "read-guard: cat on a big file is blocked, filtered commands are not" read-guard.sh "$(rg_bash "cat $RG/repo/big.txt")" 2 "${RG_ENV[@]}"
+expect "read-guard: cat on a big file is blocked, filtered commands are not" read-guard.sh "$(rg_bash "cat -n $RG/repo/big.txt")" 2 "${RG_ENV[@]}"
+expect "read-guard: cat on a big file is blocked, filtered commands are not" read-guard.sh "$(rg_bash "less $RG/repo/big.txt")" 2 "${RG_ENV[@]}"
+expect "read-guard: cat on a big file is blocked, filtered commands are not" read-guard.sh "$(rg_bash "cat $RG/repo/small.txt $RG/repo/big.txt")" 2 "${RG_ENV[@]}"
+expect "read-guard: cat on a big file is blocked, filtered commands are not" read-guard.sh "$(rg_bash "cat $RG/repo/big.txt | grep x")" 0 "${RG_ENV[@]}"
+expect "read-guard: cat on a big file is blocked, filtered commands are not" read-guard.sh "$(rg_bash "cat $RG/repo/big.txt > $RG/out")" 0 "${RG_ENV[@]}"
+expect "read-guard: cat on a big file is blocked, filtered commands are not" read-guard.sh "$(rg_bash "cat $RG/repo/big.txt; ls")" 0 "${RG_ENV[@]}"
+expect "read-guard: cat on a big file is blocked, filtered commands are not" read-guard.sh "$(rg_bash "head -n 20 $RG/repo/big.txt")" 0 "${RG_ENV[@]}"
+expect "read-guard: cat on a big file is blocked, filtered commands are not" read-guard.sh "$(rg_bash "sed -n 1,9p $RG/repo/big.txt")" 0 "${RG_ENV[@]}"
+expect "read-guard: cat on a big file is blocked, filtered commands are not" read-guard.sh "$(rg_bash "git status")" 0 "${RG_ENV[@]}"
+
+expect "read-guard: binary, PDF and notebook files pass" read-guard.sh "$(rg_read "$RG/repo/blob")" 0 "${RG_ENV[@]}"
+expect "read-guard: binary, PDF and notebook files pass" read-guard.sh "$(rg_read "$RG/repo/x.pdf")" 0 "${RG_ENV[@]}"
+expect "read-guard: binary, PDF and notebook files pass" read-guard.sh "$(rg_read "$RG/repo/x.ipynb")" 0 "${RG_ENV[@]}"
+
+expect "read-guard: unparsable input, missing file, off profile pass" read-guard.sh 'not json' 0 "${RG_ENV[@]}"
+expect "read-guard: unparsable input, missing file, off profile pass" read-guard.sh "$(rg_read "$RG/repo/nope.txt")" 0 "${RG_ENV[@]}"
+expect "read-guard: unparsable input, missing file, off profile pass" read-guard.sh "$(rg_read "$RG/repo/big.txt")" 0 "${RG_ENV[@]}" DEVKIT_HOOK_PROFILE=off
+expect "read-guard: unparsable input, missing file, off profile pass" read-guard.sh "$(rg_read "$RG/repo/big.txt")" 0 "${RG_ENV[@]}" DEVKIT_DISABLED_HOOKS=pre:read:read-guard
+rm -rf "$RG"
+
 # ── destructive-guard ────────────────────────────────────────────────────────
 expect "force push"        destructive-guard.sh '{"tool_input":{"command":"git push --force origin main"}}' 2
 expect "remote delete"     destructive-guard.sh '{"tool_input":{"command":"git push origin --delete x"}}' 2

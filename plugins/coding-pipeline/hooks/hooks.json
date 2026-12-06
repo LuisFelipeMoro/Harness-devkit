@@ -15,6 +15,12 @@
         ]
       },
       {
+        "matcher": "Read|Bash",
+        "hooks": [
+          { "type": "command", "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/read-guard.sh\"", "timeout": 3 }
+        ]
+      },
+      {
         "matcher": "Bash",
         "hooks": [
           { "type": "command", "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/destructive-guard.sh\"", "timeout": 3 }
