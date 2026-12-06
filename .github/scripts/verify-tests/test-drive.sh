@@ -108,6 +108,10 @@ if [ "$1" = commit ] && [ -n "${DRIVE_GIT_FAIL_COMMIT:-}" ]; then
     echo "$DRIVE_GIT_FAIL_COMMIT" >&2
     exit 1
 fi
+if [ "$1" = branch ] && [ -n "${DRIVE_GIT_FAIL_BRANCH:-}" ]; then
+    echo "fatal: cannot set upstream" >&2
+    exit 1
+fi
 exec "$DRIVE_REAL_GIT" "$@"
 EOF
 chmod +x "$DS_BIN/claude" "$DS_BIN/git"
@@ -434,7 +438,17 @@ check "drive: confirmed pr stage pushes the branch and opens a draft PR with the
 pushes=$(grep '^push' "$DS_GLOG" || true)
 forced=$(grep -E '^push.*(--force|( -f( |$)))' "$DS_GLOG" || true)
 rc=1; [ -n "$pushes" ] && [ -z "$forced" ] && rc=0
-check "drive: push never uses force" 0 "$rc" "$pushes" "push -u origin feat/x"
+check "drive: push never uses force" 0 "$rc" "$pushes" "push origin $audited:refs/heads/feat/x"
+
+# The push names the audited sha, never the branch: a commit landing after the HEAD check must not
+# reach the remote. The upstream is set by a separate call, and its failure is only a warning.
+rc1=1; [ "$pushes" = "push origin $audited:refs/heads/feat/x" ] \
+    && [ "$(grep -c '^branch --set-upstream-to origin/feat/x$' "$DS_GLOG")" = 1 ] && rc1=0
+ds_awaiting pr-upstream-warn
+DRIVE_GIT_FAIL_BRANCH=1 ds_go --plan docs/plans/alpha/plan.md --resume-from pr --confirm-push
+rc2=1; [ "$DS_RC" = 0 ] && case "$DS_OUT" in *"warning: could not set upstream"*"draft PR opened"*) rc2=0 ;; esac
+rc=$((rc1 + rc2))
+check "drive: push sends the audited commit, not the branch tip" 0 "$rc" "$pushes $DS_OUT" "push origin $audited:refs/heads/feat/x"
 
 ds_awaiting pr-exists; DS_GH_VIEW="https://github.com/example/repo/pull/3"
 ds_go --plan docs/plans/alpha/plan.md --resume-from pr --confirm-push

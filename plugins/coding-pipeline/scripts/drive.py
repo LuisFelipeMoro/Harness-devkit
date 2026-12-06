@@ -716,7 +716,7 @@ def _pr_stage(opts: Options, ctx: Context, state: RunState, state_path: str, git
     """Push the audited branch and open a draft PR. Runs only after --confirm-push (ADR-4, SEC-2).
 
     Order: gh must be on PATH first, so a push never happens with no way to open its PR; the pushed HEAD
-    must be the one the security stage approved; the push is a plain `git push -u` (never force); then
+    must be the one the security stage approved; the push sends that audited commit by sha (never force, never the branch tip); then
     an existing PR for the branch is reported, and only a missing one is created with the receipt as body.
     """
     head = _head(ctx.root, git)
@@ -737,9 +737,13 @@ def _pr_stage(opts: Options, ctx: Context, state: RunState, state_path: str, git
         return _pr_stop(state, state_path, head, f"cannot read the plan for the PR title: {type(exc).__name__}")
     title = pr_title(ctx.slug, plan_text)
 
-    rc, out, err = git(["push", "-u", "origin", ctx.branch], ctx.root)
+    # The audited sha, not the branch name: a commit that lands after the HEAD check above must not reach the remote.
+    rc, out, err = git(["push", "origin", f"{audited.head}:refs/heads/{ctx.branch}"], ctx.root)
     if rc != 0:
         return _pr_stop(state, state_path, head, f"git push failed: {_tail(err or out) or 'no output'}")
+    rc, out, err = git(["branch", "--set-upstream-to", f"origin/{ctx.branch}"], ctx.root)
+    if rc != 0:
+        print(f"drive: warning: could not set upstream for {ctx.branch}: {_tail(err or out) or 'no output'}", file=sys.stderr)
 
     rc, url_out, err = gh(["pr", "view", ctx.branch, "--json", "url", "-q", ".url"], ctx.root)
     url = url_out.strip()

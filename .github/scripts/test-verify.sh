@@ -19,7 +19,7 @@ elif [ -n "${DEVKIT_VERIFY_PARTS_DIR:-}" ] || [ -n "${DEVKIT_VERIFY_MIN_CHECKS:-
     exit 2
 else
     PARTS_DIR="$REAL_PARTS"
-    MIN_CHECKS=726
+    MIN_CHECKS=731
 fi
 case "$MIN_CHECKS" in
     ''|*[!0-9]*) echo "FAIL: DEVKIT_VERIFY_MIN_CHECKS must be a whole number" >&2; exit 2 ;;
