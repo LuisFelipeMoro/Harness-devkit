@@ -1247,7 +1247,7 @@ rc=0
 for part in bench break-run checkpoint-m classify-diff contracts debt-ledger diff-lib drive \
     estimate-run falsification harness-metrics headless lang-detect security-scan spec-coverage \
     tasks-state tautology-scan verdict; do
-    [ -f "$ROOT/.github/scripts/verify-tests/$part.sh" ] || rc=1
+    [ -f "$ROOT/.github/scripts/verify-tests/test-$part.sh" ] || rc=1
 done
 [ ! -e "$ROOT/.github/scripts/verify-tests/all.sh" ] || rc=1
 check "verify parts: a full run keeps every check" 0 "$rc"

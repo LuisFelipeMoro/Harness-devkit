@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs the verify test parts (.github/scripts/verify-tests/*.sh), each in its own
+# Runs the verify test parts (.github/scripts/verify-tests/test-*.sh), each in its own
 # bash process with its own TMPDIR, streams their output as it happens and sums
 # the checks. The final line is read by CI and humans and its format is fixed:
 #   verify tests: N passed, exit=E
@@ -25,13 +25,14 @@ case "$MIN_CHECKS" in
     ''|*[!0-9]*) echo "FAIL: DEVKIT_VERIFY_MIN_CHECKS must be a whole number" >&2; exit 2 ;;
 esac
 
-# Discovery: every *.sh in the parts dir, sorted, except the shared header.
+# Discovery: every test-<part>.sh in the parts dir, sorted. The test- prefix is what
+# the sensors recognise as a test file; the shared header _lib.sh never matches it.
 ALL_PARTS=""
-for f in "$PARTS_DIR"/*.sh; do
+for f in "$PARTS_DIR"/test-*.sh; do
     [ -f "$f" ] || continue
     name="${f##*/}"
+    name="${name#test-}"
     name="${name%.sh}"
-    [ "$name" = _lib ] && continue
     ALL_PARTS="$ALL_PARTS $name"
 done
 set -f  # names are word-split below; a name must never glob
@@ -113,7 +114,7 @@ part_cmd() {  # part_cmd <name>
     TMPDIR="$RUN_TMP/$name"
     export TMPDIR
     in_group bash -c 'echo $$ >"$3"; . "$1"; . "$2"; echo "verify tests: $pass passed, exit=$fail"' \
-        _ "$REAL_PARTS/_lib.sh" "$PARTS_DIR/$name.sh" "$RUN_TMP/$name.pid" </dev/null
+        _ "$REAL_PARTS/_lib.sh" "$PARTS_DIR/test-$name.sh" "$RUN_TMP/$name.pid" </dev/null
 }
 
 # JOBS=1: one part at a time, output teed line by line as it is produced. The subshell

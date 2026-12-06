@@ -23,11 +23,11 @@ rv_run() {  # rv_run <parts-dir> <min-checks> [args...] — runner in fixture mo
 
 # ── fresh process per part; totals add up ──
 rd=$(rv_fixture fresh)
-cat > "$rd/a.sh" <<'EOF'
+cat > "$rd/test-a.sh" <<'EOF'
 X=1
 check "a: own check" 0 0
 EOF
-cat > "$rd/b.sh" <<'EOF'
+cat > "$rd/test-b.sh" <<'EOF'
 [ -z "${X+x}" ]
 check "b: X is unset in this process" 0 $?
 EOF
@@ -37,8 +37,8 @@ check "verify runner: each part runs in a fresh process and the totals add up" 0
 
 # ── a failing part fails the whole run ──
 rd=$(rv_fixture failing)
-printf 'check "ok: passes" 0 0\n' > "$rd/ok.sh"
-printf 'check "bad: fails" 0 1\n' > "$rd/bad.sh"
+printf 'check "ok: passes" 0 0\n' > "$rd/test-ok.sh"
+printf 'check "bad: fails" 0 1\n' > "$rd/test-bad.sh"
 rv_run "$rd" 1
 got=$RV_RC
 grep -qF 'FAIL: bad: fails' "$RV_OUT" || got=99
@@ -47,8 +47,8 @@ check "verify runner: a failing part fails the whole run" 1 "$got" \
 
 # ── a named part runs alone ──
 rd=$(rv_fixture named)
-printf 'check "a: one check" 0 0\n' > "$rd/a.sh"
-printf 'check "b: first" 0 0\ncheck "b: second" 0 0\n' > "$rd/b.sh"
+printf 'check "a: one check" 0 0\n' > "$rd/test-a.sh"
+printf 'check "b: first" 0 0\ncheck "b: second" 0 0\n' > "$rd/test-b.sh"
 rv_run "$rd" 1 a
 got=$RV_RC
 [ "$(grep -c '^verify tests: ' "$RV_OUT")" = 2 ] || got=99
@@ -57,8 +57,8 @@ check "verify runner: a named part runs alone" 0 "$got" \
 
 # ── unknown part name refused, listing the parts ──
 rd=$(rv_fixture unknown)
-printf 'check "a: ok" 0 0\n' > "$rd/a.sh"
-printf 'check "b: ok" 0 0\n' > "$rd/b.sh"
+printf 'check "a: ok" 0 0\n' > "$rd/test-a.sh"
+printf 'check "b: ok" 0 0\n' > "$rd/test-b.sh"
 rv_run "$rd" 1 nope
 got=$RV_RC
 grep -qF 'parts: a b' "$RV_ERR" || got=99
@@ -72,8 +72,8 @@ check "verify runner: an unknown part name is refused" 2 "$got"
 rd=$(rv_fixture pathname)
 MARK="$W/rv-pathname-mark"
 mkdir -p "$rd/sub"
-printf ': > "%s"\ncheck "x: would run" 0 0\n' "$MARK" > "$rd/x.y.sh"
-printf ': > "%s"\ncheck "sub: would run" 0 0\n' "$MARK" > "$rd/sub/x.sh"
+printf ': > "%s"\ncheck "x: would run" 0 0\n' "$MARK" > "$rd/test-x.y.sh"
+printf ': > "%s"\ncheck "sub: would run" 0 0\n' "$MARK" > "$rd/sub/test-x.sh"
 got=2
 for arg in ../a sub/x x.y; do
     rm -f "$MARK"
@@ -85,7 +85,7 @@ check "verify runner: a part name with a path is refused" 2 "$got"
 
 # ── full run below the floor fails ──
 rd=$(rv_fixture floor)
-printf 'check "f: first" 0 0\ncheck "f: second" 0 0\n' > "$rd/a.sh"
+printf 'check "f: first" 0 0\ncheck "f: second" 0 0\n' > "$rd/test-a.sh"
 rv_run "$rd" 3
 got=$RV_RC
 grep -qF 'below the floor' "$RV_OUT" || got=99
@@ -93,7 +93,7 @@ check "verify runner: a full run below the check floor fails" 1 "$got"
 
 # ── one fixture variable without the other refused before any part runs ──
 rd=$(rv_fixture misuse)
-printf 'check "m: would run" 0 0\n' > "$rd/a.sh"
+printf 'check "m: would run" 0 0\n' > "$rd/test-a.sh"
 env -u DEVKIT_VERIFY_PARTS_DIR DEVKIT_VERIFY_MIN_CHECKS=1 bash "$RUNNER" nope \
     >"$W/rv.out" 2>"$W/rv.err"
 got=$?
@@ -102,7 +102,7 @@ check "verify runner: one fixture variable without the other is refused" 2 "$got
 
 # ── a part sees the repo root through the shared header ──
 rd=$(rv_fixture root)
-cat > "$rd/a.sh" <<'EOF'
+cat > "$rd/test-a.sh" <<'EOF'
 [ -f "$ROOT/CHANGELOG.md" ] && [ -f "$V/break-run.sh" ]
 check "a: ROOT and V resolve" 0 $?
 EOF
@@ -112,12 +112,12 @@ check "verify runner: a part sees the repo root through the shared header" 0 "$R
 
 # ── each part gets its own TMPDIR ──
 rd=$(rv_fixture tmpdir)
-cat > "$rd/a.sh" <<'EOF'
+cat > "$rd/test-a.sh" <<'EOF'
 [ ! -e "$TMPDIR/mark" ]
 check "a: no mark from another part" 0 $?
 : > "$TMPDIR/mark"
 EOF
-cat > "$rd/b.sh" <<'EOF'
+cat > "$rd/test-b.sh" <<'EOF'
 [ ! -e "$TMPDIR/mark" ]
 check "b: no mark from another part" 0 $?
 : > "$TMPDIR/mark"
@@ -132,7 +132,7 @@ check "verify runner: each part gets its own TMPDIR" 0 "$RV_RC" \
 # that holds output until the part ends cannot pass by timing: the poll only ends early on the
 # line. GO is created only after the line was seen while the part was still waiting.
 rd=$(rv_fixture streaming)
-cat > "$rd/slow.sh" <<'EOF'
+cat > "$rd/test-slow.sh" <<'EOF'
 check "slow: fails early" 0 1
 i=0
 while [ ! -e "$DEVKIT_TEST_GO" ] && [ "$i" -lt 600 ]; do sleep 0.1; i=$((i + 1)); done
@@ -159,8 +159,8 @@ check "verify runner: a part's FAIL line is printed before the part ends" 0 "$go
 
 # ── a part that dies without its summary line fails the run ──
 rd=$(rv_fixture dies)
-printf 'check "ok: passes" 0 0\n' > "$rd/a.sh"
-printf 'exit 3\n' > "$rd/die.sh"
+printf 'check "ok: passes" 0 0\n' > "$rd/test-a.sh"
+printf 'exit 3\n' > "$rd/test-die.sh"
 rv_run "$rd" 1
 got=$RV_RC
 grep -qF 'FAIL: part die ended without a summary line' "$RV_OUT" || got=99
@@ -172,19 +172,19 @@ check "verify runner: a part that dies without its summary line fails the run" 1
 rd=$(rv_fixture parallel)
 RVGO="$W/rv-parallel-go"
 rm -f "$RVGO"
-cat > "$rd/p1.sh" <<'PART'
+cat > "$rd/test-p1.sh" <<'PART'
 echo "block p1"
 i=0
 while [ ! -e "$DEVKIT_TEST_RV" ] && [ "$i" -lt 200 ]; do sleep 0.1; i=$((i + 1)); done
 [ -e "$DEVKIT_TEST_RV" ]
 check "p1: p2 started while p1 was still running" 0 $?
 PART
-cat > "$rd/p2.sh" <<'PART'
+cat > "$rd/test-p2.sh" <<'PART'
 echo "block p2"
 : > "$DEVKIT_TEST_RV"
 check "p2: runs" 0 0
 PART
-cat > "$rd/p3.sh" <<'PART'
+cat > "$rd/test-p3.sh" <<'PART'
 echo "block p3"
 check "p3: runs" 0 0
 PART
@@ -200,7 +200,7 @@ check "verify runner: parts run concurrently and print in order" 0 "$got"
 rd=$(rv_fixture serial)
 for p in p1 p2 p3; do
     printf 'echo "start %s" >>"$DEVKIT_TEST_LOG"\nsleep 0.3\necho "end %s" >>"$DEVKIT_TEST_LOG"\ncheck "%s: ran" 0 0\n' \
-        "$p" "$p" "$p" > "$rd/$p.sh"
+        "$p" "$p" "$p" > "$rd/test-$p.sh"
 done
 LOG="$W/serial.log"
 rm -f "$LOG"
@@ -214,7 +214,7 @@ check "verify runner: one job runs parts one at a time" 0 "$got"
 # ── a bad job count is refused before any part runs ──
 rd=$(rv_fixture badjobs)
 MARK="$W/rv-badjobs-mark"
-printf ': > "%s"\ncheck "a: would run" 0 0\n' "$MARK" > "$rd/a.sh"
+printf ': > "%s"\ncheck "a: would run" 0 0\n' "$MARK" > "$rd/test-a.sh"
 got=2
 for v in 0 x -2; do
     rm -f "$MARK"
@@ -227,9 +227,9 @@ check "verify runner: a bad job count is refused" 2 "$got"
 
 # ── a part without a summary fails the parallel run ──
 rd=$(rv_fixture parallel-dies)
-printf 'check "a: ok" 0 0\n' > "$rd/a.sh"
-printf 'exit 3\n' > "$rd/b.sh"
-printf 'check "c: ok" 0 0\n' > "$rd/c.sh"
+printf 'check "a: ok" 0 0\n' > "$rd/test-a.sh"
+printf 'exit 3\n' > "$rd/test-b.sh"
+printf 'check "c: ok" 0 0\n' > "$rd/test-c.sh"
 DEVKIT_VERIFY_JOBS=3 DEVKIT_VERIFY_PARTS_DIR="$rd" DEVKIT_VERIFY_MIN_CHECKS=1 \
     bash "$RUNNER" >"$W/rv.out" 2>"$W/rv.err"
 got=$?
@@ -243,11 +243,11 @@ check "verify runner: a part without a summary fails the parallel run" 1 "$got"
 # reaches it. The runner is TERMed once the grandchild exists; a bounded poll then
 # checks that nothing matching the marker remains and that the run dir is gone.
 rd=$(rv_fixture interrupt)
-cat > "$rd/spawn.sh" <<'EOF'
+cat > "$rd/test-spawn.sh" <<'EOF'
 ( bash -c 'sleep 300; :' "$DEVKIT_TEST_INTR_MARK" & )
 sleep 300
 EOF
-printf 'check "b: quick" 0 0\n' > "$rd/quick.sh"
+printf 'check "b: quick" 0 0\n' > "$rd/test-quick.sh"
 INTR_MARK="devkit-intr-$$"
 INTR_TMP="$W/intr-tmp"
 rm -rf "$INTR_TMP"; mkdir -p "$INTR_TMP"
@@ -287,3 +287,30 @@ got=0
 # Kill any survivor so a failing run never leaks a process.
 pkill -KILL -f "$INTR_MARK" 2>/dev/null
 check "verify runner: an interrupt stops every process a part started" 0 "$got"
+
+# ── part files carry a test-file name the sensors recognise ──
+# Every real part is test-<part>.sh and matches tautology-scan's TEST_FILE; a part still runs by
+# its bare name (lang-detect, the cheapest, stands in for contracts); and debt-ledger --diff skips
+# a test-<part>.sh fixture holding a trigger-less shortcut marker (a fixture is not source debt).
+got=0
+python3 -B - "$V/tautology-scan.py" "$ROOT/.github/scripts/verify-tests" <<'PY' || got=1
+import glob, importlib.util, os, sys
+spec = importlib.util.spec_from_file_location("tautology_scan", sys.argv[1])
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+parts = [os.path.basename(p) for p in glob.glob(os.path.join(sys.argv[2], "*.sh"))]
+sys.exit(0 if parts and all(n == "_lib.sh" or (n.startswith("test-") and mod.TEST_FILE.search(n)) for n in parts) else 1)
+PY
+bash "$RUNNER" lang-detect >"$W/rv.out" 2>&1 || got=2
+grep -q '^verify tests: [1-9][0-9]* passed, exit=0$' "$W/rv.out" || got=3
+pn="$W/part-name"
+rm -rf "$pn"; mkdir -p "$pn"
+(
+    cd "$pn" && git init -q -b main && git config user.email t@t && git config user.name t \
+        && printf 'x\n' > base.txt && git add base.txt && git commit -q -m base \
+        && mkdir -p verify-tests && printf '# shortcut: no trigger here\n' > verify-tests/test-x.sh \
+        && git add verify-tests && git commit -q -m add
+) >/dev/null 2>&1 || got=4
+base=$(git -C "$pn" rev-parse HEAD~1)
+(cd "$pn" && bash "$V/debt-ledger.sh" --diff "$base" >"$W/rv.dl" 2>&1) || got=5
+check "verify runner: part files carry a test-file name the sensors recognise" 0 "$got"
