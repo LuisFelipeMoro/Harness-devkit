@@ -218,10 +218,13 @@ printf ': > "%s"\ncheck "a: would run" 0 0\n' "$MARK" > "$rd/test-a.sh"
 got=2
 for v in 0 x -2; do
     rm -f "$MARK"
-    DEVKIT_VERIFY_JOBS="$v" DEVKIT_VERIFY_PARTS_DIR="$rd" DEVKIT_VERIFY_MIN_CHECKS=1 \
-        bash "$RUNNER" >"$W/rv.out" 2>"$W/rv.err"
-    rc=$?
-    if [ "$rc" != 2 ] || [ -e "$MARK" ] || ! grep -qF 'usage: DEVKIT_VERIFY_JOBS=' "$W/rv.err"; then got=99; fi
+    # bounded: a runner that accepts a bad count hangs in its parallel loop, and must fail
+    # this check rather than the suite. The wrapper keeps stderr in rv.err (run_bounded
+    # merges a command's streams into its outfile, so the wrapper re-splits them).
+    run_bounded 20 "$W/rv.out" bash -c 'exec 2>"$1"; shift; exec "$@"' _ "$W/rv.err" \
+        env DEVKIT_VERIFY_JOBS="$v" DEVKIT_VERIFY_PARTS_DIR="$rd" DEVKIT_VERIFY_MIN_CHECKS=1 bash "$RUNNER"
+    rc=$bounded_rc
+    if [ "$rc" = 124 ] || [ "$rc" != 2 ] || [ -e "$MARK" ] || ! grep -qF 'usage: DEVKIT_VERIFY_JOBS=' "$W/rv.err"; then got=99; fi
 done
 check "verify runner: a bad job count is refused" 2 "$got"
 

@@ -52,3 +52,22 @@ func dupFillerB(t *testing.T) {
 GOEOF
 }
 
+# run_bounded <limit s> <outfile> <cmd...> — run with stdin closed, KILL it if it outlives the limit
+# (sets bounded_rc, 124 on expiry), so a hung watchdog fails its row instead of hanging the suite.
+run_bounded() {
+    local lim="$1" of="$2" p n=0
+    shift 2
+    "$@" </dev/null >"$of" 2>&1 &
+    p=$!
+    while kill -0 "$p" 2>/dev/null && [ "$n" -lt $((lim * 5)) ]; do sleep 0.2; n=$((n + 1)); done
+    if kill -0 "$p" 2>/dev/null; then
+        pkill -KILL -P "$p" 2>/dev/null
+        kill -KILL "$p" 2>/dev/null
+        wait "$p" 2>/dev/null
+        bounded_rc=124
+    else
+        wait "$p"
+        bounded_rc=$?
+    fi
+}
+
