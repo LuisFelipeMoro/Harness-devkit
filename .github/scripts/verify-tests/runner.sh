@@ -124,7 +124,7 @@ EOF
 SO="$W/stream.out"
 GO="$W/go-file"
 rm -f "$GO"
-DEVKIT_TEST_GO="$GO" DEVKIT_VERIFY_PARTS_DIR="$rd" DEVKIT_VERIFY_MIN_CHECKS=1 \
+DEVKIT_VERIFY_JOBS=1 DEVKIT_TEST_GO="$GO" DEVKIT_VERIFY_PARTS_DIR="$rd" DEVKIT_VERIFY_MIN_CHECKS=1 \
     bash "$RUNNER" >"$SO" 2>&1 &
 RP=$!
 seen=0
@@ -148,3 +148,74 @@ rv_run "$rd" 1
 got=$RV_RC
 grep -qF 'ended without a summary line' "$RV_OUT" || got=99
 check "verify runner: a part that dies without its summary line fails the run" 1 "$got"
+
+# ── parts run concurrently and print in order ──
+# p1 waits (bounded) for p2 to start, so the check passes only if p2 runs while p1 is
+# still going — proven by a rendezvous, not by a timing bound.
+rd=$(rv_fixture parallel)
+RVGO="$W/rv-parallel-go"
+rm -f "$RVGO"
+cat > "$rd/p1.sh" <<'PART'
+echo "block p1"
+i=0
+while [ ! -e "$DEVKIT_TEST_RV" ] && [ "$i" -lt 200 ]; do sleep 0.1; i=$((i + 1)); done
+[ -e "$DEVKIT_TEST_RV" ]
+check "p1: p2 started while p1 was still running" 0 $?
+PART
+cat > "$rd/p2.sh" <<'PART'
+echo "block p2"
+: > "$DEVKIT_TEST_RV"
+check "p2: runs" 0 0
+PART
+cat > "$rd/p3.sh" <<'PART'
+echo "block p3"
+check "p3: runs" 0 0
+PART
+DEVKIT_TEST_RV="$RVGO" DEVKIT_VERIFY_JOBS=3 DEVKIT_VERIFY_PARTS_DIR="$rd" DEVKIT_VERIFY_MIN_CHECKS=3 \
+    bash "$RUNNER" >"$W/rv.out" 2>"$W/rv.err"
+got=$?
+[ "$(grep '^block p' "$W/rv.out")" = "$(printf 'block p1\nblock p2\nblock p3')" ] || got=99
+[ "$(tail -n 1 "$W/rv.out")" = "verify tests: 3 passed, exit=0" ] || got=98
+check "verify runner: parts run concurrently and print in order" 0 "$got"
+
+# ── one job runs parts one at a time ──
+# Each part logs start, sleeps, logs end. Serial order is exact: start/end pairs never overlap.
+rd=$(rv_fixture serial)
+for p in p1 p2 p3; do
+    printf 'echo "start %s" >>"$DEVKIT_TEST_LOG"\nsleep 0.3\necho "end %s" >>"$DEVKIT_TEST_LOG"\ncheck "%s: ran" 0 0\n' \
+        "$p" "$p" "$p" > "$rd/$p.sh"
+done
+LOG="$W/serial.log"
+rm -f "$LOG"
+DEVKIT_TEST_LOG="$LOG" DEVKIT_VERIFY_JOBS=1 DEVKIT_VERIFY_PARTS_DIR="$rd" DEVKIT_VERIFY_MIN_CHECKS=3 \
+    bash "$RUNNER" >"$W/rv.out" 2>"$W/rv.err"
+got=$?
+[ "$(cat "$LOG")" = "$(printf 'start p1\nend p1\nstart p2\nend p2\nstart p3\nend p3')" ] || got=99
+[ "$(tail -n 1 "$W/rv.out")" = "verify tests: 3 passed, exit=0" ] || got=98
+check "verify runner: one job runs parts one at a time" 0 "$got"
+
+# ── a bad job count is refused before any part runs ──
+rd=$(rv_fixture badjobs)
+MARK="$W/rv-badjobs-mark"
+printf ': > "%s"\ncheck "a: would run" 0 0\n' "$MARK" > "$rd/a.sh"
+got=2
+for v in 0 x -2; do
+    rm -f "$MARK"
+    DEVKIT_VERIFY_JOBS="$v" DEVKIT_VERIFY_PARTS_DIR="$rd" DEVKIT_VERIFY_MIN_CHECKS=1 \
+        bash "$RUNNER" >"$W/rv.out" 2>"$W/rv.err"
+    rc=$?
+    if [ "$rc" != 2 ] || [ -e "$MARK" ] || ! grep -qF 'usage: DEVKIT_VERIFY_JOBS=' "$W/rv.err"; then got=99; fi
+done
+check "verify runner: a bad job count is refused" 2 "$got"
+
+# ── a part without a summary fails the parallel run ──
+rd=$(rv_fixture parallel-dies)
+printf 'check "a: ok" 0 0\n' > "$rd/a.sh"
+printf 'exit 3\n' > "$rd/b.sh"
+printf 'check "c: ok" 0 0\n' > "$rd/c.sh"
+DEVKIT_VERIFY_JOBS=3 DEVKIT_VERIFY_PARTS_DIR="$rd" DEVKIT_VERIFY_MIN_CHECKS=1 \
+    bash "$RUNNER" >"$W/rv.out" 2>"$W/rv.err"
+got=$?
+grep -qF 'FAIL: part b ended without a summary line' "$W/rv.out" || got=99
+[ "$(tail -n 1 "$W/rv.out")" = "verify tests: 2 passed, exit=1" ] || got=98
+check "verify runner: a part without a summary fails the parallel run" 1 "$got"

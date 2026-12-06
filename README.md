@@ -279,6 +279,8 @@ python3 .github/scripts/validate-wiring.py    # manifests, hooks, links, skills 
 python3 plugins/coding-pipeline/scripts/estimate-run.py --guides   # token cost of the guides
 ```
 
+`DEVKIT_VERIFY_JOBS=n` sets how many verify parts run at once (default 4; `1` runs them one at a time).
+
 `validate-wiring.py` exists because nearly every capability is one file pointing at another, and
 nothing executes those links at authoring time. It also enforces that the six pipeline skills are
 model-invocable, every other skill is manual, every skill is at most 60 lines, and no skill invokes

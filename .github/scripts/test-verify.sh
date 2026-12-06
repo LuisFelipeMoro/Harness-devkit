@@ -57,35 +57,122 @@ else
     done
 fi
 
+# Parallel width. Empty counts as unset; anything else that is not a positive whole
+# number is refused before any part runs, so a typo never runs unbounded or serial.
+JOBS="${DEVKIT_VERIFY_JOBS:-4}"
+case "$JOBS" in
+    0*|*[!0-9]*)
+        echo "FAIL: DEVKIT_VERIFY_JOBS must be a positive whole number, got '$JOBS'" >&2
+        echo "usage: DEVKIT_VERIFY_JOBS=<n> bash .github/scripts/test-verify.sh [part ...]   (n >= 1, default 4)" >&2
+        exit 2 ;;
+esac
+
 RUN_TMP="$(mktemp -d "${TMPDIR:-/tmp}/devkit-verify-run.XXXXXX")" || exit 1
 [ -n "$RUN_TMP" ] || exit 1
-trap 'rm -rf "$RUN_TMP"' EXIT INT TERM
+trap 'rm -rf "$RUN_TMP"' EXIT
 
-# Each part: fresh bash, the real header, then the part; its output is teed line by
-# line (never captured whole) and its last summary line is read back for the sum.
+NAMES=($SELECTED)  # word-split under set -f: a name is never a glob
+N=${#NAMES[@]}
 TOTAL_PASS=0
 TOTAL_FAIL=0
-for name in $SELECTED; do
-    PDIR="$RUN_TMP/$name"
-    mkdir -p "$PDIR" || exit 1
-    OUT="$RUN_TMP/$name.out"
-    TMPDIR="$PDIR" bash -c '. "$1"; . "$2"; echo "verify tests: $pass passed, exit=$fail"' \
-        _ "$REAL_PARTS/_lib.sh" "$PARTS_DIR/$name.sh" 2>&1 | tee "$OUT"
 
-    SUMMARY="$(grep '^verify tests: ' "$OUT" | tail -n 1)"
-    PARSED="$(printf '%s\n' "$SUMMARY" | sed -n 's/^verify tests: \([0-9][0-9]*\) passed, exit=\([0-9][0-9]*\)$/\1 \2/p')"
-    if [ -z "$PARSED" ]; then
+# Sums one part's last summary line. A part that ended without one is a failure,
+# never a silent zero.
+account() {  # account <name>
+    local name="$1" summary parsed passed part_exit
+    summary="$(grep '^verify tests: ' "$RUN_TMP/$name.out" | tail -n 1)"
+    parsed="$(printf '%s\n' "$summary" | sed -n 's/^verify tests: \([0-9][0-9]*\) passed, exit=\([0-9][0-9]*\)$/\1 \2/p')"
+    if [ -z "$parsed" ]; then
         echo "FAIL: part $name ended without a summary line"
         TOTAL_FAIL=1
-        continue
+        return 0
     fi
-    PASSED="${PARSED% *}"
-    PART_EXIT="${PARSED#* }"
-    TOTAL_PASS=$((TOTAL_PASS + PASSED))
-    if [ "$PART_EXIT" != 0 ]; then
+    passed="${parsed% *}"
+    part_exit="${parsed#* }"
+    TOTAL_PASS=$((TOTAL_PASS + passed))
+    if [ "$part_exit" != 0 ]; then
         TOTAL_FAIL=1
     fi
-done
+    return 0
+}
+
+# JOBS=1: one part at a time, output teed line by line as it is produced. The part's
+# pid is written by the part itself so an interrupt can reach it while we wait.
+run_streamed() {  # run_streamed <name>
+    local name="$1"
+    mkdir -p "$RUN_TMP/$name" || exit 1
+    TMPDIR="$RUN_TMP/$name" bash -c 'echo $$ >"$3"; . "$1"; . "$2"; echo "verify tests: $pass passed, exit=$fail"' \
+        _ "$REAL_PARTS/_lib.sh" "$PARTS_DIR/$name.sh" "$RUN_TMP/$name.pid" 2>&1 \
+        | tee "$RUN_TMP/$name.out" &
+    wait $!
+}
+
+# JOBS>1: the part runs in the background; its output goes to a file and a .done
+# marker is written when it ends, so the reader can print it later, in part order.
+start_part() {  # start_part <name>
+    local name="$1"
+    mkdir -p "$RUN_TMP/$name" || exit 1
+    (
+        TMPDIR="$RUN_TMP/$name" bash -c '. "$1"; . "$2"; echo "verify tests: $pass passed, exit=$fail"' \
+            _ "$REAL_PARTS/_lib.sh" "$PARTS_DIR/$name.sh" >"$RUN_TMP/$name.out" 2>&1 &
+        echo $! >"$RUN_TMP/$name.pid"
+        wait $!
+        : >"$RUN_TMP/$name.done"
+    ) &
+}
+
+# Interrupt: stop every part still running (its bash and its direct children), let the
+# launchers finish writing their markers, then exit; the EXIT trap removes RUN_TMP.
+stop_parts() {  # stop_parts <exit-code>
+    local i=0 name pid
+    while [ "$i" -lt "$N" ]; do
+        name="${NAMES[$i]}"
+        i=$((i + 1))
+        [ -e "$RUN_TMP/$name.done" ] && continue
+        [ -f "$RUN_TMP/$name.pid" ] || continue
+        pid="$(cat "$RUN_TMP/$name.pid")"
+        pkill -TERM -P "$pid" 2>/dev/null
+        kill -TERM "$pid" 2>/dev/null
+    done
+    wait 2>/dev/null
+    exit "$1"
+}
+trap 'stop_parts 130' INT
+trap 'stop_parts 143' TERM
+
+if [ "$JOBS" = 1 ]; then
+    i=0
+    while [ "$i" -lt "$N" ]; do
+        run_streamed "${NAMES[$i]}"
+        account "${NAMES[$i]}"
+        i=$((i + 1))
+    done
+else
+    LAUNCHED=0   # parts started so far (indexes below this have been launched)
+    PRINTED=0    # parts whose output has been printed and summed, in part order
+    while [ "$PRINTED" -lt "$N" ]; do
+        # Running = launched, not yet finished. Parts before PRINTED are all finished.
+        running=0
+        i=$PRINTED
+        while [ "$i" -lt "$LAUNCHED" ]; do
+            [ -e "$RUN_TMP/${NAMES[$i]}.done" ] || running=$((running + 1))
+            i=$((i + 1))
+        done
+        while [ "$LAUNCHED" -lt "$N" ] && [ "$running" -lt "$JOBS" ]; do
+            start_part "${NAMES[$LAUNCHED]}"
+            LAUNCHED=$((LAUNCHED + 1))
+            running=$((running + 1))
+        done
+        # Print the next part in order only once it has finished; otherwise wait.
+        if [ "$PRINTED" -lt "$LAUNCHED" ] && [ -e "$RUN_TMP/${NAMES[$PRINTED]}.done" ]; then
+            cat "$RUN_TMP/${NAMES[$PRINTED]}.out"
+            account "${NAMES[$PRINTED]}"
+            PRINTED=$((PRINTED + 1))
+        else
+            sleep 0.1
+        fi
+    done
+fi
 
 # The floor applies to a full run only: a named part is a subset by design.
 if [ "$FULL" = 1 ] && [ "$TOTAL_PASS" -lt "$MIN_CHECKS" ]; then
