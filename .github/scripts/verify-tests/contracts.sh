@@ -1343,3 +1343,11 @@ wa="$W/wiring-owasp-2021-row"; wiring_copy "$wa"
 sed 's/A03 | Software Supply Chain Failures/A03 | Injection/g' "$wa/plugins/coding-pipeline/references/plan-template.md" > "$wa/pt.tmp" && mv "$wa/pt.tmp" "$wa/plugins/coding-pipeline/references/plan-template.md"
 out=$(python3 "$wa/.github/scripts/validate-wiring.py" </dev/null 2>&1); rc=$?
 check "wiring: plan template uses OWASP Top 10:2025 — the pre-2025 A03 row fails" 1 "$rc" "$out" "must contain 'A03 | Software Supply Chain Failures'"
+
+# ── autopilot docs (T12, AC13): wiring checks, prose rows ─────────────────────
+out=$(python3 "$ROOT/.github/scripts/validate-wiring.py" </dev/null 2>&1); rc=$?
+check "wiring: autopilot is documented end to end" 0 "$rc" "$out" "wiring OK"
+wa="$W/wiring-autopilot-confirm-lost"; wiring_copy "$wa"
+sed 's/--confirm-push/--push-now/g' "$wa/plugins/coding-pipeline/references/headless-runs.md" > "$wa/hr.tmp" && mv "$wa/hr.tmp" "$wa/plugins/coding-pipeline/references/headless-runs.md"
+out=$(python3 "$wa/.github/scripts/validate-wiring.py" </dev/null 2>&1); rc=$?
+check "wiring: autopilot is documented end to end — dropping --confirm-push from headless-runs fails" 1 "$rc" "$out" "must contain '--confirm-push'"

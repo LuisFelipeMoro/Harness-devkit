@@ -369,6 +369,14 @@ CONTRACT = [
     ("plugins/coding-pipeline/references/plan-template.md",
      ["A03 | Software Supply Chain Failures", "A10 | Mishandling of Exceptional Conditions"], []),
 
+    # autopilot: the sentinel, the push gate and the stage names are documented where a reader looks
+    ("plugins/coding-pipeline/references/headless-runs.md",
+     ["SECURITY_VERDICT", "--confirm-push", "awaiting_push", "--resume-from pr"], []),
+    ("plugins/engineering/skills/security-audit/SKILL.md", ["SECURITY_VERDICT:"], []),
+    ("plugins/coding-pipeline/skills/planning/SKILL.md", ["drive.py"], []),
+    ("plugins/coding-pipeline/skills/code/SKILL.md", ["drive.py"], []),
+    ("README.md", ["drive.py", "--confirm-push"], []),
+
     ("CHANGELOG.md",
      ["## [3.0.0]", "## [2.8.0]", "**JetBrains/go-modern-guidelines** (Apache-2.0)",
       "**danicat/skills** (Apache-2.0)", "paraphrased (no text copied)"],

@@ -156,6 +156,9 @@ new public exposure, change to authentication or payment). A suspected live inci
 ### Summary — top 3–5 actions by risk
 ```
 
+Last line of the reply, plain text (no markdown, backticks or blockquote), with the same word as the Verdict line:
+`SECURITY_VERDICT: <APPROVED | APPROVED WITH CONDITIONS | BLOCKED>`. A headless `drive.py` run reads only that line; contract in `coding-pipeline/references/headless-runs.md`.
+
 ## References
 Load one at the step that names it, never the set.
 - `references/scope-map-reference.md` — Step 1 sub-agent template.

@@ -343,12 +343,12 @@ without the file is unaffected.
 
 ## Headless driver (opt-in)
 
-`scripts/drive.py` runs `/code`, `/validate-code` and `/review-code` for one approved plan, each stage
+`scripts/drive.py` runs `/code`, `/validate-code`, `/review-code` and `/security-audit` for one approved plan, each stage
 in a fresh `claude -p` session under a fixed permission grant, and records the run in `run-state.json`
-(schema 2). The answers contract is in [`references/headless-runs.md`](plugins/coding-pipeline/references/headless-runs.md).
+(schema 3). A full run stops at `awaiting_push` and pushes nothing; `--resume-from pr --confirm-push` pushes and opens a draft PR. The answers contract and the push gate are in [`references/headless-runs.md`](plugins/coding-pipeline/references/headless-runs.md).
 
 ```
-python3 ~/.claude/devkit/scripts/drive.py --plan docs/plans/{slug}/plan.md [--model sonnet] [--mode sequential] [--budget-usd 8] [--resume-from code|validate|review]
+python3 ~/.claude/devkit/scripts/drive.py --plan docs/plans/{slug}/plan.md [--model sonnet] [--mode sequential] [--budget-usd 8] [--resume-from code|validate|review|security|pr] [--confirm-push]
 ```
 
 | Topic | Behaviour |
