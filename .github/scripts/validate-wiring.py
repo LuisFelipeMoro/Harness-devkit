@@ -164,7 +164,7 @@ for dirpath, dirnames, filenames in os.walk(os.path.join(ROOT, "plugins")):
             else:
                 err("ref", rel(path), f"'{plugin}:{item}' matches no agent or skill in that plugin")
 
-# ── 5. CLAUDE.md "## Skills" table resolves, and is complete ──
+# ── 5. devkit-help "Need | Skill | Group" table resolves, and is complete ──
 all_skill_names = set()
 for pdir in declared.values():
     sdir = os.path.join(pdir, "skills")
@@ -173,14 +173,14 @@ for pdir in declared.values():
             if os.path.isfile(os.path.join(sdir, d, "SKILL.md")):
                 all_skill_names.add(d)
 
-routing_md = os.path.join(ROOT, "plugins", "coding-pipeline", "CLAUDE.md")
+routing_md = os.path.join(ROOT, "plugins", "devtools", "skills", "devkit-help", "SKILL.md")
 if os.path.isfile(routing_md):
     text = read(routing_md)
-    # The heading is prose and can be reworded. A miss is an error, not a silent skip,
-    # or this check would scan an empty string and pass while verifying nothing.
-    m = re.search(r"^## Skills[ \t]*\n(.*?)(?=^## |\Z)", text, re.S | re.M)
+    # A miss is an error, not a silent skip, or this check would scan an empty string and pass
+    # while verifying nothing.
+    m = re.search(r"^[ \t]*\| Need \| Skill \| Group \|[ \t]*\n(.*?)(?=^[ \t]*[^| \t]|\Z)", text, re.S | re.M)
     if not m:
-        err("routing", rel(routing_md), "'## Skills' section not found — this check verified nothing")
+        err("routing", rel(routing_md), "'Need | Skill | Group' table not found — this check verified nothing")
     table_block = m.group(1) if m else ""
     routed = sorted(set(re.findall(r"`/([a-z0-9][a-z0-9-]*)`", table_block)))
     if m and not routed:
@@ -191,7 +191,9 @@ if os.path.isfile(routing_md):
             err("routing", rel(routing_md), f"listed skill '/{name}' has no matching skills/{name}/SKILL.md")
     if m:
         for name in sorted(all_skill_names - set(routed)):
-            err("routing", rel(routing_md), f"skill '{name}' exists but is missing from the Skills table")
+            err("routing", rel(routing_md), f"skill '{name}' exists but is missing from the devkit-help table")
+else:
+    err("routing", rel(routing_md), "devkit-help SKILL.md not found — this check verified nothing")
 
 # ── 6. every skill: description, manual-only, never calls another skill ─
 # A folded/multi-line YAML description is captured too: continuation lines are indented.
@@ -260,12 +262,31 @@ CONTRACT = [
 
     # standards file: manual skills table, fan-out rules, no roster machinery
     ("plugins/coding-pipeline/CLAUDE.md",
-     ["## Skills", "A skill never runs another skill itself",
+     ["## Skills", "A skill never runs another skill itself", "`/devkit-help`",
+      "`AGENTS.md`", "`.claude/rules/`", "Security Defaults and quality gates stay the floor",
+      "a second reviewer of the same diff finds what the first did",
+      "Front-load reasoning into planning", "`references/harness-metrics.md`",
+      "`references/delivery-and-worktree.md` § Run modes",
       "**Read-only fan-out**", "**Never spawn 4+ writers**", "Freeze the shared contract",
       "the gate chain stays in the foreground", "`references/branching.md`",
       "`references/agent-teams.md`", "aliases resolve to the newest model in each family",
       "Load on demand", "scripts/estimate-run.py", "Per-language standards"],
      []),
+
+    # the dispatch shape moved out of CLAUDE.md: each pipeline skill states its own
+    ("plugins/coding-pipeline/skills/planning/SKILL.md", ["Dispatches"], []),
+    ("plugins/coding-pipeline/skills/code/SKILL.md", ["Dispatches"], []),
+    ("plugins/coding-pipeline/skills/validate-code/SKILL.md", ["Dispatches"], []),
+    ("plugins/coding-pipeline/skills/bugfix/SKILL.md", ["Dispatches"], []),
+    ("plugins/coding-pipeline/skills/map/SKILL.md", ["Dispatches"], []),
+    ("plugins/pr-workflow/skills/review-code/SKILL.md", ["Dispatches"], []),
+    # owners of the other rules the slim CLAUDE.md points to
+    ("plugins/devtools/skills/devkit-help/SKILL.md", ["| Need | Skill | Group |"], []),
+    ("plugins/coding-pipeline/references/harness-metrics.md", ["Scope creep", "Test honesty", "never targets"], []),
+    ("plugins/coding-pipeline/skills/code/references/loop.md",
+     ["fresh, narrowly-scoped coder dispatch"], []),
+    ("plugins/coding-pipeline/skills/map/references/map-procedure.md",
+     ["`AGENTS.md`", "`.claude/rules/`"], []),
 
     ("plugins/coding-pipeline/references/thresholds.md",
      ["| Writer subagents per turn | 3 (never 4+)", "| Read-only subagents per turn | 6",

@@ -1254,3 +1254,53 @@ for part in bench break-run checkpoint-m classify-diff contracts debt-ledger dif
 done
 [ ! -e "$ROOT/.github/scripts/verify-tests/all.sh" ] || rc=1
 check "verify parts: a full run keeps every check" 0 "$rc"
+
+# ── slim CLAUDE.md (T6, AC5, AC6, AC17, NFR-1): moved rules live in their owner, each pinned ──
+wa="$W/wiring-devkit-help-no-map"; wiring_copy "$wa"
+sed '/| `\/map` |/d' "$wa/plugins/devtools/skills/devkit-help/SKILL.md" > "$wa/dh.tmp" && mv "$wa/dh.tmp" "$wa/plugins/devtools/skills/devkit-help/SKILL.md"
+out=$(python3 "$wa/.github/scripts/validate-wiring.py" </dev/null 2>&1); rc=$?
+check "validate-wiring: a skill missing from devkit-help fails" 1 "$rc" "$out" "skill 'map' exists but is missing from the devkit-help table"
+
+wa="$W/wiring-no-dispatches"; wiring_copy "$wa"
+sed 's/Dispatches/Runs/g' "$wa/plugins/coding-pipeline/skills/code/SKILL.md" > "$wa/c.tmp" && mv "$wa/c.tmp" "$wa/plugins/coding-pipeline/skills/code/SKILL.md"
+out=$(python3 "$wa/.github/scripts/validate-wiring.py" </dev/null 2>&1); rc=$?
+check "validate-wiring: a pipeline skill that does not state its dispatches fails" 1 "$rc" "$out" "plugins/coding-pipeline/skills/code/SKILL.md"
+
+test_repo_config_rule() {  # CLAUDE.md and the map procedure both name the repo's AI config; the floor sentence stays in CLAUDE.md
+    local cm="$ROOT/plugins/coding-pipeline/CLAUDE.md" mp="$ROOT/plugins/coding-pipeline/skills/map/references/map-procedure.md" f
+    for f in "$cm" "$mp"; do
+        grep -qF -- 'AGENTS.md' "$f" && grep -qF -- '.claude/rules/' "$f" || return 1
+    done
+    grep -qF -- 'Security Defaults and quality gates stay the floor' "$cm"
+}
+test_repo_config_rule; rc=$?
+check "wiring: CLAUDE.md and map procedure carry the repo-config rule" 0 "$rc"
+
+out=$(python3 "$ROOT/.github/scripts/validate-wiring.py" </dev/null 2>&1); rc=$?
+grep -qF -- 'Never read' "$ROOT/plugins/coding-pipeline/CLAUDE.md" || rc=1
+check "wiring: CLAUDE.md keeps every pinned rule after slimming" 0 "$rc" "$out" "wiring OK"
+wa="$W/wiring-claude-pin-lost"; wiring_copy "$wa"
+sed 's/\*\*Never spawn 4+ writers\*\*/Never spawn many writers/' "$wa/plugins/coding-pipeline/CLAUDE.md" > "$wa/cm.tmp" && mv "$wa/cm.tmp" "$wa/plugins/coding-pipeline/CLAUDE.md"
+out=$(python3 "$wa/.github/scripts/validate-wiring.py" </dev/null 2>&1); rc=$?
+check "wiring: CLAUDE.md keeps every pinned rule after slimming — a removed pin fails" 1 "$rc" "$out" "Never spawn 4+ writers"
+
+# NFR-1: CLAUDE.md is at least 10% under its 6,828-token baseline and no dispatch row exceeds its baseline total
+out=$(python3 "$ROOT/plugins/coding-pipeline/scripts/estimate-run.py" --guides --json 2>&1); rc=$?
+printf '%s' "$out" | python3 -I -c '
+import json, sys
+d = json.load(sys.stdin)
+base = {"/planning (one review round)": 19040, "/code (per Tasks row)": 22420, "/validate-code (full depth)": 25862,
+        "/review-code": 24011, "/bugfix": 32807}
+rows = {"map (Explore)": 7801, "plan-reviewer": 9898, "coder (core + backend overlay + one language file)": 20689,
+        "qa": 13554, "stress": 10287, "reviewer (+ one language file)": 21295, "bug-investigator": 10525}
+ok = d["always_on"] <= 6145
+ok = ok and all(d["dispatch"][k] <= v for k, v in rows.items())
+ok = ok and all(d["skills"][k]["total"] <= v for k, v in base.items())
+sys.exit(0 if ok else 1)'
+[ $? = 0 ] || rc=1
+python3 "$ROOT/plugins/coding-pipeline/scripts/estimate-run.py" --guides --check >/dev/null 2>&1 || rc=1
+check "guides: CLAUDE.md is at least 10% smaller and no row grew" 0 "$rc"
+gr2="$W/guides-grown"; mkdir -p "$gr2"; cp -R "$ROOT/plugins" "$gr2/plugins"
+python3 -c "import sys; open(sys.argv[1],'a').write('x' * 4000)" "$gr2/plugins/coding-pipeline/CLAUDE.md"
+python3 "$ROOT/plugins/coding-pipeline/scripts/estimate-run.py" --guides --check --root "$gr2/plugins/coding-pipeline" >/dev/null 2>&1; rc=$?
+check "guides: CLAUDE.md is at least 10% smaller and no row grew — growing it past the budget fails" 1 "$rc"

@@ -25,16 +25,11 @@ This devkit is a Harness. Four components, all mandatory:
   figure from the session transcript, so this stopped being a number the model reports about
   itself. Model reliability degrades before the window is full: mid-context recall drops and confident invention rises, which in a multi-step run propagates through every step downstream. At 80%, checkpoint and continue — no human step: write the `PROGRESS.md` entries, commit the branch (push only if the user has asked for pushes), carry on; the harness compacts, and `precompact-snapshot.sh` + `session-bootstrap.sh` restore state. Never carry on past it without that checkpoint, and never record session state in the code — no `TODO`, no `FIXME`, no commented-out stub marking where an agent stopped. That state belongs to the Memory leg; a marker left in a source file is a CD6 finding in the next review. The exception is a recorded ceiling, `shortcut: <limit>, <upgrade trigger>`: a decision, exempt from this rule and listed by `scripts/verify/debt-ledger.sh`; without a trigger it is a MINOR finding.
 - **Memory & Progress**: `PROGRESS.md` at repo root — one appended `## [slug] YYYY-MM-DD — title` entry per checkpoint with `Done` / `Failed` / `Current State` / `Next` / `Lessons` bullets, never rewritten; row state lives in `docs/plans/{slug}/tasks.json` (written only by `tasks_state.py`). Read at session start by the SessionStart bootstrap hook. Atomic commits.
-- **Separation**: **implementer ≠ validator** — `coder` builds; `qa`, `reviewer` and `stress` validate. The acceptance contract (ACs + Test Case table) is frozen BEFORE any code. **The plan is validated the same way**: `plan-reviewer` reads the plan against the real codebase before it reaches the human, because the author of a plan cannot see what it does not say. Skills run one at a time. At a skill's `Next:` step Claude asks — run it now / you run it later / stop — and invokes the next pipeline skill only on "now"; a skill may dispatch agents but never another skill itself, and non-pipeline skills are started by the user.
+- **Separation**: **implementer ≠ validator** — `coder` builds; `qa`, `reviewer` and `stress` validate. The acceptance contract (ACs + Test Case table) is frozen BEFORE any code. **The plan is validated the same way**: `plan-reviewer` reads the plan against the real codebase before it reaches the human, because the author of a plan cannot see what it does not say. One implementer, one test auditor (earned, because tests are written after the code), one reviewer of the diff — a second reviewer of the same diff finds what the first did; the verdict is arithmetic (`scripts/verify/verdict.sh`), not a dispatch. Skills run one at a time. At a skill's `Next:` step Claude asks — run it now / you run it later / stop — and invokes the next pipeline skill only on "now"; a skill may dispatch agents but never another skill itself, and non-pipeline skills are started by the user.
 
 ## Is the Harness working?
 
-Five countable signals — scope creep, question timing, rework, sensor escape, test honesty — read
-quarterly by a human from `PROGRESS.md` and the delivery files, never as a gate. They are
-diagnostics and every one is trivially gamed by suppressing its own signal.
-Full table and what to do with a reading: `references/harness-metrics.md`; the countable half: `scripts/harness-metrics.py` (`/retro --metrics`).
-
-Token cost of the guides themselves is measured, not asserted: `scripts/estimate-run.py --guides`.
+Five countable signals, read quarterly and never a gate: `references/harness-metrics.md` (countable half: `scripts/harness-metrics.py`); guide token cost: `scripts/estimate-run.py --guides`.
 
 ## Spec-First Test Discipline (non-negotiable — all code)
 
@@ -92,16 +87,11 @@ Rules:
   the gate chain stays in the foreground. Inside a skill the main session coordinates
   (dispatches, runs sensors, merges returns); `/planning` drafts in-session, and implementation
   code is written only by `coder`.
-- **Run modes for `/code`** — the user chooses after seeing token estimates from `scripts/estimate-run.py`: inline · single coder · sequential (default) · parallel (≤ 3 writers, each in its own worktree). The modes, their rules and the headless driver: `references/delivery-and-worktree.md` § Run modes.
+- **Run modes for `/code`** — the user chooses after seeing `scripts/estimate-run.py` estimates: `references/delivery-and-worktree.md` § Run modes.
 - **Agent teams** are experimental and off: nothing in the devkit enables them, and a user who does keeps them to read-only lanes — read `references/agent-teams.md` before setting the flag.
 - **Per session: 20 dispatches, advisory** (limit and derivation: `references/thresholds.md`) — `hooks/dispatch-budget.sh` counts and warns once. The
   per-turn cap never bound a multi-step run, which is how one spent sixty dispatches without
   breaking a rule. Each one is a separate request carrying its own prompt.
-- A resumed agent replays its whole transcript: cheaper in dispatches, never in tokens — fix rounds are fresh dispatches.
-- **Dispatches per skill are the target shape**: `/planning` = 1 map (haiku) + 1 `plan-reviewer` per round (max 3 fix rounds); `/code` = 1 `coder` per Tasks row; `/validate-code` = by the depth it measures from the diff — cosmetic none, light `qa`, standard/full `qa` + `stress` (escalates only; `--full` forces it); `/review-code` = 1 `reviewer` (2 in parallel with `--split`, one per axis); `/bugfix` = `bug-investigator` (continued after its hypothesis checkpoint, not re-dispatched) + `coder`.
-  That keeps one implementer, one independent test auditor (earned, because tests are written
-  after the code), one reviewer of the diff. The verdict is arithmetic (`scripts/verify/verdict.sh`
-  plus an inline self-check), not a dispatch, and a second reviewer of the same diff finds what the first one did.
 - **Before dispatching, ask whether a sensor answers it.** `scripts/verify/*.sh` cover spec
   coverage, falsification evidence, mechanical tautologies, security candidates and the verdict
   arithmetic; grep answers "where is X" and "does this pattern exist" for the price of a tool call.
@@ -109,15 +99,9 @@ Rules:
 - **Load on demand.** Agents and skills load a reference only when its trigger fires, one file at a time; exactly one language file up front; dispatch prompts pass paths, never contents. Each agent's "load on demand" table says when.
 - **Path resolution.** Devkit paths are written plugin-relative. In a plugin install they resolve against the plugin root; in a flat install (`install-global.sh`) `references/…` → `~/.claude/references/…`, `agents/…` → `~/.claude/agents/…`, `scripts/…` → `~/.claude/devkit/scripts/…`, `git-hooks/…` → `~/.claude/git-hooks/…`. A **cross-plugin** path (`coding-pipeline/scripts/…`, written by a skill in another plugin) drops its `coding-pipeline/` prefix and resolves, first existing wins: the `coding-pipeline` plugin root when it is determinable (a sibling of `${CLAUDE_PLUGIN_ROOT}`) → the flat mapping above → `plugins/coding-pipeline/…` in a devkit checkout. None exists → the step reports `<name>: UNMEASURED — script not found` and says so; it never skips silently or reports the check as run.
 
-### Model assignment (match the model to the task — token & cost efficiency)
+### Model assignment
 
-| Work | Model | Examples |
-|------|-------|----------|
-| Design decisions the whole plan depends on | `opus` | Optional: a hard architecture call made in the main session while drafting a plan (ADRs, tech stack, data-flow) |
-| Planning · reasoning · validation · long sessions | `sonnet` | Plan drafting in the main session, `bug-investigator` (diagnosis), `plan-reviewer`, `qa` audit, `reviewer`, `stress` |
-| Read-only / quick answers / code execution | `haiku` | Explore, code mapping (`/map`), "where is X", data fetch, locating callers, the codebase-discovery pass, `coder`, any direct implementation against a frozen Test Case table |
-
-Front-load reasoning into planning so execution is mechanical: get the plan tight on `opus`/`sonnet` first, then `haiku` just has to follow it. Reserve `opus` for design passes. Escalate one tier only with a stated reason. The `opus`/`sonnet`/`haiku` aliases resolve to the newest model in each family, so this table pins no version; the skills' dispatch settings restate it and change with it.
+Each skill sets the model per dispatch: `haiku` for the coder and mapping, `sonnet` for planning and the judges, `opus` only for a hard design call; escalate one tier only with a stated reason. Front-load reasoning into planning so execution is mechanical. The aliases resolve to the newest model in each family, so nothing here pins a version.
 
 ## Tool Preferences
 - **LSP first**: Use LSP (go-to-definition, find-references, diagnostics) for code navigation — grep only when LSP not applicable
@@ -128,32 +112,7 @@ Front-load reasoning into planning so execution is mechanical: get the plan tigh
 
 ## Skills
 
-| Need | Skill |
-|------|-------|
-| Reviewed plan, optionally from your notes | `/planning` |
-| Implement a plan or an inline task (spec-first) | `/code` |
-| Validate the diff: gates, qa, stress, verdict | `/validate-code` |
-| Review a diff or PR on two axes (Standards · Spec); optionally post | `/review-code` |
-| Commit, push and open a PR (after your OK) | `/pr` |
-| Triage and fix PR comments (`--list` is read-only) | `/pr-fix` |
-| Reproduce and fix a bug | `/bugfix` |
-| Codebase map for an area | `/map` |
-| Dependency audit and upgrade | `/deps` |
-| Security audit | `/security-review` |
-| Cut a release | `/release-management` |
-| Write a DB migration | `/database-migration` |
-| Add logging / metrics / tracing | `/observability` |
-| Performance investigation | `/performance-profiling` |
-| Business rules mapping | `/business-analysis` |
-| Technical contract mapping | `/technical-analysis` |
-| Run an existing integration flow | `/rote` |
-| Create a NEW integration adapter | `/rote-adapter` |
-| Stress-test a plan/design | `/grill-me` |
-| Architectural health review | `/improve-codebase-architecture` |
-| End-of-session handoff doc | `/handoff` |
-| Session retrospective: improve the agent environment | `/retro` |
-| Create a new skill | `/write-a-skill` |
-| What the devkit has: skills, flows, one skill's usage | `/devkit-help` |
+Every skill and its job: `/devkit-help`.
 
 At a skill's `Next:` step Claude asks — run it now / you run it later / stop — and invokes the next pipeline skill (`/map`, `/planning`, `/code`, `/validate-code`, `/review-code`, `/bugfix`) only on "now". A skill never runs another skill itself; every other skill is started by the user. After any code change, `/validate-code` then `/review-code` are the recommended final steps, then `/pr` to open the pull request: gates without a reviewer are insufficient, because logic bugs and OWASP vulnerabilities are invisible to format/lint/coverage checks.
 
@@ -168,7 +127,7 @@ These rules are enforced, not aspirational: the reviewer checks them as the CD1�
 4. **Goal-driven execution**: Define clear success criteria before starting. Tasks are verifiable goals.
 5. **Read before you write**: Review existing callers, exports, and related code before implementing.
 6. **Surface conflicts**: Pick one approach, explain the tradeoff, flag contradictions — never average them. When the user decides, offer ≥ 3 options with trade-offs (`references/grilling.md` § Decision questions).
-7. **Match conventions**: Existing codebase conventions beat personal preference. Always.
+7. **Match conventions**: Existing codebase conventions beat personal preference. Always — including the repo's own AI config: its CLAUDE.md files and `.claude/rules/` (Claude Code loads them) and its `AGENTS.md` (read when present and not already imported). On conflict the repo wins on conventions, stack, commands and layout; the devkit's Security Defaults and quality gates stay the floor.
 8. **Checkpoint frequently**: After each phase, state: what's done, what's verified, what remains.
 9. **Tests verify intent**: Tests encode the *why* of behavioral requirements, not just the *what*.
 10. **Do not guess**: State limitations explicitly if code cannot be tested or verified immediately.
