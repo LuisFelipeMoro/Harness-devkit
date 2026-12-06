@@ -241,6 +241,13 @@ CONTRACT = [
     ("plugins/coding-pipeline/agents/stress.md",
      ["$TMPDIR", "break-run.sh", "never revert"], []),
 
+    # falsification reruns one test, never the suite: the narrowest selector per runner,
+    # in the coder's Phase 3 and in the Final proof dispatch that runs it
+    ("plugins/coding-pipeline/agents/coder.md",
+     ["narrowest selector", "test-verify.sh <part>"], []),
+    ("plugins/coding-pipeline/skills/code/references/loop.md",
+     ["narrowest selector", "test-verify.sh <part>"], []),
+
     # PROGRESS.md is local memory: git-ignored, never committed state
     ("plugins/coding-pipeline/references/progress-file.md",
      ["git-ignored"], ["committed state"]),

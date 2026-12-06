@@ -135,7 +135,9 @@ final tree, in order:
    Tasks: {rows} · Base: {merge-base} · Language: {Language of each row, from its Tasks row} · Edit only the rows'
    Files.` Rows split into one dispatch per `Language`, or per test suite when a suite is slow; dispatches that run
    in parallel each get their own worktree (`references/delivery-and-worktree.md`). Each coder runs
-   `agents/coder.md` Phase 3 for its rows' Test Case rows, with `scripts/verify/break-run.sh`, and returns its
+   `agents/coder.md` Phase 3 for its rows' Test Case rows, with `scripts/verify/break-run.sh`, each break run under the
+   narrowest selector for its runner (`agents/coder.md` Phase 3, step 12; this repo's Bash parts as
+   `bash .github/scripts/test-verify.sh <part>`) — never the whole suite — and returns its
    evidence lines to the main session: a break line per test, and a `wiring:` line for each prose row (the label
    `scripts/verify/falsification.sh` requires). Only the main tree's `docs/plans/{slug}/evidence.md` is written,
    by the main session from the returned lines, one `## {ID}` block per row. A test that does not fail against

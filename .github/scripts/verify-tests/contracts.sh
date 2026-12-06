@@ -968,6 +968,18 @@ check "validate-wiring: a file named only by CHANGELOG or a test is still an orp
 out=$(python3 "$ROOT/.github/scripts/validate-wiring.py" </dev/null 2>&1); rc=$?
 check "validate-wiring: the real tree has no orphan Markdown" 0 "$rc" "$out" "wiring OK"
 
+# falsification reruns one test: the coder's Phase 3 names the narrowest selector. The real tree passes the
+# CONTRACT pin; a scratch copy with the phrase removed from coder.md must fail it by name.
+wn="$W/wiring-narrowest-dropped"; wiring_copy "$wn"
+sed 's/narrowest selector/narrow pick/g' "$wn/plugins/coding-pipeline/agents/coder.md" > "$wn/coder.tmp" && mv "$wn/coder.tmp" "$wn/plugins/coding-pipeline/agents/coder.md"
+out_real=$(python3 "$ROOT/.github/scripts/validate-wiring.py" </dev/null 2>&1); rc_real=$?
+out=$(python3 "$wn/.github/scripts/validate-wiring.py" </dev/null 2>&1); rc_scratch=$?
+nrc=0
+[ "$rc_real" = 0 ] || nrc=1
+[ "$rc_scratch" = 1 ] || nrc=1
+case "$out" in *"must contain 'narrowest selector'"*) ;; *) nrc=1 ;; esac
+check "wiring: coder Phase 3 names the narrowest selector" 0 "$nrc"
+
 check_skill_invocation_docs() {  # check_skill_invocation_docs <row> — the ask-before-invoking rule is stated in every guide and no stale "only the user starts a skill" line survives
     local row="$1" R="$ROOT" miss="" f
     miss="$miss$(gate_timeout_missing "$R/plugins/coding-pipeline/CLAUDE.md" 'run it now / you run it later / stop' '`/map`, `/planning`, `/code`, `/validate-code`, `/review-code`, `/bugfix`')"
