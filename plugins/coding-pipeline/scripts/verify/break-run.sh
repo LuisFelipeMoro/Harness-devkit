@@ -266,10 +266,27 @@ start_group "$out_tmp" "${cmd[@]}"
 cmd_pid=$grp_pid
 run_limit=$(gate_timeout)
 run_waited=0
+needle="FAIL: $row"
+early=0
 while kill -0 "$cmd_pid" 2>/dev/null && [ "$run_waited" -lt "$run_limit" ]; do
     sleep 1
     run_waited=$((run_waited + 1))
+    # The row has failed for itself: stop the rest of the group instead of paying for the
+    # remaining suite. A different row's FAIL line does not match this needle.
+    if grep -qF -- "$needle" "$out_tmp"; then
+        early=1
+        break
+    fi
 done
+if [ "$early" -eq 1 ]; then
+    stop_group "$cmd_pid"
+    cmd_pid=""
+    run_out=$(cat "$out_tmp")
+    rm -f "$out_tmp"
+    printf '%s\n' "$run_out"
+    echo "break-run: row '$row' failed for itself (falsification proven)"
+    exit 0
+fi
 if kill -0 "$cmd_pid" 2>/dev/null; then
     stop_group "$cmd_pid"
     echo "break-run: TIMEOUT after ${run_limit}s" >&2
@@ -286,7 +303,6 @@ run_out=$(cat "$out_tmp")
 rm -f "$out_tmp"
 printf '%s\n' "$run_out"
 
-needle="FAIL: $row"
 if printf '%s\n' "$run_out" | grep -qF -- "$needle"; then
     echo "break-run: row '$row' failed for itself (falsification proven)"
     exit 0

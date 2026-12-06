@@ -619,3 +619,47 @@ else
     echo "FAIL: watchdog helpers identical in both scripts — the break-run.sh and checkpoint-m.sh copies differ or the span is missing"; fail=1
 fi
 
+
+# ── break-run.sh: early stop at the first FAIL of the broken row ────────────
+# The group is stopped as soon as its output carries `FAIL: <row>`, not run to its natural end.
+es1="$W/es1"
+mkdir -p "$es1"
+printf 'ENABLED=yes\n' > "$es1/cfg.txt"
+es_t0=$(date +%s)
+es_out=$(DEVKIT_GATE_TIMEOUT=20 run_br --file "$es1/cfg.txt" --old "ENABLED=yes" --new "ENABLED=no" --row "r1" -- bash -c 'echo "FAIL: r1"; sleep 30' 2>&1); es_rc=$?
+es_t1=$(date +%s)
+check "break-run: stops the test command as soon as the row fails" 0 "$es_rc" "$es_out" "row 'r1' failed for itself"
+if [ $((es_t1 - es_t0)) -lt 10 ] && [ "$(cat "$es1/cfg.txt")" = "ENABLED=yes" ] && [ ! -f "$es1/cfg.txt.devkit-break" ]; then
+    pass=$((pass + 1))
+else
+    echo "FAIL: break-run: stops the test command as soon as the row fails — took $((es_t1 - es_t0))s, or file not restored, or marker left behind"; fail=1
+fi
+
+es2="$W/es2"
+mkdir -p "$es2"
+printf 'ENABLED=yes\n' > "$es2/cfg.txt"
+es_pidfile="$W/es2-child.pid"
+# The child pid is written before the FAIL line, so once break-run sees the needle the pid file exists.
+DEVKIT_GATE_TIMEOUT=20 run_br --file "$es2/cfg.txt" --old "ENABLED=yes" --new "ENABLED=no" --row "r1" \
+    -- bash -c "sleep 31 & echo \$! > '$es_pidfile'; echo 'FAIL: r1'; wait" >/dev/null 2>&1; es_rc=$?
+check "break-run: early stop leaves no process from the group behind" 0 "$es_rc"
+es_child=$(cat "$es_pidfile" 2>/dev/null)
+es_gone=0
+for _ in 1 2 3 4 5 6 7 8 9 10; do   # bounded poll: a killed child may linger as a zombie until reaped
+    if [ -n "$es_child" ] && ! kill -0 "$es_child" 2>/dev/null; then es_gone=1; break; fi
+    sleep 0.5
+done
+[ "$es_gone" = 1 ] && pass=$((pass + 1)) || { echo "FAIL: break-run: early stop leaves no process from the group behind — child pid '$es_child' survived"; fail=1; }
+
+es3="$W/es3"
+mkdir -p "$es3"
+printf 'ENABLED=yes\n' > "$es3/cfg.txt"
+es_t0=$(date +%s)
+es_out=$(DEVKIT_GATE_TIMEOUT=20 run_br --file "$es3/cfg.txt" --old "ENABLED=yes" --new "ENABLED=no" --row "r1" -- bash -c 'echo "FAIL: other"; sleep 2; exit 1' 2>&1); es_rc=$?
+es_t1=$(date +%s)
+check "break-run: another row's failure does not stop the run early" 1 "$es_rc" "$es_out" "never printed 'FAIL: r1'"
+if [ $((es_t1 - es_t0)) -ge 2 ] && [ "$(cat "$es3/cfg.txt")" = "ENABLED=yes" ]; then
+    pass=$((pass + 1))
+else
+    echo "FAIL: break-run: another row's failure does not stop the run early — took $((es_t1 - es_t0))s (want >= 2s), or file not restored"; fail=1
+fi
