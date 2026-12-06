@@ -51,7 +51,7 @@ expect "environment word"  env-guard.sh '{"tool_input":{"command":"go test ./env
 # Every fixture lives under one temp tree; HOME and CLAUDE_PLUGIN_ROOT point inside it,
 # so no real ~/.claude or plugin root can exempt or block a case.
 RG="$(mktemp -d "${TMPDIR:-/tmp}/rg-test.XXXXXX")"
-mkdir -p "$RG/home/.claude/references" "$RG/plugin/agents" "$RG/repo/docs/plans/x" "$RG/repo/docs/plans-old"
+mkdir -p "$RG/home/.claude/references" "$RG/home/.claude/projects/p" "$RG/plugin/agents" "$RG/repo/docs/plans/x" "$RG/repo/docs/plans-old"
 big_text() { head -c "$2" /dev/zero | tr '\0' 'a' > "$1"; }
 big_text "$RG/repo/big.txt" 40000
 big_text "$RG/repo/small.txt" 1000
@@ -61,6 +61,8 @@ big_text "$RG/repo/docs/plans/x/plan.md" 40000
 big_text "$RG/repo/PROGRESS.md" 40000
 big_text "$RG/repo/docs/plans-old/x.md" 40000
 big_text "$RG/home/.claude/references/big.md" 40000
+big_text "$RG/home/.claude/references/x.md" 40000
+big_text "$RG/home/.claude/projects/p/t.jsonl" 40000
 big_text "$RG/home/big.txt" 40000
 big_text "$RG/plugin/agents/big.md" 40000
 big_text "$RG/repo/x.pdf" 40000
@@ -97,6 +99,9 @@ expect "read-guard: plan artifacts, PROGRESS.md and devkit guides are never bloc
 expect "read-guard: plan artifacts, PROGRESS.md and devkit guides are never blocked" read-guard.sh "$(rg_read "$RG/plugin/agents/big.md")" 0 "${RG_ENV[@]}"
 
 expect "read-guard: a lookalike directory is not exempt" read-guard.sh "$(rg_read "$RG/repo/docs/plans-old/x.md")" 2 "${RG_ENV[@]}"
+
+expect "read-guard: a big file under ~/.claude outside the guide dirs is judged" read-guard.sh "$(rg_read "$RG/home/.claude/projects/p/t.jsonl")" 2 "${RG_ENV[@]}"
+expect "read-guard: a big file under ~/.claude outside the guide dirs is judged" read-guard.sh "$(rg_read "$RG/home/.claude/references/x.md")" 0 "${RG_ENV[@]}"
 
 expect "read-guard: relative and home paths resolve before the check" read-guard.sh "$(rg_read "big.txt")" 2 "${RG_ENV[@]}"
 expect "read-guard: relative and home paths resolve before the check" read-guard.sh "$(rg_read "~/big.txt")" 2 "${RG_ENV[@]}"

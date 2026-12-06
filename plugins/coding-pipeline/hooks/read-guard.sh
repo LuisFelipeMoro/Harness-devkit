@@ -5,8 +5,11 @@
 # DEVKIT_READ_MAX_BYTES loads the whole file into context. The block names the one route
 # that works for every caller: find the lines with grep -n or LSP, then Read with
 # offset/limit. Plan artifacts, PROGRESS.md and devkit guides are exempt — skills read
-# them whole by contract. Exit 2 blocks the call; anything this hook cannot judge exits 0
-# (fail open, hook-lib convention).
+# them whole by contract; the devkit guide dirs under ~/.claude are exempt, session
+# transcripts there are not. Exit 2 blocks the call; anything this hook cannot judge
+# exits 0 (fail open, hook-lib convention). It is a best-effort nudge, not a read budget:
+# the Bash judge recognises only a bare cat/less/more with no pipe, redirect, `;` or `$(`,
+# and other readers (head, sed, python, an editor) pass.
 set -u
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=./hook-lib.sh
@@ -48,7 +51,8 @@ def exempt(path):
     if plugin_root:
         roots.append(os.path.realpath(plugin_root) + os.sep)
     if home:
-        roots.append(os.path.realpath(os.path.join(home, ".claude")) + os.sep)
+        for guide_dir in ("devkit", "agents", "skills", "references"):
+            roots.append(os.path.realpath(os.path.join(home, ".claude", guide_dir)) + os.sep)
     return any(path.startswith(r) for r in roots)
 
 def is_text(path):

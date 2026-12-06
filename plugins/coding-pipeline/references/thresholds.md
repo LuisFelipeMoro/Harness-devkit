@@ -67,7 +67,7 @@ has not resolved must never ship.
 | Push stdin bound | 10 s per line (`DEVKIT_PUSH_STDIN_TIMEOUT`, positive integer) — `git-hooks/pre-push` reading git's ref lines; no line → base-resolution fallback |
 | Background run stall | 10 minutes with no change to its output file — kill, say so, re-run with stdin closed (`</dev/null`) |
 | Auto-compact window (flat install) | 300000 — Claude Code `autoCompactWindow`, code.claude.com/docs/en/model-config#set-the-auto-compact-window · written by `scripts/wire-claude-settings.py` only when absent |
-| Read guard limit | 32768 bytes (≈ 9k tokens at 3.6 chars/token) — `DEVKIT_READ_MAX_BYTES`, inclusive; non-numeric → default — a Read with neither `offset` nor `limit`, or a Bash `cat`/`less`/`more`, of a larger text file is blocked · sensor: `hooks/read-guard.sh` |
+| Read guard limit | 32768 bytes (≈ 9k tokens at 3.6 chars/token) — `DEVKIT_READ_MAX_BYTES`, inclusive; non-numeric → default — a Read with neither `offset` nor `limit`, or a Bash `cat`/`less`/`more`, of a larger text file is blocked · best-effort nudge: the Bash judge recognises only a bare `cat`/`less`/`more` with no pipe, redirect, `;` or `$(`, other readers pass · sensor: `hooks/read-guard.sh` |
 
 ## Guide budgets
 
