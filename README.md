@@ -58,14 +58,6 @@ line in `~/.claude/CLAUDE.md`, and the git hooks per repo with `bash ~/.claude/g
 `~/.agents/skills/`; `generate-codex-agents.sh` writes one `~/.codex/agents/<name>.toml` per agent.
 Skill sequencing under Codex is not yet validated live; see `plugins/coding-pipeline/codex/harness-adapter.md`.
 
-**Upgrading from 2.x** retires the old skills, agents and hook (`multi-agent`, `task`,
-`analysis`, `architecture`, `quality-gate`, `code-review-gate`, `pr-review`, `checkcomments`, `bug-fix`;
-`analyst`, `pm`, `scrum-master`, `orchestrator`, `tuner`, `architect`, `devops`;
-the orchestrator Bash-guard hook and its `settings.json` entry). Each is moved to
-`~/.claude/devkit/retired/<UTC timestamp>/`, never deleted, and only when its bytes match a version
-the devkit shipped. A file of yours that shares one of these names is left in place and reported
-`kept (not the devkit's): <path>`. Nothing else in `~/.claude/` is touched.
-
 Install overrides: `DEVKIT_HOME` (managed clone location), `DEVKIT_REPO` (clone source),
 `TARGET_HOME` or `--home DIR`.
 

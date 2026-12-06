@@ -13,32 +13,24 @@
 #
 # Thresholds come from references/thresholds.md — change them there, not here.
 #
-# Usage:
-#   verdict.sh --review 8.5 --stress 7.0 --qa 9.0 \
-#              [--critical-security N] [--critical-other N] \
-#              [--hard-gate-fail "name,name"] [--reviewer-block]
+# Usage (one mode is mandatory; a call without one is usage, exit 2):
 #
-#   verdict.sh --no-review --stress 8.0 --qa 9.0 [...]
+#   verdict.sh --no-review --stress S --qa Q [--critical-security N] [--critical-other N] \
+#              [--hard-gate-fail "name,name"] [--reviewer-block]
 #     /validate-code: Stress 35% + QA 30% renormalised over 65; Stress floor
 #     applies; --review and --roster are rejected (the review is /review-code's gate).
 #
-#   verdict.sh --no-review --no-stress --qa 9.0 [...]
+#   verdict.sh --no-review --no-stress --qa Q [...]
 #     /validate-code at light depth (classify-diff: no Stress trigger, <= 2 source
 #     files): QA 30% renormalised over 30 — stress was not dispatched, so no stress
 #     score is accepted or invented and the Stress floor has no lens to apply to.
 #
-#   verdict.sh --roster {cosmetic|light|standard|full} --classify-exit N \
-#              [--review N] [--stress N] [--qa N] [...]
-#     Per-roster lens rules (references/thresholds.md — Roster). v3 calls only
-#     cosmetic; light/standard/full are legacy 2.x modes kept for compatibility:
-#       cosmetic  no score flags — gates only
-#       light     --review --stress; --qa forbidden; weight renormalised (legacy)
-#       standard  --review --stress --qa; Stress was the 2.x Reviewer's folded lens (legacy)
-#       full      --review --stress --qa; Stress is a dispatched agent (legacy)
-#     --classify-exit is mandatory with --roster; non-zero is always NOT READY.
+#   verdict.sh --roster cosmetic --classify-exit N [--hard-gate-fail ...] [...]
+#     /validate-code at cosmetic depth: gates only, no score flags.
+#     --classify-exit is mandatory; non-zero is always NOT READY.
 set -u
 
-review=""; stress=""; qa=""
+stress=""; qa=""; review=""
 crit_sec=0; crit_other=0; gate_fail=""; blocked=0
 roster=""; classify_exit=""; no_review=0; no_stress=0
 
@@ -60,10 +52,9 @@ while [ $# -gt 0 ]; do
 done
 
 usage() {
-    echo "usage: verdict.sh --review N --stress N --qa N [...]" >&2
-    echo "       verdict.sh --no-review --stress N --qa N [...]" >&2
+    echo "usage: verdict.sh --no-review --stress N --qa N [...]" >&2
     echo "       verdict.sh --no-review --no-stress --qa N [...]" >&2
-    echo "       verdict.sh --roster {cosmetic|light|standard|full} --classify-exit N [--review N --stress N [--qa N]] [...]" >&2
+    echo "       verdict.sh --roster cosmetic --classify-exit N [...]" >&2
     exit 2
 }
 
@@ -86,46 +77,21 @@ if [ "$no_review" = 1 ]; then
         valid_score "$stress" || usage
     fi
     valid_score "$qa" || usage
-elif [ -n "$roster" ]; then
-    case "$roster" in
-        cosmetic|light|standard|full) ;;
-        *) usage ;;
-    esac
+elif [ "$roster" = cosmetic ]; then
     case "$classify_exit" in
         ''|*[!0-9]*) usage ;;
     esac
-    case "$roster" in
-        cosmetic)
-            if [ -n "$review" ] || [ -n "$stress" ] || [ -n "$qa" ]; then usage; fi
-            ;;
-        light)
-            if [ -z "$review" ] || [ -z "$stress" ]; then usage; fi
-            if [ -n "$qa" ]; then usage; fi
-            valid_score "$review" || usage
-            valid_score "$stress" || usage
-            ;;
-        standard|full)
-            if [ -z "$review" ] || [ -z "$stress" ] || [ -z "$qa" ]; then usage; fi
-            valid_score "$review" || usage
-            valid_score "$stress" || usage
-            valid_score "$qa" || usage
-            ;;
-    esac
+    if [ -n "$review" ] || [ -n "$stress" ] || [ -n "$qa" ]; then usage; fi
 else
-    # legacy path — byte-identical to pre-roster behaviour
-    for v in "$review" "$stress" "$qa"; do
-        case "$v" in
-            ''|*[!0-9.]*|*.*.*|.) echo "usage: verdict.sh --review N --stress N --qa N [...]" >&2; exit 2 ;;
-        esac
-    done
+    usage
 fi
 
-python3 - "$review" "$stress" "$qa" "$crit_sec" "$crit_other" "$gate_fail" "$blocked" "$roster" "$classify_exit" "$no_review" "$no_stress" <<'PY'
+python3 - "$stress" "$qa" "$crit_sec" "$crit_other" "$gate_fail" "$blocked" "$classify_exit" "$no_review" "$no_stress" <<'PY'
 import sys
 
 
 def classify_verdict(score, crit_other, reasons):
-    """Shared by the legacy, --no-review and roster paths — thresholds.md — Scores."""
+    """Shared by the --no-review paths — thresholds.md — Scores."""
     if reasons:
         return "NOT READY"
     if score >= 8.0 and crit_other == 0:
@@ -153,7 +119,7 @@ def floor_reasons(lenses):
 
 
 def scored_verdict(score, lenses, gate_fail, crit_sec, crit_other):
-    """Legacy and --no-review: hard reasons, overall floor, lens floors, then classify."""
+    """--no-review: hard reasons, overall floor, lens floors, then classify."""
     reasons = hard_reasons(gate_fail, crit_sec)
     score = round(score, 2)  # classify on the figure that is printed, not on float noise
     if score < 6.5:
@@ -171,14 +137,13 @@ def finish(verdict, reasons):
     sys.exit(0 if verdict == "PRODUCTION READY" else 1)
 
 
-review_s, stress_s, qa_s = sys.argv[1:4]
-crit_sec, crit_other = int(sys.argv[4]), int(sys.argv[5])
-gate_fail = [g for g in sys.argv[6].split(",") if g.strip()]
-blocked = sys.argv[7] == "1"
-roster = sys.argv[8]
-classify_exit_s = sys.argv[9]
-no_review = sys.argv[10] == "1"
-no_stress = sys.argv[11] == "1"
+stress_s, qa_s = sys.argv[1:3]
+crit_sec, crit_other = int(sys.argv[3]), int(sys.argv[4])
+gate_fail = [g for g in sys.argv[5].split(",") if g.strip()]
+blocked = sys.argv[6] == "1"
+classify_exit_s = sys.argv[7]
+no_review = sys.argv[8] == "1"
+no_stress = sys.argv[9] == "1"
 
 if no_review:
     # references/thresholds.md — Scores, without the Review lens: Stress 35 and QA 30
@@ -199,82 +164,19 @@ if no_review:
             print(f"Overall Score: {score:.2f}/10  (Stress {stress} x35% · QA {qa} x30%, renormalised — no review lens)")
     finish(verdict, reasons)
 
-if not roster:
-    # references/thresholds.md — Scores. Legacy path: byte-identical output.
-    review, stress, qa = float(review_s), float(stress_s), float(qa_s)
-    score = review * 0.35 + stress * 0.35 + qa * 0.30
-    if blocked:
-        score = min(score, 5.0)
-
-    verdict, reasons = scored_verdict(score, [("Reviewer", review), ("Stress", stress)],
-                                      gate_fail, crit_sec, crit_other)
-
-    print(f"VERDICT: {verdict}")
-    if verdict != "NOT READY" or not gate_fail:
-        print(f"Overall Score: {score:.2f}/10  (Review {review} x35% · Stress {stress} x35% · QA {qa} x30%)")
-    if blocked:
-        print("NOTE: Reviewer BLOCK — score capped at 5.0")
-    if abs(review - stress) > 3:
-        print(f"WARNING: Review/Stress gap {abs(review - stress):.1f} > 3 — manual inspection recommended before shipping")
-    finish(verdict, reasons)
-
-# ── roster path — references/thresholds.md — Roster ───────────────────────
+# ── cosmetic roster — references/thresholds.md — Roster ───────────────────
+# No lens exists to average — a gate failure or an unverified roster is
+# the only way a cosmetic story is anything but PRODUCTION READY.
 classify_exit = int(classify_exit_s)
 reasons = []
 if classify_exit != 0:
     reasons.append(f"roster not verified (classify-diff exit {classify_exit})")
 reasons += hard_reasons(gate_fail, crit_sec)
 
-if roster == "cosmetic":
-    # No lens exists to average — a gate failure or an unverified roster is
-    # the only way a cosmetic story is anything but PRODUCTION READY.
-    verdict = "NOT READY" if reasons else "PRODUCTION READY"
-    print(f"VERDICT: {verdict}")
-    print("Overall Score: n/a (cosmetic — gates only)")
-    for r in reasons:
-        print(f"  - {r}")
-    sys.exit(0 if verdict == "PRODUCTION READY" else 1)
-
-review = float(review_s)
-stress = float(stress_s)
-qa = float(qa_s) if qa_s else None
-
-# Story floor. The average can hide one failing lens — checked before the
-# roster-specific formula so it applies identically to light/standard/full.
-reasons += floor_reasons([("Reviewer", review), ("Stress", stress)])
-
-if roster == "light":
-    # QA is mechanical sensors only for this roster; renormalise the two
-    # remaining lenses instead of averaging in a QA score that never happened.
-    score = (review * 0.35 + stress * 0.35) / 0.70
-else:
-    score = review * 0.35 + stress * 0.35 + qa * 0.30
-
-if blocked:
-    score = min(score, 5.0)
-score = round(score, 2)  # classify on the figure that is printed, not on float noise
-
-if score < 6.5:
-    reasons.append(f"overall {score:.2f} < 6.5")
-
-verdict = classify_verdict(score, crit_other, reasons)
-
-stress_source = {"standard": "[folded]", "full": "[dispatched]"}.get(roster, "")
-
+verdict = "NOT READY" if reasons else "PRODUCTION READY"
 print(f"VERDICT: {verdict}")
-# When NOT READY due to hard-gate failure, skip the overall score line (same as legacy path)
-if verdict != "NOT READY" or not gate_fail:
-    if roster == "light":
-        print(f"Overall Score: {score:.2f}/10  (Review {review} x35% · Stress {stress} x35% / 0.70 renormalised)")
-        print("QA: mechanical sensors only — weight renormalised")
-    else:
-        print(f"Overall Score: {score:.2f}/10  (Review {review} x35% · Stress {stress} x35% {stress_source} · QA {qa} x30%)")
-if blocked:
-    print("NOTE: Reviewer BLOCK — score capped at 5.0")
-if roster in ("light", "standard"):
-    # Same agent produced both lenses — a gap warning would be noise.
-    print("NOTE: Review and Stress from one agent")
-elif abs(review - stress) > 3:
-    print(f"WARNING: Review/Stress gap {abs(review - stress):.1f} > 3 — manual inspection recommended before shipping")
-finish(verdict, reasons)
+print("Overall Score: n/a (cosmetic — gates only)")
+for r in reasons:
+    print(f"  - {r}")
+sys.exit(0 if verdict == "PRODUCTION READY" else 1)
 PY

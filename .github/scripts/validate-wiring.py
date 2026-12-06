@@ -16,7 +16,7 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 errors = []
-checked = {"manifest": 0, "hook": 0, "link": 0, "agent": 0, "skill": 0, "routing": 0, "desc": 0, "contract": 0}
+checked = {"manifest": 0, "hook": 0, "link": 0, "agent": 0, "skill": 0, "routing": 0, "desc": 0, "contract": 0, "orphan": 0}
 
 
 def err(kind, where, msg):
@@ -258,7 +258,7 @@ CONTRACT = [
       "the gate chain stays in the foreground", "`references/branching.md`",
       "`references/agent-teams.md`", "aliases resolve to the newest model in each family",
       "Load on demand", "scripts/estimate-run.py", "Per-language standards"],
-     ["| Roster |", "classify-diff", "Amelia", "Quinn", "/multi-agent"]),
+     []),
 
     ("plugins/coding-pipeline/references/thresholds.md",
      ["| Writer subagents per turn | 3 (never 4+)", "| Read-only subagents per turn | 6",
@@ -406,22 +406,30 @@ if os.path.isfile(os.path.join(ROOT, hp)):
     if "git-ignored" not in ht or "committed state" in ht:
         err("contract", hp, "must say 'git-ignored' and never 'committed state'")
 
-# ── 8. sweep: no persona names, no pointers to removed skills or machinery ──
-PERSONAS = re.compile(r"\b(Amelia|Quinn|Priya|Winston|Tyler)\b")
-REMOVED = re.compile(r"(?<![\w.])/(multi-agent|task|analysis|architecture|quality-gate|code-review-gate|pr-review|checkcomments|bug-fix)(?![\w.-])"
-                     r"|orchestrator-bash-guard|delivery-state\.sh|`release/\{slug\}")
-sweep = [os.path.join(ROOT, "README.md")]
-for dirpath, dirnames, filenames in os.walk(os.path.join(ROOT, "plugins")):
-    sweep += [os.path.join(dirpath, f) for f in filenames if f.endswith((".md", ".json", ".sh"))]
-for path in sweep:
-    if not os.path.isfile(path) or f"{os.sep}scripts{os.sep}" in path:   # scripts/ are frozen, not swept
-        continue
-    checked["contract"] += 1
-    text = read(path)
-    for rx, what in ((PERSONAS, "persona name"), (REMOVED, "reference to a removed skill or file")):
-        hit = rx.search(text)
-        if hit:
-            err("sweep", rel(path), f"{what} '{hit.group(0)}'")
+# ── 8. orphan Markdown: every reference file is named by another shipped file ──
+# Readers are shipped files only: anything under plugins/ plus the root README, AGENTS and
+# CLAUDE. CHANGELOG, .github/ and docs/ do not load a reference for an agent, so they do not count.
+ref_files, readers = [], {}
+for dirpath, _, filenames in os.walk(os.path.join(ROOT, "plugins")):
+    for fn in filenames:
+        path = os.path.join(dirpath, fn)
+        sub = rel(path).split(os.sep)[2:]   # plugins/<plugin>/<sub...>
+        is_ref = fn.endswith(".md") and (sub[:1] == ["references"]
+                                         or (sub[:1] == ["skills"] and sub[2:3] == ["references"]))
+        if is_ref:
+            ref_files.append(path)
+        if fn.endswith((".md", ".sh", ".py", ".json")):
+            readers[path] = read(path)
+for fn in ("README.md", "AGENTS.md", "CLAUDE.md"):
+    path = os.path.join(ROOT, fn)
+    if os.path.isfile(path):
+        readers[path] = read(path)
+for ref in ref_files:
+    checked["orphan"] += 1
+    name = os.path.basename(ref)
+    named = re.compile(r"(?<![\w.-])" + re.escape(name) + r"(?![\w-])")
+    if not any(p != ref and named.search(text) for p, text in readers.items()):
+        err("orphan", rel(ref), f"{name} is named by no other shipped file (README, CLAUDE.md, a SKILL.md, an agent, a reference, a hook or a script)")
 
 print(f"checked: {checked}")
 if errors:
