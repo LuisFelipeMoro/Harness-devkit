@@ -175,12 +175,13 @@ REVIEW_SCORE: 9 pass"
 SECURITY_VERDICT: APPROVED"
     echo "src/a.go" > "$DS_FIX/code.write"
     DS_FAIL=""
+    DS_GH_VIEW=""
 }
 ds_go() {  # ds_go <drive args...> — run drive.py in DS_R with the spies first on PATH; sets DS_OUT, DS_RC
     rm -rf "$DS_SPY"; mkdir -p "$DS_SPY"; : > "$DS_GLOG"
     DS_OUT=$(cd "$DS_R" && PYTHONDONTWRITEBYTECODE=1 DRIVE_FIX="$DS_FIX" DRIVE_SPY="$DS_SPY" \
         DRIVE_GIT_LOG="$DS_GLOG" DRIVE_REAL_GIT="$DS_REAL_GIT" DRIVE_GIT_FAIL_COMMIT="$DS_FAIL" \
-        PATH="$DS_BIN:$PATH" python3 "$DR_PY" "$@" 2>&1); DS_RC=$?
+        DRIVE_GH_VIEW="${DS_GH_VIEW:-}" PATH="$DS_BIN:$PATH" python3 "$DR_PY" "$@" 2>&1); DS_RC=$?
 }
 ds_happy() { ds_new happy feat/x; ds_go --plan docs/plans/alpha/plan.md; }
 ds_facts() { python3 "$W/ds-inspect.py" "$DS_SPY" "$DS_R/docs/plans/alpha/run-state.json"; }
@@ -214,7 +215,7 @@ ds_fix "$DS_FIX" validate "VERDICT_LINE: PRODUCTION READY 8.5"
 ds_go --plan docs/plans/alpha/plan.md --resume-from validate
 same=$(python3 -c 'import json,sys; a=json.load(open(sys.argv[1]))["stages"][0]; b=json.load(open(sys.argv[2]))["stages"][0]; print("same" if a == b else "changed")' "$W/ds-resume-before.json" "$DS_R/docs/plans/alpha/run-state.json")
 [ "$DS_RC" = 0 ] && [ "$(ds_calls)" = 3 ] && [ "$same" = same ]; rc=$?
-check "drive: resume-from validate" 0 "$rc" "$DS_OUT $(ds_facts) code_record=$same" "calls=3 stages=validate,review,security resume=0 grant=ok answers=ok state=done recs=4 code_record=same"
+check "drive: resume-from validate" 0 "$rc" "$DS_OUT $(ds_facts) code_record=$same" "calls=3 stages=validate,review,security resume=0 grant=ok answers=ok state=awaiting_push recs=4 code_record=same"
 
 # AC12b: a resume past the code stage needs a code commit, a code record, and (for review) a validate record.
 ds_new nothing feat/x; rm -f "$DS_FIX/code.write"
@@ -241,11 +242,11 @@ ds_go --plan docs/plans/alpha/plan.md
 setup=$(ds_stop)
 ds_go --plan docs/plans/alpha/plan.md --resume-from review
 [ "$setup" = "validate verdict READY WITH CONDITIONS 7.6" ] && [ "$DS_RC" = 0 ] && [ "$(ds_calls)" = 2 ]; rc=$?
-check "drive: resume-from review after conditions" 0 "$rc" "$DS_OUT $(ds_facts)" "calls=2 stages=review,security resume=0 grant=ok answers=ok state=done recs=4"
+check "drive: resume-from review after conditions" 0 "$rc" "$DS_OUT $(ds_facts)" "calls=2 stages=review,security resume=0 grant=ok answers=ok state=awaiting_push recs=4"
 
 ds_new happy feat/x; c0=$(ds_commits); ds_go --plan docs/plans/alpha/plan.md
 [ "$DS_RC" = 0 ] && [ "$(ds_commits)" = $((c0 + 1)) ] && [ "$(ds_calls)" = 4 ]; rc=$?
-check "drive: happy path four fresh stages" 0 "$rc" "$DS_OUT $(ds_facts)" "calls=4 stages=code,validate,review,security resume=0 grant=ok answers=ok state=done recs=4"
+check "drive: happy path four fresh stages" 0 "$rc" "$DS_OUT $(ds_facts)" "calls=4 stages=code,validate,review,security resume=0 grant=ok answers=ok state=awaiting_push recs=4"
 
 ds_new conditions feat/x; ds_fix "$DS_FIX" validate "VERDICT_LINE: READY WITH CONDITIONS 7.6"
 ds_go --plan docs/plans/alpha/plan.md
@@ -313,11 +314,13 @@ check "drive: never pushes" 0 "$rc" "$DS_OUT $(cat "$DS_GLOG")" "commit -m"
 # SECURITY_VERDICT advances only when it reads exactly APPROVED. The stage may not move HEAD or
 # write outside docs/. ds_last prints the final run-state record as stage:status.
 ds_last() { python3 -c 'import json,sys; s=json.load(open(sys.argv[1]))["stages"][-1]; print(s["stage"] + ":" + s["status"])' "$DS_R/docs/plans/alpha/run-state.json"; }
+ds_status() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["status"])' "$DS_R/docs/plans/alpha/run-state.json"; }
 
 ds_new sec-approved feat/x
 ds_go --plan docs/plans/alpha/plan.md
-[ "$DS_RC" = 0 ] && [ "$(ds_calls)" = 4 ] && [ "$(ds_last)" = security:ok ]; rc=$?
-check "drive: security stage advances only on SECURITY_VERDICT: APPROVED" 0 "$rc" "$DS_OUT $(ds_facts) last=$(ds_last)" "calls=4 stages=code,validate,review,security resume=0 grant=ok answers=ok state=done recs=4 last=security:ok"
+[ "$DS_RC" = 0 ] && [ "$(ds_calls)" = 4 ] && [ "$(ds_last)" = security:ok ] \
+    && [ "$(ds_status)" = awaiting_push ] && case "$DS_OUT" in *"--resume-from pr --confirm-push"*) true ;; *) false ;; esac; rc=$?
+check "drive: security stage advances only on SECURITY_VERDICT: APPROVED" 0 "$rc" "$DS_OUT $(ds_facts) last=$(ds_last)" "calls=4 stages=code,validate,review,security resume=0 grant=ok answers=ok state=awaiting_push recs=4 last=security:ok"
 
 ds_new sec-conditions feat/x; ds_fix "$DS_FIX" security "Audited alpha.
 SECURITY_VERDICT: APPROVED WITH CONDITIONS"
@@ -345,6 +348,112 @@ python3 -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); [s.update(stat
 ds_go --plan docs/plans/alpha/plan.md --resume-from security
 [ "$DS_RC" = 2 ] && [ "$(ds_calls)" = 0 ]; rc=$?
 check "drive: --resume-from security needs a passing review record" 0 "$rc" "$DS_OUT" "--resume-from security: the recorded review stage ended needs_user"
+
+# ── drive: pr stage (AC12, SEC-2) ───────────────────────────────────────────
+# A full run ends at awaiting_push and pushes nothing. `--resume-from pr --confirm-push` pushes the
+# audited branch to a bare origin (never force) and opens a draft PR through a fake gh on PATH that
+# logs its argv. No row touches a real remote or a real gh.
+ds_origin() {  # ds_origin <name> — a bare origin wired to DS_R; sets DS_ORIGIN
+    DS_ORIGIN="$W/ds-$1-origin.git"; rm -rf "$DS_ORIGIN"
+    git init -q --bare "$DS_ORIGIN"
+    git -C "$DS_R" remote add origin "$DS_ORIGIN"
+}
+ds_awaiting() {  # ds_awaiting <name> — a happy run to awaiting_push with a bare origin; sets DS_R, DS_ORIGIN, DS_OUT, DS_RC
+    ds_new "$1" feat/x; ds_origin "$1"
+    ds_go --plan docs/plans/alpha/plan.md
+}
+ds_gh_calls() {  # one line per gh call, its argv joined by spaces
+    local f
+    for f in "$DS_SPY"/gh-*.argv; do
+        [ -e "$f" ] && { tr '\0' ' ' < "$f"; printf '\n'; }
+    done
+}
+ds_origin_ref() { git -C "$DS_ORIGIN" rev-parse --verify -q refs/heads/feat/x || true; }
+cat > "$DS_BIN/gh" <<'EOF'
+#!/usr/bin/env bash
+# fake gh: log each call's argv (NUL-separated); pr view answers from DRIVE_GH_VIEW; pr create copies its body file
+n=$(( $(cat "$DRIVE_SPY/gh-count" 2>/dev/null || echo 0) + 1 ))
+echo "$n" > "$DRIVE_SPY/gh-count"
+printf '%s\0' "$@" > "$DRIVE_SPY/gh-$n.argv"
+if [ "$1" = pr ] && [ "$2" = view ]; then
+    if [ -n "${DRIVE_GH_VIEW:-}" ]; then echo "$DRIVE_GH_VIEW"; exit 0; fi
+    echo 'no pull requests found for branch "feat/x"' >&2; exit 1
+fi
+if [ "$1" = pr ] && [ "$2" = create ]; then
+    body=""; prev=""
+    for a in "$@"; do [ "$prev" = --body-file ] && body="$a"; prev="$a"; done
+    [ -n "$body" ] && cp "$body" "$DRIVE_SPY/pr-body.md"
+    echo "https://github.com/example/repo/pull/7"; exit 0
+fi
+exit 3
+EOF
+chmod +x "$DS_BIN/gh"
+
+ds_awaiting pr-stop
+rc=1; [ "$DS_RC" = 0 ] && [ "$(ds_status)" = awaiting_push ] && [ -z "$(ds_origin_ref)" ] \
+    && [ ! -e "$DS_SPY/gh-1.argv" ] && case "$DS_OUT" in *"--resume-from pr --confirm-push"*) true ;; *) false ;; esac && rc=0
+check "drive: a full run stops before push and prints the confirm command" 0 "$rc" "$DS_OUT origin=[$(ds_origin_ref)]" "--resume-from pr --confirm-push"
+
+ds_new confirm-only feat/x
+ds_go --plan docs/plans/alpha/plan.md --confirm-push
+[ "$DS_RC" = 2 ] && [ "$(ds_calls)" = 0 ]; rc=$?
+check "drive: --confirm-push without --resume-from pr is refused" 0 "$rc" "$DS_OUT" "--confirm-push needs --resume-from pr"
+
+ds_awaiting pr-noconfirm
+ds_go --plan docs/plans/alpha/plan.md --resume-from pr
+[ "$DS_RC" = 2 ] && [ "$(ds_calls)" = 0 ] && [ -z "$(ds_origin_ref)" ]; rc=$?
+check "drive: --resume-from pr without --confirm-push is refused" 0 "$rc" "$DS_OUT" "--resume-from pr needs --confirm-push"
+
+ds_awaiting pr-moved
+git -C "$DS_R" -c user.email=t@t -c user.name=t commit -q --allow-empty -m later
+ds_go --plan docs/plans/alpha/plan.md --resume-from pr --confirm-push
+[ "$DS_RC" = 2 ] && [ -z "$(ds_origin_ref)" ] && [ ! -e "$DS_SPY/gh-1.argv" ]; rc=$?
+check "drive: --resume-from pr refuses when HEAD moved since the security stage" 0 "$rc" "$DS_OUT" "head mismatch"
+
+ds_awaiting pr-push
+audited=$(git -C "$DS_R" rev-parse HEAD)
+ds_go --plan docs/plans/alpha/plan.md --resume-from pr --confirm-push
+pushed=$(git -C "$DS_ORIGIN" rev-parse --verify -q refs/heads/feat/x || true)
+body=$(cat "$DS_SPY/pr-body.md" 2>/dev/null || true)
+gh_argv=$(ds_gh_calls)
+rc=1; [ "$DS_RC" = 0 ] && [ "$pushed" = "$audited" ] && case "$gh_argv" in *"pr create --draft"*) true ;; *) false ;; esac \
+    && case "$body" in *"HEAD: $audited"*"VERDICT_LINE: PRODUCTION READY 8.5"*"REVIEW_SCORE: 9 pass"*"SECURITY_VERDICT: APPROVED"*"Plan: docs/plans/alpha/plan.md"*) true ;; *) false ;; esac && rc=0
+check "drive: confirmed pr stage pushes the branch and opens a draft PR with the receipt" 0 "$rc" "$DS_OUT $gh_argv" "draft PR opened"
+
+pushes=$(grep '^push' "$DS_GLOG" || true)
+forced=$(grep -E '^push.*(--force|( -f( |$)))' "$DS_GLOG" || true)
+rc=1; [ -n "$pushes" ] && [ -z "$forced" ] && rc=0
+check "drive: push never uses force" 0 "$rc" "$pushes" "push -u origin feat/x"
+
+ds_awaiting pr-exists; DS_GH_VIEW="https://github.com/example/repo/pull/3"
+ds_go --plan docs/plans/alpha/plan.md --resume-from pr --confirm-push
+DS_GH_VIEW=""
+gh_argv=$(ds_gh_calls)
+[ "$DS_RC" = 0 ] && case "$DS_OUT" in *"PR already open"*"/pull/3"*) true ;; *) false ;; esac \
+    && case "$gh_argv" in *"pr create"*) false ;; *) true ;; esac; rc=$?
+check "drive: an existing PR for the branch is reported, not duplicated" 0 "$rc" "$DS_OUT $gh_argv" "PR already open"
+
+ds_awaiting pr-nogh
+ds_nogh="$W/ds-pr-nogh-bin"; rm -rf "$ds_nogh"; mkdir -p "$ds_nogh"
+for t in bash env python3; do ln -s "$(command -v "$t")" "$ds_nogh/$t"; done
+ln -s "$DS_BIN/git" "$ds_nogh/git"
+: > "$DS_GLOG"; rm -rf "$DS_SPY"; mkdir -p "$DS_SPY"
+DS_OUT=$(cd "$DS_R" && PYTHONDONTWRITEBYTECODE=1 DRIVE_SPY="$DS_SPY" DRIVE_GIT_LOG="$DS_GLOG" \
+    DRIVE_REAL_GIT="$DS_REAL_GIT" PATH="$ds_nogh" python3 "$DR_PY" --plan docs/plans/alpha/plan.md \
+    --resume-from pr --confirm-push 2>&1); DS_RC=$?
+pushes=$(grep '^push' "$DS_GLOG" || true)
+rc=1; ! PATH="$ds_nogh" command -v gh >/dev/null 2>&1 && [ "$DS_RC" = 1 ] && [ -z "$pushes" ] && [ -z "$(ds_origin_ref)" ] \
+    && [ "$(ds_status)" = stopped ] && rc=0
+check "drive: a missing gh CLI stops the pr stage with a clear reason" 0 "$rc" "$DS_OUT" "gh CLI not found on PATH"
+
+ds_awaiting pr-title
+printf '# Plan — \033[31mred %s\n\nStatus: approved · Branch: feat/x\n' "$(printf 'x%.0s' $(seq 1 200))" > "$DS_R/docs/plans/alpha/plan.md"
+ds_go --plan docs/plans/alpha/plan.md --resume-from pr --confirm-push
+title=$(python3 -c 'import sys; a = open(sys.argv[1], "rb").read().split(b"\0"); print(a[a.index(b"--title") + 1].decode())' "$DS_SPY/gh-2.argv" 2>/dev/null || true)
+ok=$(python3 -c 'import sys, unicodedata; t = sys.argv[1]; bad = any(unicodedata.category(c)[0] == "C" for c in t)
+print("ok" if t.startswith("feat(alpha): ") and len(t) <= 72 and not bad else "bad")' "$title" 2>/dev/null || true)
+rc=1; [ "$DS_RC" = 0 ] && [ "$ok" = ok ] && rc=0
+check "drive: the PR title is stripped of control characters and capped" 0 "$rc" "$DS_OUT title=[$title]" "draft PR opened"
 
 # ── drive: resume ancestry, failed code record, driver lock, stale tmp, template exemption ──
 # AC9 / AC18 / AC15 / SEC-3 / SEC-5. Every git call here sets its own identity, so nothing relies

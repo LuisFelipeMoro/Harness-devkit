@@ -43,9 +43,9 @@ from typing import Any, Callable
 SCHEMA = 3
 # 1 predates StageResult.reason (read with reason ""); 1 and 2 predate StageResult.head (read with head "")
 SCHEMAS_READ = (1, 2, 3)
-STAGE_NAMES = ("code", "validate", "review", "security")
+STAGE_NAMES = ("code", "validate", "review", "security", "pr")
 STAGE_STATUSES = ("ok", "limit", "needs_user", "budget", "error")
-RUN_STATUSES = ("running", "done", "stopped", "refused")
+RUN_STATUSES = ("running", "awaiting_push", "done", "stopped", "refused")
 DEFAULT_TIMEOUT_S = 3600  # per stage; the driver and bench read this one value (ADR-7)
 DEFAULT_BUDGET_USD = 8.0  # per stage: room for three fix rounds (ADR-7, grill G6)
 SENTINEL_NAMES = ("VERDICT_LINE", "REVIEW_SCORE", "NEEDS_USER", "SECURITY_VERDICT")
@@ -61,7 +61,7 @@ Runner = Callable[[list[str], str], tuple[int, str, str]]
 
 @dataclass
 class StageResult:
-    stage: str  # code | validate | review | security
+    stage: str  # code | validate | review | security | pr (pr runs no model)
     status: str  # ok | limit | needs_user | budget | error
     exit_code: int  # -1 when claude never ran to an exit
     subtype: str  # JSON payload subtype only; "" when the stage did not run to an exit
@@ -89,7 +89,7 @@ class RunState:
     base: str
     mode: str
     stages: list[StageResult]
-    status: str  # running | done | stopped | refused
+    status: str  # running | awaiting_push | done | stopped | refused
     stop_reason: str | None
     schema: int = SCHEMA
 
