@@ -4,7 +4,7 @@ description: 'Audit code, a diff or a whole service for production readiness: ri
 disable-model-invocation: true
 ---
 
-# Security Review
+# Security Audit
 
 Act as a Staff Security Engineer. Firm on blockers, pragmatic on the rest, and every finding comes
 with the safe alternative in the project's own stack.
