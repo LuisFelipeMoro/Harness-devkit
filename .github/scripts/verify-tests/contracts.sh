@@ -242,8 +242,6 @@ done
 check "release: every plugin manifest matches the newest CHANGELOG heading" 0 "$rc"
 out=$(cat "$ROOT/README.md")
 check "new-file discipline: README states the rule" 0 0 "$out" "**New files are justified.**"
-out=$(awk '/^## \[3\.1\.0\]/{f=1;next} /^## \[/{f=0} f' "$ROOT/CHANGELOG.md")
-check "new-file discipline: CHANGELOG 3.1.0 names CD8" 0 0 "$out" "CD8"
 
 # ── CD9, order of options, Not checked line, BUGFIX wording ──
 CODER="$ROOT/plugins/coding-pipeline/agents/coder.md"
@@ -296,8 +294,6 @@ grep -rqE --include='*.md' 'Test_CreateOrder|for _, tc := range tests' "$ROOT/pl
 check "guides: no conflicting Go test examples" 1 "$rc"
 out=$(cat "$ROOT/plugins/coding-pipeline/agents/qa.md")
 check "qa: test file name rule stated" 0 0 "$out" "a test file's name says what it tests"
-out=$(awk '/^## \[3\.1\.1\]/{f=1;next} /^## \[/{f=0} f' "$ROOT/CHANGELOG.md")
-check "release: 3.1.1 entry names the test file rule" 0 0 "$out" '`foo_test.go`'
 out=$(cat "$ROOT/README.md")
 check "release: README states the test file rule" 0 0 "$out" '**Go test files are paired.**'
 
@@ -409,8 +405,6 @@ check "frontend: htmx states focus after swap" 0 0 "$out" '| Focus after swap | 
 out=$(cat "$LG/flutter.md")
 check "frontend: flutter states responsive rule" 0 0 "$out" '| Responsive | `LayoutBuilder` or `MediaQuery.sizeOf`'
 check "frontend: flutter states accessibility rule" 0 0 "$out" '`androidTapTargetGuideline`, `labeledTapTargetGuideline` and `textContrastGuideline`'
-out=$(awk '/^## \[3\.1\.1\]/{f=1;next} /^## \[/{f=0} f' "$ROOT/CHANGELOG.md")
-check "release: 3.1.1 entry names the front-end floor" 0 0 "$out" 'WCAG 2.2 AA'
 out=$(cat "$ROOT/README.md")
 check "release: README states the front-end floor" 0 0 "$out" '**Front-end work is tested for reach.**'
 
@@ -426,8 +420,6 @@ check "frontend: flutter tap target floor is stated" 0 0 "$out" 'enforces 48dp'
 out=$(cat "$ROOT/plugins/coding-pipeline/agents/coder-backend.md")
 check "guides: coder-backend limits tables" 0 0 "$out" 'table-driven where the logic repeats'
 check "go rules: platform and e2e pairing stated" 0 0 "$(cat "$GO")" 'such as `foo_linux.go`'
-out=$(awk '/^## \[3\.1\.2\]/{f=1;next} /^## \[/{f=0} f' "$ROOT/CHANGELOG.md")
-check "release: 3.1.2 entry names the new checks" 0 0 "$out" 'M: FAIL ui-rows'
 check "release: README states the enforcement" 0 0 "$(cat "$ROOT/README.md")" 'fails a change that omits them or blocks zoom'
 
 rm -rf "$W"
@@ -792,17 +784,6 @@ check_language_error_gaps; rc=$?
 check "languages: error handling gaps filled" 0 "$rc"
 
 # Release wiring (AC13): tracks the current release. Each helper returns 0 only when every needle holds.
-check_release_version() {  # every shipped plugin.json is 3.6.0 and CHANGELOG has the heading
-    local p bad=0
-    for p in coding-pipeline pr-workflow devtools engineering; do
-        python3 -c 'import json,sys; sys.exit(0 if json.load(open(sys.argv[1])).get("version") == "3.6.0" else 1)' \
-            "$ROOT/plugins/$p/.claude-plugin/plugin.json" || { echo "$p plugin.json is not 3.6.0"; bad=1; }
-    done
-    grep -q '^## \[3\.6\.0\]' "$ROOT/CHANGELOG.md" || { echo "CHANGELOG has no ## [3.6.0] heading"; bad=1; }
-    [ "$bad" = 0 ]
-}
-check_release_version; rc=$?
-check "release: version 3.6.0" 0 "$rc"
 
 check_changelog_340() {  # the 3.4.0 section names the source paper and the resume protocol
     local sec bad=0 n

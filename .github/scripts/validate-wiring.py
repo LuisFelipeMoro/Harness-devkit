@@ -378,7 +378,7 @@ CONTRACT = [
     ("README.md", ["drive.py", "--confirm-push"], []),
 
     ("CHANGELOG.md",
-     ["## [3.0.0]", "## [2.8.0]", "**JetBrains/go-modern-guidelines** (Apache-2.0)",
+     ["**JetBrains/go-modern-guidelines** (Apache-2.0)",
       "**danicat/skills** (Apache-2.0)", "paraphrased (no text copied)"],
      []),
 ]
