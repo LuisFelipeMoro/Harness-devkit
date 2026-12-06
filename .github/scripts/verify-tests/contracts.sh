@@ -883,6 +883,22 @@ check_readme_links_and_facts() {  # README: relative links resolve; the facts it
 check_readme_links_and_facts; rc=$?
 check "readme: links and facts hold" 0 "$rc"
 
+check_readme_keeps_pins() {  # README rewrite: every string another check reads is still present, named here so a lost pin fails by name
+    local f="$ROOT/README.md" bad=0 v
+    for v in '**New files are justified.**' '**Go test files are paired.**' '**Front-end work is tested for reach.**' \
+        'fails a change that omits them or blocks zoom' 'DEVKIT_DISABLED_HOOKS=id,id' 'pre:write:tasks-state' \
+        'DEVKIT_GATE_TIMEOUT' 'Score Loop' '```mermaid' 'default 20' '[--budget-usd 8]' \
+        'leave it for you, or stop' 'release-exclude' '/planning' '/validate-code' '/security-audit' \
+        'drive.py' '--confirm-push' '--resume-from pr' 'DEVKIT_READ_MAX_BYTES' 'read-guard.sh' '/autocompact 300k' \
+        'Verified on Claude Code' 'modularity audit' 'connascence' 'tasks.json' 'Resume' 'Final proof'; do
+        grep -qF -- "$v" "$f" || { echo "README lost a pinned string: $v"; bad=1; }
+    done
+    grep -qF 'commit PROGRESS.md' "$f" && { echo "README tells the operator to commit PROGRESS.md"; bad=1; }
+    [ "$bad" = 0 ]
+}
+check_readme_keeps_pins; rc=$?
+check "wiring: README keeps the strings other checks read" 0 "$rc"
+
 check_changelog_names() {  # the 3.3.0 Added names the new files, Fixed names the pre-commit flag
     local sec added fixed bad=0 n
     sec=$(awk '/^## \[3\.3\.0\]/{f=1;next} /^## \[/{f=0} f' "$ROOT/CHANGELOG.md")
