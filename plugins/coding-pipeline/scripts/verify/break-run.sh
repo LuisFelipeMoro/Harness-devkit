@@ -15,8 +15,11 @@
 # than it found it.
 #
 # Usage: break-run.sh --file <f> --old <literal> --new <literal> --row "<name>" -- <test cmd...>
-# Exit 0 — the run's combined output contains the literal `FAIL: <row>` (the
-#          row failed for itself: real falsification evidence).
+# Exit 0 — the run's combined output has a line that is exactly `FAIL: <row>` or
+#          starts with `FAIL: <row> — ` (the row failed for itself: real
+#          falsification evidence). A longer name that merely starts with the
+#          row's (`FAIL: <row>0`, `FAIL: <row>: <case>`) is a different check, so
+#          a check name must not contain ` — `: it would read as this separator.
 # Exit 1 — the run passed despite the mutation, or failed without ever naming
 #          the row — neither is evidence the row's check was exercised.
 # Exit 2 — misuse (bad args, <file> missing, --old not present exactly once)
@@ -175,6 +178,15 @@ gate_timeout() {
 }
 
 cmd_pid=""  # set once the test command is backgrounded — see on_interrupt below
+# row_failed — reads the run's output on stdin; succeeds when a line is exactly
+# `FAIL: <row>` or starts with `FAIL: <row> — `. A literal comparison on purpose:
+# the row is data, never a pattern, and ENVIRON (not -v) keeps backslashes verbatim.
+row_failed() {
+    NEEDLE="FAIL: $row" awk '
+        BEGIN { n = ENVIRON["NEEDLE"]; sep = n " — "; l = length(sep) }
+        $0 == n || substr($0, 1, l) == sep { found = 1; exit }
+        END { exit !found }'
+}
 out_tmp=""  # set once the test command's output file is created — see cleanup below
 marker="$file.devkit-break"
 # Atomic O_EXCL create: a plain `cp -p` over an existing marker let a second
@@ -272,8 +284,9 @@ while kill -0 "$cmd_pid" 2>/dev/null && [ "$run_waited" -lt "$run_limit" ]; do
     sleep 1
     run_waited=$((run_waited + 1))
     # The row has failed for itself: stop the rest of the group instead of paying for the
-    # remaining suite. A different row's FAIL line does not match this needle.
-    if grep -qF -- "$needle" "$out_tmp"; then
+    # remaining suite. Only this row's own FAIL line matches (row_failed); a sibling
+    # whose name merely starts with the row's does not.
+    if row_failed <"$out_tmp"; then
         early=1
         break
     fi
@@ -303,7 +316,7 @@ run_out=$(cat "$out_tmp")
 rm -f "$out_tmp"
 printf '%s\n' "$run_out"
 
-if printf '%s\n' "$run_out" | grep -qF -- "$needle"; then
+if printf '%s\n' "$run_out" | row_failed; then
     echo "break-run: row '$row' failed for itself (falsification proven)"
     exit 0
 fi

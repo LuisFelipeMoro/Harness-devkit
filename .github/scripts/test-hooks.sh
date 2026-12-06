@@ -273,13 +273,13 @@ RT="$DG/marker"; dg_test_repo "$RT"; : > "$RT/a.go.devkit-break"
 
 dg_test_fresh dgm1
 expect_out "delivery-gate: leftover break marker warns even with no edits" delivery-gate.sh "$(dg_test_payload dgm1 "$RT")" 0 yes
-dg_check "delivery-gate: leftover break marker warns even with no edits — names the marker" yes "a.go.devkit-break"
+dg_check "delivery-gate: leftover break marker warns even with no edits: names the marker" yes "a.go.devkit-break"
 
 IP="$DG/rows"; dg_test_repo "$IP"
 dg_test_tasks "$IP" "$(dg_test_plan "$(dg_test_row T2 in_progress)")"
 dg_test_fresh dgi1
 expect_out "delivery-gate: in_progress row warns" delivery-gate.sh "$(dg_test_payload dgi1 "$IP")" 0 yes
-dg_check "delivery-gate: in_progress row warns — names [demo] T2" yes "[demo] T2"
+dg_check "delivery-gate: in_progress row warns: names [demo] T2" yes "[demo] T2"
 
 # seven in_progress rows: the Stop output lists five and says how many more
 IPC="$DG/rowcap"; dg_test_repo "$IPC"
@@ -287,7 +287,7 @@ ipc_rows=""; for i in 1 2 3 4 5 6 7; do ipc_rows="${ipc_rows:+$ipc_rows,}$(dg_te
 dg_test_tasks "$IPC" "$(dg_test_plan "$ipc_rows")"
 dg_test_fresh dgipc
 expect_out "delivery-gate: at most 5 in_progress rows listed" delivery-gate.sh "$(dg_test_payload dgipc "$IPC")" 0 yes
-dg_check "delivery-gate: at most 5 in_progress rows listed — says (+2 more)" yes "(+2 more)"
+dg_check "delivery-gate: at most 5 in_progress rows listed: says (+2 more)" yes "(+2 more)"
 ipc_listed=$(printf '%s' "$LAST_OUT" | grep -o '\[demo\] T[0-9]' | wc -l | tr -d ' ')
 if [ "$ipc_listed" = 5 ]; then pass=$((pass + 1)); else echo "FAIL: delivery-gate: at most 5 in_progress rows listed — listed $ipc_listed, want 5"; fail=1; fi
 unset ipc_rows ipc_listed
@@ -311,7 +311,7 @@ expect_out "delivery-gate: malformed tasks.json fails open" delivery-gate.sh "$(
 SUB="$DG/subdir"; dg_test_repo "$SUB"; mkdir -p "$SUB/sub"; : > "$SUB/a.go.devkit-break"
 dg_test_fresh dgsub
 expect_out "delivery-gate: finds markers from a subdirectory cwd" delivery-gate.sh "$(dg_test_payload dgsub "$SUB/sub")" 0 yes
-dg_check "delivery-gate: finds markers from a subdirectory cwd — names the marker" yes "a.go.devkit-break"
+dg_check "delivery-gate: finds markers from a subdirectory cwd: names the marker" yes "a.go.devkit-break"
 
 PR="$DG/prune"; dg_test_repo "$PR"; mkdir -p "$PR/node_modules/pkg"
 : > "$PR/node_modules/pkg/x.devkit-break"; : > "$PR/.git/y.devkit-break"
@@ -322,7 +322,7 @@ CAP="$DG/cap"; dg_test_repo "$CAP"
 for i in 1 2 3 4 5 6 7; do : > "$CAP/m$i.devkit-break"; done
 dg_test_fresh dgcap
 expect_out "delivery-gate: at most 5 marker paths listed" delivery-gate.sh "$(dg_test_payload dgcap "$CAP")" 0 yes
-dg_check "delivery-gate: at most 5 marker paths listed — says (+2 more)" yes "(+2 more)"
+dg_check "delivery-gate: at most 5 marker paths listed: says (+2 more)" yes "(+2 more)"
 listed=$(printf '%s' "$LAST_OUT" | grep -o 'devkit-break' | wc -l | tr -d ' ')
 if [ "$listed" = 5 ]; then pass=$((pass + 1)); else echo "FAIL: delivery-gate: at most 5 marker paths listed — listed $listed, want 5"; fail=1; fi
 
@@ -330,7 +330,7 @@ UNS="$DG/unsafe"; dg_test_repo "$UNS"
 dg_test_tasks "$UNS" "$(dg_test_plan "$(dg_test_row 'T1\nBLOCKED' in_progress)")"
 dg_test_fresh dguns
 expect_out "delivery-gate: unsafe id in tasks.json is not echoed" delivery-gate.sh "$(dg_test_payload dguns "$UNS")" 0 no
-dg_check "delivery-gate: unsafe id in tasks.json is not echoed — no BLOCKED line" no "BLOCKED"
+dg_check "delivery-gate: unsafe id in tasks.json is not echoed: no BLOCKED line" no "BLOCKED"
 
 BIG="$DG/big"; dg_test_repo "$BIG"
 # valid JSON by construction (json.dumps), 70,000-byte evidence, one in_progress row

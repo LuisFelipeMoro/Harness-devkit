@@ -959,12 +959,12 @@ check "wiring: pipeline skills are model-invocable" 0 "$rc" "$out" "wiring OK"
 wa="$W/wiring-pipeline-flagged"; wiring_copy "$wa"
 { head -n 3 "$wa/plugins/coding-pipeline/skills/code/SKILL.md"; echo 'disable-model-invocation: true'; tail -n +4 "$wa/plugins/coding-pipeline/skills/code/SKILL.md"; } > "$wa/code.tmp" && mv "$wa/code.tmp" "$wa/plugins/coding-pipeline/skills/code/SKILL.md"
 out=$(python3 "$wa/.github/scripts/validate-wiring.py" </dev/null 2>&1); rc=$?
-check "wiring: pipeline skills are model-invocable — pipeline skill that regains the flag fails" 1 "$rc" "$out" "plugins/coding-pipeline/skills/code/SKILL.md: pipeline skill is model-invocable (asks first)"
+check "wiring: pipeline skills are model-invocable: pipeline skill that regains the flag fails" 1 "$rc" "$out" "plugins/coding-pipeline/skills/code/SKILL.md: pipeline skill is model-invocable (asks first)"
 
 wb="$W/wiring-manual-lost"; wiring_copy "$wb"
 grep -v '^disable-model-invocation' "$wb/plugins/pr-workflow/skills/pr/SKILL.md" > "$wb/pr.tmp" && mv "$wb/pr.tmp" "$wb/plugins/pr-workflow/skills/pr/SKILL.md"
 out=$(python3 "$wb/.github/scripts/validate-wiring.py" </dev/null 2>&1); rc=$?
-check "wiring: pipeline skills are model-invocable — manual skill that loses the flag fails" 1 "$rc" "$out" "plugins/pr-workflow/skills/pr/SKILL.md: frontmatter lacks 'disable-model-invocation: true'"
+check "wiring: pipeline skills are model-invocable: manual skill that loses the flag fails" 1 "$rc" "$out" "plugins/pr-workflow/skills/pr/SKILL.md: frontmatter lacks 'disable-model-invocation: true'"
 
 # orphan Markdown (AC16): every reference file must be named by a shipped reader; CHANGELOG and tests do not count.
 wo="$W/wiring-orphan"; wiring_copy "$wo"
@@ -1252,6 +1252,15 @@ done
 [ ! -e "$ROOT/.github/scripts/verify-tests/all.sh" ] || rc=1
 check "verify parts: a full run keeps every check" 0 "$rc"
 
+# break-run tells a row's own FAIL line from a sub-case's by the " — " that starts the detail,
+# so a check name that contains the separator would be read as the row failing for itself.
+rc=0
+for f in "$ROOT"/.github/scripts/test-*.sh "$ROOT"/.github/scripts/verify-tests/test-*.sh; do
+    [ -f "$f" ] || continue
+    if grep -nE 'check[a-z_]* "[^"]* — ' "$f" >&2; then rc=1; fi
+done
+check "verify parts: no check name contains the detail separator" 0 "$rc"
+
 # ── slim CLAUDE.md (T6, AC5, AC6, AC17, NFR-1): moved rules live in their owner, each pinned ──
 wa="$W/wiring-devkit-help-no-map"; wiring_copy "$wa"
 sed '/| `\/map` |/d' "$wa/plugins/devtools/skills/devkit-help/SKILL.md" > "$wa/dh.tmp" && mv "$wa/dh.tmp" "$wa/plugins/devtools/skills/devkit-help/SKILL.md"
@@ -1279,7 +1288,7 @@ check "wiring: CLAUDE.md keeps every pinned rule after slimming" 0 "$rc" "$out" 
 wa="$W/wiring-claude-pin-lost"; wiring_copy "$wa"
 sed 's/\*\*Never spawn 4+ writers\*\*/Never spawn many writers/' "$wa/plugins/coding-pipeline/CLAUDE.md" > "$wa/cm.tmp" && mv "$wa/cm.tmp" "$wa/plugins/coding-pipeline/CLAUDE.md"
 out=$(python3 "$wa/.github/scripts/validate-wiring.py" </dev/null 2>&1); rc=$?
-check "wiring: CLAUDE.md keeps every pinned rule after slimming — a removed pin fails" 1 "$rc" "$out" "Never spawn 4+ writers"
+check "wiring: CLAUDE.md keeps every pinned rule after slimming: a removed pin fails" 1 "$rc" "$out" "Never spawn 4+ writers"
 
 # NFR-1: CLAUDE.md is at least 10% under its 6,828-token baseline and no dispatch row exceeds its baseline total
 out=$(python3 "$ROOT/plugins/coding-pipeline/scripts/estimate-run.py" --guides --json 2>&1); rc=$?
@@ -1300,7 +1309,7 @@ check "guides: CLAUDE.md is at least 10% smaller and no row grew" 0 "$rc"
 gr2="$W/guides-grown"; mkdir -p "$gr2"; cp -R "$ROOT/plugins" "$gr2/plugins"
 python3 -c "import sys; open(sys.argv[1],'a').write('x' * 4000)" "$gr2/plugins/coding-pipeline/CLAUDE.md"
 python3 "$ROOT/plugins/coding-pipeline/scripts/estimate-run.py" --guides --check --root "$gr2/plugins/coding-pipeline" >/dev/null 2>&1; rc=$?
-check "guides: CLAUDE.md is at least 10% smaller and no row grew — growing it past the budget fails" 1 "$rc"
+check "guides: CLAUDE.md is at least 10% smaller and no row grew: growing it past the budget fails" 1 "$rc"
 
 # ── judges and browser verification (T8, AC8 · AC9 · SEC-5): wiring checks, prose rows ──
 out=$(python3 "$ROOT/.github/scripts/validate-wiring.py" </dev/null 2>&1); rc=$?
@@ -1310,7 +1319,7 @@ check "wiring: judges treat the implementer's rationale as a claim" 0 "$rc" "$ou
 wa="$W/wiring-judge-claim-lost"; wiring_copy "$wa"
 sed 's/a claim, not evidence/an opinion/g' "$wa/plugins/coding-pipeline/agents/qa.md" > "$wa/qa.tmp" && mv "$wa/qa.tmp" "$wa/plugins/coding-pipeline/agents/qa.md"
 out=$(python3 "$wa/.github/scripts/validate-wiring.py" </dev/null 2>&1); rc=$?
-check "wiring: judges treat the implementer's rationale as a claim — a removed phrase fails" 1 "$rc" "$out" "must contain 'a claim, not evidence'"
+check "wiring: judges treat the implementer's rationale as a claim: a removed phrase fails" 1 "$rc" "$out" "must contain 'a claim, not evidence'"
 
 out=$(python3 "$ROOT/.github/scripts/validate-wiring.py" </dev/null 2>&1); rc=$?
 BV="$ROOT/plugins/coding-pipeline/references/browser-verification.md"
@@ -1320,11 +1329,11 @@ check "wiring: browser verification is reachable and safe by default" 0 "$rc" "$
 wa="$W/wiring-browser-isolated-lost"; wiring_copy "$wa"
 sed 's/--isolated/--scratch/g' "$wa/plugins/coding-pipeline/references/browser-verification.md" > "$wa/bv.tmp" && mv "$wa/bv.tmp" "$wa/plugins/coding-pipeline/references/browser-verification.md"
 out=$(python3 "$wa/.github/scripts/validate-wiring.py" </dev/null 2>&1); rc=$?
-check "wiring: browser verification is reachable and safe by default — dropping --isolated fails" 1 "$rc" "$out" "must contain '--isolated'"
+check "wiring: browser verification is reachable and safe by default: dropping --isolated fails" 1 "$rc" "$out" "must contain '--isolated'"
 wa="$W/wiring-browser-unloaded"; wiring_copy "$wa"
 sed 's/browser-verification\.md/browser-check.md/g' "$wa/plugins/coding-pipeline/agents/bug-investigator.md" > "$wa/bi.tmp" && mv "$wa/bi.tmp" "$wa/plugins/coding-pipeline/agents/bug-investigator.md"
 out=$(python3 "$wa/.github/scripts/validate-wiring.py" </dev/null 2>&1); rc=$?
-check "wiring: browser verification is reachable and safe by default — an unloaded reference fails" 1 "$rc" "$out" "must contain 'browser-verification.md'"
+check "wiring: browser verification is reachable and safe by default: an unloaded reference fails" 1 "$rc" "$out" "must contain 'browser-verification.md'"
 
 # ── security-audit rename and OWASP Top 10:2025 IDs (T9, AC10): wiring checks, prose rows ──
 out=$(python3 "$ROOT/.github/scripts/validate-wiring.py" </dev/null 2>&1); rc=$?
@@ -1332,14 +1341,14 @@ check "wiring: the skill is named security-audit everywhere it is pointed to" 0 
 wa="$W/wiring-audit-pointer-lost"; wiring_copy "$wa"
 sed 's#/security-audit#/security-check#g' "$wa/README.md" > "$wa/readme.tmp" && mv "$wa/readme.tmp" "$wa/README.md"
 out=$(python3 "$wa/.github/scripts/validate-wiring.py" </dev/null 2>&1); rc=$?
-check "wiring: the skill is named security-audit everywhere it is pointed to — a README pointer under another name fails" 1 "$rc" "$out" "must contain '/security-audit'"
+check "wiring: the skill is named security-audit everywhere it is pointed to: a README pointer under another name fails" 1 "$rc" "$out" "must contain '/security-audit'"
 
 out=$(python3 "$ROOT/.github/scripts/validate-wiring.py" </dev/null 2>&1); rc=$?
 check "wiring: plan template uses OWASP Top 10:2025" 0 "$rc" "$out" "wiring OK"
 wa="$W/wiring-owasp-2021-row"; wiring_copy "$wa"
 sed 's/A03 | Software Supply Chain Failures/A03 | Injection/g' "$wa/plugins/coding-pipeline/references/plan-template.md" > "$wa/pt.tmp" && mv "$wa/pt.tmp" "$wa/plugins/coding-pipeline/references/plan-template.md"
 out=$(python3 "$wa/.github/scripts/validate-wiring.py" </dev/null 2>&1); rc=$?
-check "wiring: plan template uses OWASP Top 10:2025 — the pre-2025 A03 row fails" 1 "$rc" "$out" "must contain 'A03 | Software Supply Chain Failures'"
+check "wiring: plan template uses OWASP Top 10:2025: the pre-2025 A03 row fails" 1 "$rc" "$out" "must contain 'A03 | Software Supply Chain Failures'"
 
 # ── autopilot docs (T12, AC13): wiring checks, prose rows ─────────────────────
 out=$(python3 "$ROOT/.github/scripts/validate-wiring.py" </dev/null 2>&1); rc=$?
@@ -1347,7 +1356,7 @@ check "wiring: autopilot is documented end to end" 0 "$rc" "$out" "wiring OK"
 wa="$W/wiring-autopilot-confirm-lost"; wiring_copy "$wa"
 sed 's/--confirm-push/--push-now/g' "$wa/plugins/coding-pipeline/references/headless-runs.md" > "$wa/hr.tmp" && mv "$wa/hr.tmp" "$wa/plugins/coding-pipeline/references/headless-runs.md"
 out=$(python3 "$wa/.github/scripts/validate-wiring.py" </dev/null 2>&1); rc=$?
-check "wiring: autopilot is documented end to end — dropping --confirm-push from headless-runs fails" 1 "$rc" "$out" "must contain '--confirm-push'"
+check "wiring: autopilot is documented end to end: dropping --confirm-push from headless-runs fails" 1 "$rc" "$out" "must contain '--confirm-push'"
 
 # ── wiring_copy skips local agent worktrees ──
 # A scratch copy that drags .claude/worktrees along costs seconds per copy once agents have run;

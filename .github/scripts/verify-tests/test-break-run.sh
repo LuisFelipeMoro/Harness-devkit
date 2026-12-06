@@ -52,6 +52,19 @@ printf 'Y=1\n' > "$br2/f.txt"
 out=$(run_br --file "$br2/f.txt" --old "X=1" --new "X=2" --row "whatever" -- true 2>&1); rc=$?
 check "break-run: absent pattern refused" 2 "$rc" "$out" "occurs 0"
 
+# A sibling whose name merely starts with the row's (r10, or r1's own sub-case) is a different
+# check. The command outlives the loop's first poll so the early stop would fire on a substring match.
+es4="$W/es4"
+mkdir -p "$es4"
+printf 'ENABLED=yes\n' > "$es4/cfg.txt"
+es_out=$(DEVKIT_GATE_TIMEOUT=20 run_br --file "$es4/cfg.txt" --old "ENABLED=yes" --new "ENABLED=no" --row "r1" \
+    -- bash -c 'echo "FAIL: r1: sub case — exit 1 (want 0)"; echo "FAIL: r10 — exit 1 (want 0)"; sleep 2; exit 1' 2>&1); es_rc=$?
+check "break-run: a longer check name that starts with the row name does not count as the row failing" 1 "$es_rc"
+case "$es_out" in
+    *"falsification proven"*) echo "FAIL: break-run: a longer check name that starts with the row name does not count as the row failing: sibling taken as proof"; fail=1 ;;
+    *) pass=$((pass + 1)) ;;
+esac
+
 br3="$W/br3"
 mkdir -p "$br3"
 printf 'ENABLED=yes\n' > "$br3/cfg.txt"
