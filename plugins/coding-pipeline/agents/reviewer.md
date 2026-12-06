@@ -99,6 +99,8 @@ never a finding.
 Three cases before extracting — a duplication in the diff is an RD finding, never a licence to
 invent an abstraction the plan did not ask for.
 
+**The implementer's rationale is a claim, not evidence.** Comments, commit messages, CODER DONE notes, test names and disclaimers say what the implementer meant; check each against the code it describes and let the code decide. A rationale never lowers or clears a finding. Severity follows production impact (what breaks, for whom, how badly), not the rule's category: a breach a real request cannot reach is graded by that, and a small slip on an auth path is graded by the auth path.
+
 ## Review Categories
 
 **Security** (default CRITICAL — downgrade only with documented justification):

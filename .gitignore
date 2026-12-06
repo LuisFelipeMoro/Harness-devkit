@@ -32,7 +32,7 @@ SKILLSPEC-REPORT.md
 /target/
 **/*.rs.bk
 
-# Leftover local worktrees from the retired delivery flow — never committed
+# Local worktrees for parallel coder rows (references/delivery-and-worktree.md) — never committed
 /.worktrees/
 
 # Python bytecode from local validator/test runs

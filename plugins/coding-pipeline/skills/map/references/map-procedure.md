@@ -28,7 +28,7 @@ file; mappers never write it.
 | Blast radius | every existing symbol the change will touch, with every caller (rules below) |
 | Reusable symbols | helpers, types, constants, validators, clients, middleware — `file:line — signature — what it does` |
 | Prior art | features solving a similar problem, even partially; the near-miss is the duplication risk |
-| Conventions | naming, error wrapping, dependency injection, context threading, layering — one `file:line` exemplar each |
+| Conventions | naming, error wrapping, dependency injection, context threading, layering — one `file:line` exemplar each; plus the repo's own AI config found (`AGENTS.md`, `CLAUDE.md` files, `.claude/rules/`), each `file:line`, so plans and coder dispatches follow it |
 | Extension points | interfaces, registries, hooks, config surfaces to plug into instead of a parallel path |
 | Contracts in force | signatures, error shapes, table/column names, config keys the change must not contradict |
 | Test conventions | where tests live, framework, fixture/mock style, naming |

@@ -70,7 +70,8 @@ by the Coder, and the resolution is discovered in review.
 **Why It Matters**, or a **Falsified By** break; or one whose expected result cannot be observed
 from outside the unit; or whose named break would not actually make the test fail. `n/a — Markdown, wiring check` is a valid Falsified By only on a prose-only row (no code file in its Files); on a row that touches code it is a MAJOR PR6.
 
-**PR7 — Untraced requirement** (MAJOR): an acceptance criterion or security AC in the plan's Requirements with no component,
+**PR7 — Untraced requirement** (MAJOR): an acceptance criterion or security AC in the plan's Requirements — each clause of a
+multi-clause AC, and every Edge cases row, counted on its own — with no component,
 no Test Case row, or no Tasks row carrying it. Also the inverse — a planned component or task
 that traces to no requirement (CD3 at plan time).
 

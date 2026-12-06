@@ -12,7 +12,7 @@ someone reading a skill under Codex knows what to do when it says "spawn a subag
   devkit is directly usable once placed under `.agents/skills/<name>/` (see
   `scripts/install-codex.sh`).
 - **Single-agent skills** — no subagent dispatch, just a playbook the calling agent
-  follows directly: `security-review`, `deps`, `map`,
+  follows directly: `security-audit`, `deps`, `map`,
   `database-migration`, `observability`, `performance-profiling`, `release-management`,
   `business-analysis`, `grill-me`, `handoff`, `improve-codebase-architecture`,
   `technical-analysis`, `write-a-skill`, `rote`, `retro`, `pr`, `devkit-help`. These work

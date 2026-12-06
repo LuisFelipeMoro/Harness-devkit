@@ -236,6 +236,18 @@ A test written after the code has never been observed to fail, so it is unproven
     `validate-wiring.py` is OK, its suite passes) and record a `wiring:` line, not a break line.
 12. Run that test. **Confirm it FAILS**, and fails on its own assertion (not on a compile error,
     panic, or unrelated setup failure). Quote the failure line. (Prose rows: no failure to quote.)
+    Run it under the **narrowest selector** for its runner, after `--` in `break-run.sh`, so one break
+    never reruns the whole suite:
+
+    | Runner | Narrowest selector for one test |
+    |---|---|
+    | Go | `go test -run '^TestName$' ./pkg` |
+    | pytest | `pytest path/to/test_file.py::test_name` |
+    | Vitest | `npx vitest run path/to/file -t 'name'` |
+    | Jest | `npx jest path/to/file -t 'name'` |
+    | Cargo | `cargo test test_name -- --exact` |
+    | PHPUnit | `vendor/bin/phpunit --filter 'TestName' path/to/Test.php` |
+    | This repo's Bash parts | `bash .github/scripts/test-verify.sh <part>` |
 13. Revert the break exactly. Re-run; confirm green.
 14. **A test that still passes against broken code is worthless** — rewrite it so it asserts the
     real observable result, then falsify it again. Never hand off an unfalsified test.

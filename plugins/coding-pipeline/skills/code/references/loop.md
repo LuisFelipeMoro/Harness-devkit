@@ -63,13 +63,16 @@ concurrent coders would overwrite each other. Row N clears checkpoint M before r
 
 ## Mode — Parallel coders
 
-Only rows with no `Depends on` (or whose dependencies are already merged) and pairwise-disjoint `Files`,
-as listed by `scripts/estimate-run.py`. At most **3 writers at once** (CLAUDE.md Sub-agent Discipline).
+Only rows with no `Depends on` (or whose dependencies are already merged) and pairwise-disjoint `Files`
+(an `(append)` entry may share its file with another `(append)` entry), as listed by `scripts/estimate-run.py`. At most **3 writers at once** (CLAUDE.md Sub-agent Discipline).
 - Each parallel row runs in its own worktree: dispatch with the Agent tool's `isolation: "worktree"` —
   never two writers in one tree. Worktree mechanics and cleanup: `references/delivery-and-worktree.md`.
 - When the batch returns, merge each row's worktree branch back into the work branch **in row-ID order**,
-  one at a time, and run checkpoint M plus the stack's gates after **each** merge. A merge conflict or a
-  red gate stops the merge sequence: the conflicting row is redone sequentially on the merged tree.
+  one at a time, and run checkpoint M after **each** merge. A conflict confined to `(append)` Files is
+  resolved by keeping both sides; any other conflict, or a red checkpoint, stops the merge sequence and
+  that row is redone sequentially on the merged tree.
+- The row's own test parts re-run only when a commit merged since its base touched one of its Files;
+  otherwise its green run on that base stands. The full gates stay in § Final proof.
 - Rows that are not parallel-safe run sequentially after the batch.
 
 ## Checkpoint M (every mode, after every row and every fix round, and after ANY agent exit — done, stalled, rate-limited or killed — before anything else runs)
@@ -129,27 +132,32 @@ Runs once after the last row is `done`, and at `/code` start when every row is a
 step 4a). It is idempotent: a re-entry on a finished run repeats the same steps on the same tree. Against the
 final tree, in order:
 
-1. **Gates** — the plan's `Gates:` line (`references/plan-template.md`), run once: format, lint and the full
-   suite for the stack. Red → step 5.
-2. **Falsify every code row** — the FINAL-PROOF coder dispatch: `Plan: docs/plans/{slug}/plan.md · Task: FINAL-PROOF ·
+1. **Falsify every code row** — the FINAL-PROOF coder dispatch: `Plan: docs/plans/{slug}/plan.md · Task: FINAL-PROOF ·
    Tasks: {rows} · Base: {merge-base} · Language: {Language of each row, from its Tasks row} · Edit only the rows'
-   Files.` Rows split into one dispatch per `Language`, or per test suite when a suite is slow; dispatches that run
-   in parallel each get their own worktree (`references/delivery-and-worktree.md`). Each coder runs
-   `agents/coder.md` Phase 3 for its rows' Test Case rows, with `scripts/verify/break-run.sh`, and returns its
+   Files.` Rows split into one dispatch per `Language`, or per test suite when a suite is slow. When the branch is
+   committed, up to 3 at once, each in its own worktree (`references/delivery-and-worktree.md`); on an uncommitted
+   branch they run one after another in the main tree, since a worktree starts from a commit. A worktree agent may
+   start from the default branch, so each dispatch's first instruction is `git merge --ff-only <branch HEAD>`, and
+   its report confirms the sha. Each coder runs
+   `agents/coder.md` Phase 3 for its rows' Test Case rows, with `scripts/verify/break-run.sh`, each break run under the
+   narrowest selector for its runner (`agents/coder.md` Phase 3, step 12; this repo's Bash parts as
+   `bash .github/scripts/test-verify.sh <part>`) — never the whole suite — and returns its
    evidence lines to the main session: a break line per test, and a `wiring:` line for each prose row (the label
    `scripts/verify/falsification.sh` requires). Only the main tree's `docs/plans/{slug}/evidence.md` is written,
    by the main session from the returned lines, one `## {ID}` block per row. A test that does not fail against
    its break is reported `NOT FALSIFIED` with the reason; it is not rewritten inside the FINAL-PROOF dispatch
-   and goes to step 5.
-3. **Re-break a sample** — the main session, not the coder: one break per code row, two for a row that carries
-   a SEC test. Each break is applied with `break-run.sh` and must FAIL by the row's name; the break's marker is
+   and goes to step 4.
+2. **Re-break a sample** — the main session, not the coder: one break per code row, two for a row that carries
+   a SEC test. The sample may be split across the step-1 worktrees; the main session applies each break with
+   `break-run.sh` in the tree that holds the row. Each must FAIL by the row's name; the break's marker is
    restored by the script. Prose rows (`n/a — Markdown, wiring check`) are not broken.
-4. **Checkpoint M** — `scripts/verify/checkpoint-m.sh --base $START --spec docs/plans/{slug}/plan.md
+3. **Checkpoint M — the single gate run.** The plan's `Gates:` line (`references/plan-template.md`) runs here, once:
+   format, lint and the full suite for the stack. `scripts/verify/checkpoint-m.sh --base $START --spec docs/plans/{slug}/plan.md
    --tests <paths> --expect <union of Files> --gates "<plan Gates>"` must print `M: PASS`.
-5. **Failure** — a red gate, a FAIL from M, a `NOT FALSIFIED` line from step 2, or a re-break that does not fail → for each affected row
+4. **Failure** — a red gate, a FAIL from M, a `NOT FALSIFIED` line from step 1, or a re-break that does not fail → for each affected row
    `python3 scripts/tasks_state.py set docs/plans/{slug}/plan.md {ID} todo --evidence "<that line>"`, then a fresh
    coder fix round (§ Fix rounds), `set {ID} in_progress`, checkpoint M (fast form), `set {ID} done`, and Final
-   proof again for the affected rows (steps 2–4).
+   proof again for the affected rows (steps 1–3).
 
 The run is complete only when Final proof passes and `python3 scripts/tasks_state.py status` reads `{n}/{n} done`.
 

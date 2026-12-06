@@ -64,15 +64,15 @@ external trust boundaries. Secrets: env / vault / KMS — never in code or commi
 | # | Risk | Mitigation applied |
 |---|---|---|
 | A01 | Broken Access Control | |
-| A02 | Cryptographic Failures | |
-| A03 | Injection | |
-| A04 | Insecure Design | |
-| A05 | Security Misconfiguration | |
-| A06 | Vulnerable Components | |
-| A07 | Auth & Session Failures | |
-| A08 | Integrity Failures | |
-| A09 | Logging Failures | |
-| A10 | SSRF | |
+| A02 | Security Misconfiguration | |
+| A03 | Software Supply Chain Failures | |
+| A04 | Cryptographic Failures | |
+| A05 | Injection | |
+| A06 | Insecure Design | |
+| A07 | Authentication Failures | |
+| A08 | Software or Data Integrity Failures | |
+| A09 | Security Logging and Alerting Failures | |
+| A10 | Mishandling of Exceptional Conditions | |
 
 AI/LLM components present → add the OWASP LLM Top 10 (2025) matrix. Each row: a mitigation, or `N/A — why`.
 
@@ -195,7 +195,9 @@ One row = one unit `/code` executes (inline, by one coder, or in parallel — th
 - ≤ ~200 lines of production code (400 soft ceiling, 800 hard — split past it); independently testable
   and independently reviewable.
 - `Files` lists every file the row touches. It becomes the checkpoint's `--expect` set, and rows with no
-  `Depends on` and disjoint `Files` are the ones that may run in parallel.
+  `Depends on` and disjoint `Files` are the ones that may run in parallel. A row that only adds lines to a
+  file another row also touches (pin lists, check files, table rows) writes that entry as `` `path` (append) ``;
+  two such rows still run in parallel, and a plain claim on the same file does not.
 - Every `Files` path not yet in the repo gets a `### New files` row, in a mini-plan too: the closest existing file and the specific reason it cannot hold this. Reasons that hold: a different topic (one topic per file), a load-on-demand boundary, or nothing comparable exists (closest file `none`). Exempt, no row: a test file beside a new source file, migration, a manifest its tool requires (such as `package.json` or `plugin.json`), generated code.
 - A Go test path in `Files` is `<name>_test.go` in the same directory as `<name>.go` (already in the repo, or created in the same row; the exemptions in `references/languages/go.md:119` apply). Tests for a source that already has a test file go into that file — never a second test file for the same source.
 - `Test rows` names the Test Case rows the task implements; every Test Case row belongs to exactly one task.

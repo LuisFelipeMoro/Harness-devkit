@@ -5,7 +5,7 @@ description: Write a read-only, file:line-cited map of the code a topic touches 
 
 **Input**: a topic or area (ask if missing); `--print` to print instead of writing.
 **Output**: `docs/plans/{slug}/codebase-map.md`, or the map printed.
-**Boundary**: read-only — no design, no plan, no code. One Explore dispatch on `haiku` (one per area if the topic spans independent areas).
+**Boundary**: read-only — no design, no plan, no code. Dispatches: one Explore dispatch on `haiku` (one per area if the topic spans independent areas).
 
 ## Steps
 

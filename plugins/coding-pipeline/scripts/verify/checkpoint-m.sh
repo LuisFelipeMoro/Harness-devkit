@@ -475,7 +475,11 @@ if [ -n "$declared" ]; then
 fi
 
 # ── gates: an arbitrary command this checkpoint requires to exit clean ──────
-if [ -n "$gates_cmd" ]; then
+# Skipped once a cheaper check above has failed: M is already FAIL, and the gate chain is the
+# slowest part (a full suite), so running it would only be repeated after the fix.
+if [ -n "$gates_cmd" ] && [ "$fail_count" -gt 0 ]; then
+    echo "M: gates SKIPPED — an earlier check failed; fix it and rerun"
+elif [ -n "$gates_cmd" ]; then
     # stdin from /dev/null so a gate that reads it sees EOF, not the caller's
     # open pipe; a watchdog so one that never ends is UNMEASURED, not a wait.
     gates_limit=$(gate_timeout)

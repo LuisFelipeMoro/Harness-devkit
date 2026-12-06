@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The Tasks-table parser shared by estimate-run.py and the tasks.json row-state tool.
 
-parse() reads the plan's Tasks table and returns one dict per row (id, files, tests, deps).
+parse() reads the plan's Tasks table and returns one dict per row (id, files, append, tests, deps).
 A table it cannot read raises TableError — the caller decides how to report it (estimate-run
 prints `ESTIMATE: UNMEASURED — {msg}` and exits 2). Stdlib only.
 
@@ -37,12 +37,34 @@ def cells(line):
     return [c.strip() for c in s[1:-1].split("|")]
 
 
-def split_list(cell):
+def _entry(x):
     # A `code span` is taken verbatim (a glob's `*` is part of the path); outside one, `*` is
     # markdown emphasis and dropped.
-    items = [(m.group(1) if (m := re.search(r"`([^`]*)`", x)) else re.sub(r"[`*]", "", x)).strip()
-             for x in re.split(r"[,;]| and ", cell)]
+    m = re.search(r"`([^`]*)`", x)
+    return (m.group(1) if m else re.sub(r"[`*]", "", x)).strip()
+
+
+def split_list(cell):
+    items = [_entry(x) for x in re.split(r"[,;]| and ", cell)]
     return [x for x in items if x.lower() not in NONE_TOKENS]
+
+
+# A trailing ` (append)` on a Files entry: the row only adds lines to that file, so two rows that
+# share it only as append may run in parallel (AC21). Stripped here, so every reader gets bare paths.
+APPEND_RE = re.compile(r"\(append\)[`*\s]*$")
+
+
+def split_files(cell):
+    """(paths, append): the Files entries as bare paths, and the paths marked append on every mention."""
+    paths, plain, appended = [], set(), set()
+    for x in re.split(r"[,;]| and ", cell):
+        m = APPEND_RE.search(x)
+        p = _entry(x[:m.start()] if m else x)
+        if not p or p.lower() in NONE_TOKENS:
+            continue
+        paths.append(p)
+        (appended if m else plain).add(p)
+    return paths, appended - plain
 
 
 def parse(path):
@@ -73,9 +95,11 @@ def parse(path):
         rid = re.sub(r"[`*]", "", c[idx["id"]]).strip()
         if not rid:
             raise TableError(f"Tasks row without an ID: {line.strip()}")
+        files, append = split_files(c[idx["files"]])
         rows.append({
             "id": rid,
-            "files": split_list(c[idx["files"]]),
+            "files": files,
+            "append": append,
             "tests": split_list(c[idx["test rows"]]),
             "deps": split_list(c[idx["depends on"]]),
         })

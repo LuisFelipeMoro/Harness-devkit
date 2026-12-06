@@ -16,7 +16,7 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 errors = []
-checked = {"manifest": 0, "hook": 0, "link": 0, "agent": 0, "skill": 0, "routing": 0, "desc": 0, "contract": 0}
+checked = {"manifest": 0, "hook": 0, "link": 0, "agent": 0, "skill": 0, "routing": 0, "desc": 0, "contract": 0, "orphan": 0}
 
 
 def err(kind, where, msg):
@@ -164,7 +164,7 @@ for dirpath, dirnames, filenames in os.walk(os.path.join(ROOT, "plugins")):
             else:
                 err("ref", rel(path), f"'{plugin}:{item}' matches no agent or skill in that plugin")
 
-# ── 5. CLAUDE.md "## Skills" table resolves, and is complete ──
+# ── 5. devkit-help "Need | Skill | Group" table resolves, and is complete ──
 all_skill_names = set()
 for pdir in declared.values():
     sdir = os.path.join(pdir, "skills")
@@ -173,14 +173,14 @@ for pdir in declared.values():
             if os.path.isfile(os.path.join(sdir, d, "SKILL.md")):
                 all_skill_names.add(d)
 
-routing_md = os.path.join(ROOT, "plugins", "coding-pipeline", "CLAUDE.md")
+routing_md = os.path.join(ROOT, "plugins", "devtools", "skills", "devkit-help", "SKILL.md")
 if os.path.isfile(routing_md):
     text = read(routing_md)
-    # The heading is prose and can be reworded. A miss is an error, not a silent skip,
-    # or this check would scan an empty string and pass while verifying nothing.
-    m = re.search(r"^## Skills[ \t]*\n(.*?)(?=^## |\Z)", text, re.S | re.M)
+    # A miss is an error, not a silent skip, or this check would scan an empty string and pass
+    # while verifying nothing.
+    m = re.search(r"^[ \t]*\| Need \| Skill \| Group \|[ \t]*\n(.*?)(?=^[ \t]*[^| \t]|\Z)", text, re.S | re.M)
     if not m:
-        err("routing", rel(routing_md), "'## Skills' section not found — this check verified nothing")
+        err("routing", rel(routing_md), "'Need | Skill | Group' table not found — this check verified nothing")
     table_block = m.group(1) if m else ""
     routed = sorted(set(re.findall(r"`/([a-z0-9][a-z0-9-]*)`", table_block)))
     if m and not routed:
@@ -191,7 +191,9 @@ if os.path.isfile(routing_md):
             err("routing", rel(routing_md), f"listed skill '/{name}' has no matching skills/{name}/SKILL.md")
     if m:
         for name in sorted(all_skill_names - set(routed)):
-            err("routing", rel(routing_md), f"skill '{name}' exists but is missing from the Skills table")
+            err("routing", rel(routing_md), f"skill '{name}' exists but is missing from the devkit-help table")
+else:
+    err("routing", rel(routing_md), "devkit-help SKILL.md not found — this check verified nothing")
 
 # ── 6. every skill: description, manual-only, never calls another skill ─
 # A folded/multi-line YAML description is captured too: continuation lines are indented.
@@ -241,6 +243,13 @@ CONTRACT = [
     ("plugins/coding-pipeline/agents/stress.md",
      ["$TMPDIR", "break-run.sh", "never revert"], []),
 
+    # falsification reruns one test, never the suite: the narrowest selector per runner,
+    # in the coder's Phase 3 and in the Final proof dispatch that runs it
+    ("plugins/coding-pipeline/agents/coder.md",
+     ["narrowest selector", "test-verify.sh <part>"], []),
+    ("plugins/coding-pipeline/skills/code/references/loop.md",
+     ["narrowest selector", "test-verify.sh <part>"], []),
+
     # PROGRESS.md is local memory: git-ignored, never committed state
     ("plugins/coding-pipeline/references/progress-file.md",
      ["git-ignored"], ["committed state"]),
@@ -253,12 +262,31 @@ CONTRACT = [
 
     # standards file: manual skills table, fan-out rules, no roster machinery
     ("plugins/coding-pipeline/CLAUDE.md",
-     ["## Skills", "A skill never runs another skill itself",
+     ["## Skills", "A skill never runs another skill itself", "`/devkit-help`",
+      "`AGENTS.md`", "`.claude/rules/`", "Security Defaults and quality gates stay the floor",
+      "a second reviewer of the same diff finds what the first did",
+      "Front-load reasoning into planning", "`references/harness-metrics.md`",
+      "`references/delivery-and-worktree.md` § Run modes",
       "**Read-only fan-out**", "**Never spawn 4+ writers**", "Freeze the shared contract",
       "the gate chain stays in the foreground", "`references/branching.md`",
       "`references/agent-teams.md`", "aliases resolve to the newest model in each family",
       "Load on demand", "scripts/estimate-run.py", "Per-language standards"],
-     ["| Roster |", "classify-diff", "Amelia", "Quinn", "/multi-agent"]),
+     []),
+
+    # the dispatch shape moved out of CLAUDE.md: each pipeline skill states its own
+    ("plugins/coding-pipeline/skills/planning/SKILL.md", ["Dispatches"], []),
+    ("plugins/coding-pipeline/skills/code/SKILL.md", ["Dispatches"], []),
+    ("plugins/coding-pipeline/skills/validate-code/SKILL.md", ["Dispatches"], []),
+    ("plugins/coding-pipeline/skills/bugfix/SKILL.md", ["Dispatches"], []),
+    ("plugins/coding-pipeline/skills/map/SKILL.md", ["Dispatches"], []),
+    ("plugins/pr-workflow/skills/review-code/SKILL.md", ["Dispatches"], []),
+    # owners of the other rules the slim CLAUDE.md points to
+    ("plugins/devtools/skills/devkit-help/SKILL.md", ["| Need | Skill | Group |"], []),
+    ("plugins/coding-pipeline/references/harness-metrics.md", ["Scope creep", "Test honesty", "never targets"], []),
+    ("plugins/coding-pipeline/skills/code/references/loop.md",
+     ["fresh, narrowly-scoped coder dispatch"], []),
+    ("plugins/coding-pipeline/skills/map/references/map-procedure.md",
+     ["`AGENTS.md`", "`.claude/rules/`"], []),
 
     ("plugins/coding-pipeline/references/thresholds.md",
      ["| Writer subagents per turn | 3 (never 4+)", "| Read-only subagents per turn | 6",
@@ -320,8 +348,37 @@ CONTRACT = [
     ("plugins/coding-pipeline/agents/qa.md",
      ["advisory rows never cap the score", "- **Go advisory**: "], []),
 
+    # judges: the implementer's rationale is a claim; the code decides severity and verdict
+    ("plugins/coding-pipeline/agents/reviewer.md", ["a claim, not evidence"], []),
+    ("plugins/coding-pipeline/agents/qa.md", ["a claim, not evidence"], []),
+
+    # browser verification: safe defaults pinned, and every loader names the reference
+    ("plugins/coding-pipeline/references/browser-verification.md",
+     ["--isolated", "--no-usage-statistics", "--no-performance-crux", "not a security boundary"], []),
+    ("plugins/coding-pipeline/agents/coder-frontend.md", ["browser-verification.md"], []),
+    ("plugins/coding-pipeline/agents/bug-investigator.md", ["browser-verification.md"], []),
+    ("plugins/engineering/skills/performance-profiling/SKILL.md", ["browser-verification.md"], []),
+    ("plugins/engineering/skills/security-audit/references/go-live-checklist.md",
+     ["browser-verification.md"], []),
+
+    # the renamed skill is pointed to by its new name; the plan template speaks OWASP Top 10:2025
+    ("plugins/coding-pipeline/CLAUDE.md", ["/security-audit"], []),
+    ("README.md", ["/security-audit"], []),
+    ("plugins/devtools/skills/devkit-help/SKILL.md", ["/security-audit"], []),
+    ("plugins/pr-workflow/skills/review-code/SKILL.md", ["/security-audit"], []),
+    ("plugins/coding-pipeline/references/plan-template.md",
+     ["A03 | Software Supply Chain Failures", "A10 | Mishandling of Exceptional Conditions"], []),
+
+    # autopilot: the sentinel, the push gate and the stage names are documented where a reader looks
+    ("plugins/coding-pipeline/references/headless-runs.md",
+     ["SECURITY_VERDICT", "--confirm-push", "awaiting_push", "--resume-from pr"], []),
+    ("plugins/engineering/skills/security-audit/SKILL.md", ["SECURITY_VERDICT:"], []),
+    ("plugins/coding-pipeline/skills/planning/SKILL.md", ["drive.py"], []),
+    ("plugins/coding-pipeline/skills/code/SKILL.md", ["drive.py"], []),
+    ("README.md", ["drive.py", "--confirm-push"], []),
+
     ("CHANGELOG.md",
-     ["## [3.0.0]", "## [2.8.0]", "**JetBrains/go-modern-guidelines** (Apache-2.0)",
+     ["**JetBrains/go-modern-guidelines** (Apache-2.0)",
       "**danicat/skills** (Apache-2.0)", "paraphrased (no text copied)"],
      []),
 ]
@@ -406,22 +463,30 @@ if os.path.isfile(os.path.join(ROOT, hp)):
     if "git-ignored" not in ht or "committed state" in ht:
         err("contract", hp, "must say 'git-ignored' and never 'committed state'")
 
-# ── 8. sweep: no persona names, no pointers to removed skills or machinery ──
-PERSONAS = re.compile(r"\b(Amelia|Quinn|Priya|Winston|Tyler)\b")
-REMOVED = re.compile(r"(?<![\w.])/(multi-agent|task|analysis|architecture|quality-gate|code-review-gate|pr-review|checkcomments|bug-fix)(?![\w.-])"
-                     r"|orchestrator-bash-guard|delivery-state\.sh|`release/\{slug\}")
-sweep = [os.path.join(ROOT, "README.md")]
-for dirpath, dirnames, filenames in os.walk(os.path.join(ROOT, "plugins")):
-    sweep += [os.path.join(dirpath, f) for f in filenames if f.endswith((".md", ".json", ".sh"))]
-for path in sweep:
-    if not os.path.isfile(path) or f"{os.sep}scripts{os.sep}" in path:   # scripts/ are frozen, not swept
-        continue
-    checked["contract"] += 1
-    text = read(path)
-    for rx, what in ((PERSONAS, "persona name"), (REMOVED, "reference to a removed skill or file")):
-        hit = rx.search(text)
-        if hit:
-            err("sweep", rel(path), f"{what} '{hit.group(0)}'")
+# ── 8. orphan Markdown: every reference file is named by another shipped file ──
+# Readers are shipped files only: anything under plugins/ plus the root README, AGENTS and
+# CLAUDE. CHANGELOG, .github/ and docs/ do not load a reference for an agent, so they do not count.
+ref_files, readers = [], {}
+for dirpath, _, filenames in os.walk(os.path.join(ROOT, "plugins")):
+    for fn in filenames:
+        path = os.path.join(dirpath, fn)
+        sub = rel(path).split(os.sep)[2:]   # plugins/<plugin>/<sub...>
+        is_ref = fn.endswith(".md") and (sub[:1] == ["references"]
+                                         or (sub[:1] == ["skills"] and sub[2:3] == ["references"]))
+        if is_ref:
+            ref_files.append(path)
+        if fn.endswith((".md", ".sh", ".py", ".json")):
+            readers[path] = read(path)
+for fn in ("README.md", "AGENTS.md", "CLAUDE.md"):
+    path = os.path.join(ROOT, fn)
+    if os.path.isfile(path):
+        readers[path] = read(path)
+for ref in ref_files:
+    checked["orphan"] += 1
+    name = os.path.basename(ref)
+    named = re.compile(r"(?<![\w.-])" + re.escape(name) + r"(?![\w-])")
+    if not any(p != ref and named.search(text) for p, text in readers.items()):
+        err("orphan", rel(ref), f"{name} is named by no other shipped file (README, CLAUDE.md, a SKILL.md, an agent, a reference, a hook or a script)")
 
 print(f"checked: {checked}")
 if errors:

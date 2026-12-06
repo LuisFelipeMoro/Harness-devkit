@@ -5,6 +5,7 @@ The session-level sensors. Each row is a hook in `hooks/hooks.json`: determinist
 | Hook | Event | Id (for `DEVKIT_DISABLED_HOOKS`) | Does |
 |---|---|---|---|
 | `env-guard.sh` | PreToolUse | `pre:read:env-guard` | Blocks any read of `.env` / `.envrc` |
+| `read-guard.sh` | PreToolUse(Read\|Bash) | `pre:read:read-guard` | Blocks a whole read (no `offset`/`limit`) or a Bash `cat`/`less`/`more` of a text file over `DEVKIT_READ_MAX_BYTES` (32768); the block points to `grep -n` or LSP, then a read with `offset`/`limit`. Plan artifacts, `PROGRESS.md` and devkit guides are exempt |
 | `destructive-guard.sh` | PreToolUse(Bash) | `pre:bash:destructive-guard` | Blocks force-push, remote branch deletion, `reset --hard` on a mainline, root/home recursive deletes, `curl \| sh`, `chmod 777`, destructive DDL run through a database client |
 | `gate-filter.sh` | PreToolUse(Bash) | `pre:bash:gate-filter` | Opt-in (`DEVKIT_GATE_FILTER=1`) because Claude Code cannot pre-check the rewritten compound command and needs a broad Bash allow (auto/bypass or driver grant); rewrites a simple test/lint gate command so only failures and a 20-line tail reach context; full output kept in a file named in the last line |
 | `secret-write-guard.sh` | PreToolUse(Write/Edit) | `pre:write:secret-guard` | Blocks writing a recognisable live credential into the tree |

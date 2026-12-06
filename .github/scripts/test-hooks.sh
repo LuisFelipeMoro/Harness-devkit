@@ -47,6 +47,87 @@ expect "env.production"    env-guard.sh '{"tool_input":{"file_path":"/r/.env.pro
 expect "ordinary file"     env-guard.sh '{"tool_input":{"file_path":"/r/main.go"}}' 0
 expect "environment word"  env-guard.sh '{"tool_input":{"command":"go test ./environment"}}' 0
 
+# ── read-guard: a whole read of a large text file is stopped, targeted reads pass ──
+# Every fixture lives under one temp tree; HOME and CLAUDE_PLUGIN_ROOT point inside it,
+# so no real ~/.claude or plugin root can exempt or block a case.
+RG="$(mktemp -d "${TMPDIR:-/tmp}/rg-test.XXXXXX")"
+mkdir -p "$RG/home/.claude/references" "$RG/home/.claude/projects/p" "$RG/plugin/agents" "$RG/repo/docs/plans/x" "$RG/repo/docs/plans-old"
+big_text() { head -c "$2" /dev/zero | tr '\0' 'a' > "$1"; }
+big_text "$RG/repo/big.txt" 40000
+big_text "$RG/repo/small.txt" 1000
+big_text "$RG/repo/exact.txt" 32768
+big_text "$RG/repo/over.txt" 101
+big_text "$RG/repo/docs/plans/x/plan.md" 40000
+big_text "$RG/repo/PROGRESS.md" 40000
+big_text "$RG/repo/docs/plans-old/x.md" 40000
+big_text "$RG/home/.claude/references/big.md" 40000
+big_text "$RG/home/.claude/references/x.md" 40000
+big_text "$RG/home/.claude/projects/p/t.jsonl" 40000
+big_text "$RG/home/big.txt" 40000
+big_text "$RG/plugin/agents/big.md" 40000
+big_text "$RG/repo/x.pdf" 40000
+big_text "$RG/repo/x.ipynb" 40000
+head -c 40000 /dev/zero > "$RG/repo/blob"
+RG_ENV=(HOME="$RG/home" CLAUDE_PLUGIN_ROOT="$RG/plugin" DEVKIT_READ_MAX_BYTES= DEVKIT_HOOK_PROFILE= DEVKIT_DISABLED_HOOKS=)
+rg_read() {     # rg_read <file_path> [extra tool_input fields] -> Read payload, cwd = the repo fixture
+    printf '{"cwd":"%s","tool_input":{"file_path":"%s"%s}}' "$RG/repo" "$1" "${2:-}"
+}
+rg_bash() {     # rg_bash <command> -> Bash payload, cwd = the repo fixture
+    printf '{"cwd":"%s","tool_input":{"command":"%s"}}' "$RG/repo" "$1"
+}
+rg_says() {     # rg_says <name> <payload> <substring> -> blocked (exit 2) and the output names the substring
+    RG_OUT=$(printf '%s' "$2" | env "${RG_ENV[@]}" bash "$HOOKS/read-guard.sh" 2>/dev/null); RG_RC=$?
+    case "$RG_OUT" in *"$3"*) [ "$RG_RC" = 2 ] && pass=$((pass + 1)) || { echo "FAIL: $1 — exit $RG_RC, want 2"; fail=1; } ;;
+        *) echo "FAIL: $1 — output lacks '$3': $RG_OUT"; fail=1 ;; esac
+}
+
+expect "read-guard: a whole read of a big file is blocked with the targeted route" read-guard.sh "$(rg_read "$RG/repo/big.txt")" 2 "${RG_ENV[@]}"
+rg_says "read-guard: a whole read of a big file is blocked with the targeted route" "$(rg_read "$RG/repo/big.txt")" "40000"
+rg_says "read-guard: a whole read of a big file is blocked with the targeted route" "$(rg_read "$RG/repo/big.txt")" "grep -n"
+rg_says "read-guard: a whole read of a big file is blocked with the targeted route" "$(rg_read "$RG/repo/big.txt")" "offset"
+
+expect "read-guard: a targeted read of the same file passes" read-guard.sh "$(rg_read "$RG/repo/big.txt" ',"offset":100,"limit":50')" 0 "${RG_ENV[@]}"
+expect "read-guard: a targeted read of the same file passes" read-guard.sh "$(rg_read "$RG/repo/big.txt" ',"limit":50')" 0 "${RG_ENV[@]}"
+
+expect "read-guard: the limit is inclusive and overridable" read-guard.sh "$(rg_read "$RG/repo/exact.txt")" 0 "${RG_ENV[@]}"
+expect "read-guard: the limit is inclusive and overridable" read-guard.sh "$(rg_read "$RG/repo/over.txt")" 2 "${RG_ENV[@]}" DEVKIT_READ_MAX_BYTES=100
+expect "read-guard: the limit is inclusive and overridable" read-guard.sh "$(rg_read "$RG/repo/big.txt")" 2 "${RG_ENV[@]}" DEVKIT_READ_MAX_BYTES=abc
+
+expect "read-guard: plan artifacts, PROGRESS.md and devkit guides are never blocked" read-guard.sh "$(rg_read "$RG/repo/docs/plans/x/plan.md")" 0 "${RG_ENV[@]}"
+expect "read-guard: plan artifacts, PROGRESS.md and devkit guides are never blocked" read-guard.sh "$(rg_read "$RG/repo/PROGRESS.md")" 0 "${RG_ENV[@]}"
+expect "read-guard: plan artifacts, PROGRESS.md and devkit guides are never blocked" read-guard.sh "$(rg_read "$RG/home/.claude/references/big.md")" 0 "${RG_ENV[@]}"
+expect "read-guard: plan artifacts, PROGRESS.md and devkit guides are never blocked" read-guard.sh "$(rg_read "$RG/plugin/agents/big.md")" 0 "${RG_ENV[@]}"
+
+expect "read-guard: a lookalike directory is not exempt" read-guard.sh "$(rg_read "$RG/repo/docs/plans-old/x.md")" 2 "${RG_ENV[@]}"
+
+expect "read-guard: a big file under ~/.claude outside the guide dirs is judged" read-guard.sh "$(rg_read "$RG/home/.claude/projects/p/t.jsonl")" 2 "${RG_ENV[@]}"
+expect "read-guard: a big file under ~/.claude outside the guide dirs is judged" read-guard.sh "$(rg_read "$RG/home/.claude/references/x.md")" 0 "${RG_ENV[@]}"
+
+expect "read-guard: relative and home paths resolve before the check" read-guard.sh "$(rg_read "big.txt")" 2 "${RG_ENV[@]}"
+expect "read-guard: relative and home paths resolve before the check" read-guard.sh "$(rg_read "~/big.txt")" 2 "${RG_ENV[@]}"
+expect "read-guard: relative and home paths resolve before the check" read-guard.sh "$(rg_read "docs/plans/x/plan.md")" 0 "${RG_ENV[@]}"
+
+expect "read-guard: cat on a big file is blocked, filtered commands are not" read-guard.sh "$(rg_bash "cat $RG/repo/big.txt")" 2 "${RG_ENV[@]}"
+expect "read-guard: cat on a big file is blocked, filtered commands are not" read-guard.sh "$(rg_bash "cat -n $RG/repo/big.txt")" 2 "${RG_ENV[@]}"
+expect "read-guard: cat on a big file is blocked, filtered commands are not" read-guard.sh "$(rg_bash "less $RG/repo/big.txt")" 2 "${RG_ENV[@]}"
+expect "read-guard: cat on a big file is blocked, filtered commands are not" read-guard.sh "$(rg_bash "cat $RG/repo/small.txt $RG/repo/big.txt")" 2 "${RG_ENV[@]}"
+expect "read-guard: cat on a big file is blocked, filtered commands are not" read-guard.sh "$(rg_bash "cat $RG/repo/big.txt | grep x")" 0 "${RG_ENV[@]}"
+expect "read-guard: cat on a big file is blocked, filtered commands are not" read-guard.sh "$(rg_bash "cat $RG/repo/big.txt > $RG/out")" 0 "${RG_ENV[@]}"
+expect "read-guard: cat on a big file is blocked, filtered commands are not" read-guard.sh "$(rg_bash "cat $RG/repo/big.txt; ls")" 0 "${RG_ENV[@]}"
+expect "read-guard: cat on a big file is blocked, filtered commands are not" read-guard.sh "$(rg_bash "head -n 20 $RG/repo/big.txt")" 0 "${RG_ENV[@]}"
+expect "read-guard: cat on a big file is blocked, filtered commands are not" read-guard.sh "$(rg_bash "sed -n 1,9p $RG/repo/big.txt")" 0 "${RG_ENV[@]}"
+expect "read-guard: cat on a big file is blocked, filtered commands are not" read-guard.sh "$(rg_bash "git status")" 0 "${RG_ENV[@]}"
+
+expect "read-guard: binary, PDF and notebook files pass" read-guard.sh "$(rg_read "$RG/repo/blob")" 0 "${RG_ENV[@]}"
+expect "read-guard: binary, PDF and notebook files pass" read-guard.sh "$(rg_read "$RG/repo/x.pdf")" 0 "${RG_ENV[@]}"
+expect "read-guard: binary, PDF and notebook files pass" read-guard.sh "$(rg_read "$RG/repo/x.ipynb")" 0 "${RG_ENV[@]}"
+
+expect "read-guard: unparsable input, missing file, off profile pass" read-guard.sh 'not json' 0 "${RG_ENV[@]}"
+expect "read-guard: unparsable input, missing file, off profile pass" read-guard.sh "$(rg_read "$RG/repo/nope.txt")" 0 "${RG_ENV[@]}"
+expect "read-guard: unparsable input, missing file, off profile pass" read-guard.sh "$(rg_read "$RG/repo/big.txt")" 0 "${RG_ENV[@]}" DEVKIT_HOOK_PROFILE=off
+expect "read-guard: unparsable input, missing file, off profile pass" read-guard.sh "$(rg_read "$RG/repo/big.txt")" 0 "${RG_ENV[@]}" DEVKIT_DISABLED_HOOKS=pre:read:read-guard
+rm -rf "$RG"
+
 # ── destructive-guard ────────────────────────────────────────────────────────
 expect "force push"        destructive-guard.sh '{"tool_input":{"command":"git push --force origin main"}}' 2
 expect "remote delete"     destructive-guard.sh '{"tool_input":{"command":"git push origin --delete x"}}' 2
@@ -197,13 +278,13 @@ RT="$DG/marker"; dg_test_repo "$RT"; : > "$RT/a.go.devkit-break"
 
 dg_test_fresh dgm1
 expect_out "delivery-gate: leftover break marker warns even with no edits" delivery-gate.sh "$(dg_test_payload dgm1 "$RT")" 0 yes
-dg_check "delivery-gate: leftover break marker warns even with no edits — names the marker" yes "a.go.devkit-break"
+dg_check "delivery-gate: leftover break marker warns even with no edits: names the marker" yes "a.go.devkit-break"
 
 IP="$DG/rows"; dg_test_repo "$IP"
 dg_test_tasks "$IP" "$(dg_test_plan "$(dg_test_row T2 in_progress)")"
 dg_test_fresh dgi1
 expect_out "delivery-gate: in_progress row warns" delivery-gate.sh "$(dg_test_payload dgi1 "$IP")" 0 yes
-dg_check "delivery-gate: in_progress row warns — names [demo] T2" yes "[demo] T2"
+dg_check "delivery-gate: in_progress row warns: names [demo] T2" yes "[demo] T2"
 
 # seven in_progress rows: the Stop output lists five and says how many more
 IPC="$DG/rowcap"; dg_test_repo "$IPC"
@@ -211,7 +292,7 @@ ipc_rows=""; for i in 1 2 3 4 5 6 7; do ipc_rows="${ipc_rows:+$ipc_rows,}$(dg_te
 dg_test_tasks "$IPC" "$(dg_test_plan "$ipc_rows")"
 dg_test_fresh dgipc
 expect_out "delivery-gate: at most 5 in_progress rows listed" delivery-gate.sh "$(dg_test_payload dgipc "$IPC")" 0 yes
-dg_check "delivery-gate: at most 5 in_progress rows listed — says (+2 more)" yes "(+2 more)"
+dg_check "delivery-gate: at most 5 in_progress rows listed: says (+2 more)" yes "(+2 more)"
 ipc_listed=$(printf '%s' "$LAST_OUT" | grep -o '\[demo\] T[0-9]' | wc -l | tr -d ' ')
 if [ "$ipc_listed" = 5 ]; then pass=$((pass + 1)); else echo "FAIL: delivery-gate: at most 5 in_progress rows listed — listed $ipc_listed, want 5"; fail=1; fi
 unset ipc_rows ipc_listed
@@ -235,7 +316,7 @@ expect_out "delivery-gate: malformed tasks.json fails open" delivery-gate.sh "$(
 SUB="$DG/subdir"; dg_test_repo "$SUB"; mkdir -p "$SUB/sub"; : > "$SUB/a.go.devkit-break"
 dg_test_fresh dgsub
 expect_out "delivery-gate: finds markers from a subdirectory cwd" delivery-gate.sh "$(dg_test_payload dgsub "$SUB/sub")" 0 yes
-dg_check "delivery-gate: finds markers from a subdirectory cwd — names the marker" yes "a.go.devkit-break"
+dg_check "delivery-gate: finds markers from a subdirectory cwd: names the marker" yes "a.go.devkit-break"
 
 PR="$DG/prune"; dg_test_repo "$PR"; mkdir -p "$PR/node_modules/pkg"
 : > "$PR/node_modules/pkg/x.devkit-break"; : > "$PR/.git/y.devkit-break"
@@ -246,7 +327,7 @@ CAP="$DG/cap"; dg_test_repo "$CAP"
 for i in 1 2 3 4 5 6 7; do : > "$CAP/m$i.devkit-break"; done
 dg_test_fresh dgcap
 expect_out "delivery-gate: at most 5 marker paths listed" delivery-gate.sh "$(dg_test_payload dgcap "$CAP")" 0 yes
-dg_check "delivery-gate: at most 5 marker paths listed — says (+2 more)" yes "(+2 more)"
+dg_check "delivery-gate: at most 5 marker paths listed: says (+2 more)" yes "(+2 more)"
 listed=$(printf '%s' "$LAST_OUT" | grep -o 'devkit-break' | wc -l | tr -d ' ')
 if [ "$listed" = 5 ]; then pass=$((pass + 1)); else echo "FAIL: delivery-gate: at most 5 marker paths listed — listed $listed, want 5"; fail=1; fi
 
@@ -254,7 +335,7 @@ UNS="$DG/unsafe"; dg_test_repo "$UNS"
 dg_test_tasks "$UNS" "$(dg_test_plan "$(dg_test_row 'T1\nBLOCKED' in_progress)")"
 dg_test_fresh dguns
 expect_out "delivery-gate: unsafe id in tasks.json is not echoed" delivery-gate.sh "$(dg_test_payload dguns "$UNS")" 0 no
-dg_check "delivery-gate: unsafe id in tasks.json is not echoed — no BLOCKED line" no "BLOCKED"
+dg_check "delivery-gate: unsafe id in tasks.json is not echoed: no BLOCKED line" no "BLOCKED"
 
 BIG="$DG/big"; dg_test_repo "$BIG"
 # valid JSON by construction (json.dumps), 70,000-byte evidence, one in_progress row
@@ -726,6 +807,42 @@ ok = (carried == ["E%02d" % n for n in range(20, 5, -1)]
       and "E05-lesson" not in out and "E01-lesson" not in out)
 sys.exit(0 if ok else 1)' "$d/out"
 bs_check "bootstrap: carried Lessons capped at 15 newest" $?
+
+# empty Lessons values are not carried (they cost tokens every session start); a real lesson beside them is
+d=$(bs_dir emptylesson)
+python3 -I -c '
+import sys
+out = []
+for i, lesson in enumerate(["none", "None new.", "n/a", "E04-lesson"], 1):
+    out.append("## [E%02d] entry %d\n- Lessons: %s\n" % (i, i, lesson))
+for i in range(5, 61):
+    out.append("## [E%02d] entry %d\n" % (i, i) + "x" * 280 + "\n")
+sys.stdout.write("".join(out))' > "$d/PROGRESS.md"
+bs_run "$d" startup
+python3 -I -c '
+import sys
+out = open(sys.argv[1], encoding="utf-8").read()
+carry = out.split("(Lessons carried from omitted entries, newest first:)", 1)
+lines = [l for l in carry[1].splitlines() if l.startswith("- Lessons:")] if len(carry) == 2 else []
+ok = (len(out) <= 9500 and "older PROGRESS.md entries omitted" in out and lines == ["- Lessons: E04-lesson"])
+sys.exit(0 if ok else 1)' "$d/out"
+bs_check "bootstrap: an empty lesson is not carried" $?
+
+# a Lessons value that only starts with "none" is a real lesson and is carried whole
+d=$(bs_dir nonepfx)
+python3 -I -c '
+import sys
+out = ["## [E01] entry 1\n- Lessons: none of the fixtures reset TMPDIR — reset per part\n"]
+for i in range(2, 61):
+    out.append("## [E%02d] entry %d\n" % (i, i) + "x" * 280 + "\n")
+sys.stdout.write("".join(out))' > "$d/PROGRESS.md"
+bs_run "$d" startup
+python3 -I -c '
+import sys
+out = open(sys.argv[1], encoding="utf-8").read()
+ok = ("- Lessons: none of the fixtures reset TMPDIR — reset per part" in out and len(out) <= 9500)
+sys.exit(0 if ok else 1)' "$d/out"
+bs_check "bootstrap: a lesson that only starts with none is still carried" $?
 
 # status block and Lessons stay within 9500: five unfinished plans, large PROGRESS with lessons, a snapshot
 d=$(bs_dir budget)

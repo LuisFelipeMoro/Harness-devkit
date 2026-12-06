@@ -24,43 +24,30 @@ React, Flutter and Kotlin from its list. Cite this file; do not copy the numbers
 
 | Gate | Value |
 |---|---|
-| Verdict weighting | Review 35% · Stress 35% · QA 30% |
 | `/validate-code` weighting (`verdict.sh --no-review`) | Stress 35% · QA 30%, renormalised over 65% — the review is `/review-code`'s own gate (≥ 8.0, no CRITICAL) |
 | `/validate-code` light depth (`verdict.sh --no-review --no-stress`) | QA 30%, renormalised over 30% — stress not dispatched (classify-diff `light`); no stress score accepted, so no Stress floor |
 | PRODUCTION READY | all hard gates PASS · overall ≥ 8.0 · 0 CRITICAL |
 | READY WITH CONDITIONS | all hard gates PASS · 6.5–7.9, or ≥ 8.0 with ≤ 1 non-security CRITICAL |
 | NOT READY | any hard gate FAIL · overall < 6.5 · any unmitigated CRITICAL security issue |
-| Per-lens floor | Reviewer ≥ 7/10 · Stress ≥ 7/10 |
+| Per-lens floor | Stress ≥ 7/10 (`verdict.sh --no-review --stress`) |
 | Reviewer BLOCK | caps overall at 5.0 |
 | Tautological test | MAJOR — caps QA score at 4 |
-| Review/Stress score gap | > 3 → WARNING note, verdict unchanged |
 | Score loop | overall < 8.0 → fix round · 3 fix rounds after the first score · then the human (procedure: `quality-gate-reference.md` § Score Loop) |
 
 ## Roster
 
-Optional `--roster` mode of `scripts/verify/verdict.sh` (`--roster R --classify-exit N`). It applies these lenses and floors on top of
-the Scores table above, which still governs `standard`/`full`/the roster-absent default path.
+`scripts/verify/verdict.sh` takes one of three modes, and a call without one is usage (exit 2). `/validate-code` is
+the only skill that runs it, one mode per depth. Each mode applies the lenses and floors below on top of the Scores table above.
 
-**What v3 skills actually call.** `/validate-code` is the only skill that runs `verdict.sh`, in exactly
-three modes: `--roster cosmetic --classify-exit N` (cosmetic depth), `--no-review --no-stress --qa Q` (light),
-and `--no-review --stress S --qa Q` (standard/full) — the last two are in the Scores table. The roster-absent
-default and the `light`/`standard`/`full` rosters below are **legacy modes of `verdict.sh --roster`, kept for
-compatibility** with 2.x callers and still covered by tests; no v3 skill invokes them. Their "Review" lens and
-the `[folded]` label are 2.x concepts (the Reviewer agent once scored Stress as a folded lens) — in v3 the
-review is `/review-code`'s own gate.
-
-| Roster | Lenses required | Score | Floors | Extra hard gates |
+| Mode (depth) | Lenses required | Score | Floors | Extra hard gates |
 |---|---|---|---|---|
-| (absent, legacy) | Review · Stress · QA | 35/35/30 (legacy) | Review ≥ 7 · Stress ≥ 7 | — |
-| `cosmetic` | none — any score flag given = exit 2 | n/a — gates only | — | `--hard-gate-fail`, `--critical-security > 0`, or `--classify-exit ≠ 0` → NOT READY |
-| `light` (legacy) | Review · Stress; `--qa` given = exit 2 | (R·0.35 + S·0.35) / 0.70 | Review ≥ 7 · Stress ≥ 7 | the caller passes any non-zero spec-coverage/falsification/tautology-scan result as `--hard-gate-fail` |
-| `standard` (legacy) | Review · Stress · QA — legacy: Stress was the 2.x Reviewer's folded lens | 35/35/30 | Review ≥ 7 · Stress ≥ 7 | — |
-| `full` (legacy) | Review · Stress · QA — Stress is a dispatched agent | 35/35/30 | Review ≥ 7 · Stress ≥ 7 | — |
+| `--no-review --stress S --qa Q` (standard, full) | Stress · QA | Stress 35 · QA 30, renormalised over 65 | Stress ≥ 7 | — |
+| `--no-review --no-stress --qa Q` (light) | QA | QA alone, renormalised over 30 | — | — |
+| `--roster cosmetic --classify-exit N` (cosmetic) | none — any score flag given = exit 2 | n/a — gates only | — | `--hard-gate-fail`, `--critical-security > 0`, or `--classify-exit ≠ 0` → NOT READY |
 
-`--classify-exit` is mandatory whenever `--roster` is given; a non-zero value is always NOT READY
+`--classify-exit` is mandatory with `--roster`; a non-zero value is always NOT READY
 (`roster not verified (classify-diff exit N)`) regardless of score — an escalation the caller
-has not resolved must never ship. `standard` never changes the outcome a legacy run would give for
-the same three scores; only the Stress label differs (`[folded]` vs `[dispatched]`).
+has not resolved must never ship.
 
 ## Limits
 
@@ -76,9 +63,11 @@ the same three scores; only the Stress label differs (`[folded]` vs `[dispatched
 | Task size (one Tasks row) | ~200 lines of production code |
 | Graceful shutdown drain | ≤ 30s |
 | Gate timeout | 900 s (`DEVKIT_GATE_TIMEOUT`, positive integer; unset or invalid → 900) — `checkpoint-m.sh --gates` and `break-run.sh` kill the command and exit 2 |
+| Verify parts in parallel | 4 (`DEVKIT_VERIFY_JOBS`, positive integer; `1` = one part at a time, output streamed; anything else → exit 2, before any part runs) — `.github/scripts/test-verify.sh`; output is printed per part, in part order |
 | Push stdin bound | 10 s per line (`DEVKIT_PUSH_STDIN_TIMEOUT`, positive integer) — `git-hooks/pre-push` reading git's ref lines; no line → base-resolution fallback |
 | Background run stall | 10 minutes with no change to its output file — kill, say so, re-run with stdin closed (`</dev/null`) |
 | Auto-compact window (flat install) | 300000 — Claude Code `autoCompactWindow`, code.claude.com/docs/en/model-config#set-the-auto-compact-window · written by `scripts/wire-claude-settings.py` only when absent |
+| Read guard limit | 32768 bytes (≈ 9k tokens at 3.6 chars/token) — `DEVKIT_READ_MAX_BYTES`, inclusive; non-numeric → default — a Read with neither `offset` nor `limit`, or a Bash `cat`/`less`/`more`, of a larger text file is blocked · best-effort nudge: the Bash judge recognises only a bare `cat`/`less`/`more` with no pipe, redirect, `;` or `$(`, other readers pass · sensor: `hooks/read-guard.sh` |
 
 ## Guide budgets
 
@@ -86,7 +75,7 @@ Token budget per guide file, checked against that file's own size (chars / 3.6) 
 
 | Guide | Budget (tokens) |
 |---|---:|
-| coding-pipeline/CLAUDE.md | 7300 |
+| coding-pipeline/CLAUDE.md | 6100 |
 | coding-pipeline/agents/bug-investigator.md | 3900 |
 | coding-pipeline/agents/coder-backend.md | 1700 |
 | coding-pipeline/agents/coder-frontend.md | 2500 |

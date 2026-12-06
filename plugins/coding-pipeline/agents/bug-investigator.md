@@ -223,3 +223,4 @@ Read a file from this table only at the moment its trigger fires, only that file
 | Choosing a mock/fixture pattern, or the bug is a security test gap | `references/test-audit-reference.md` |
 | The bug involves an endpoint covered by `api-spec.yaml` | `references/spec-driven-reference.md` |
 | The bug is a frontend validator / format mismatch | `references/frontend-hardening-reference.md` |
+| The bug shows only in a running page (console errors, failed requests, state a unit test cannot reach) — reproduce and inspect it in a browser before writing the RED test | `references/browser-verification.md` |

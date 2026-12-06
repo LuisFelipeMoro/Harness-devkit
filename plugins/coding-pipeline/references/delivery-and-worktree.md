@@ -51,7 +51,8 @@ git worktree list | grep -q "${SLUG}-${ROW}" && echo "resuming existing worktree
 
 Add `.worktrees/` to `.gitignore` if absent. Never commit the worktree directory itself. The coder
 receives the worktree path as its working directory plus the plan path and Task ID; it runs its gates
-inside that tree.
+inside that tree. A worktree agent may start from the default branch, so its first instruction is
+`git merge --ff-only <branch HEAD>`, and its report confirms the sha.
 
 `api-spec.yaml` stays at the project root. It is the application's shared, cumulative API contract that tooling
 (Spectral config, CI, codegen) expects at a fixed path; each worktree has its own checkout of it, and rows that touch
