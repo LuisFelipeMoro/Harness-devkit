@@ -318,9 +318,20 @@ ds_status() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["s
 
 ds_new sec-approved feat/x
 ds_go --plan docs/plans/alpha/plan.md
+approved_out="$DS_OUT $(ds_facts) last=$(ds_last)"
 [ "$DS_RC" = 0 ] && [ "$(ds_calls)" = 4 ] && [ "$(ds_last)" = security:ok ] \
     && [ "$(ds_status)" = awaiting_push ] && case "$DS_OUT" in *"--resume-from pr --confirm-push"*) true ;; *) false ;; esac; rc=$?
-check "drive: security stage advances only on SECURITY_VERDICT: APPROVED" 0 "$rc" "$DS_OUT $(ds_facts) last=$(ds_last)" "calls=4 stages=code,validate,review,security resume=0 grant=ok answers=ok state=awaiting_push recs=4 last=security:ok"
+# The same row also covers a verdict other than APPROVED: REJECTED must stop the run at
+# security, with no pr hand-off in its output.
+ds_new sec-rejected feat/x; ds_fix "$DS_FIX" security "Audited alpha.
+SECURITY_VERDICT: REJECTED"
+ds_go --plan docs/plans/alpha/plan.md
+rejected_out="$DS_OUT $(ds_facts) last=$(ds_last)"
+[ "$DS_RC" = 1 ] && [ "$(ds_calls)" = 4 ] && [ "$(ds_last)" = security:ok ] \
+    && [ "$(ds_stop)" = "security verdict REJECTED" ] \
+    && case "$DS_OUT" in *"--resume-from pr"*) false ;; *) true ;; esac; rej=$?
+[ "$rc" = 0 ] && [ "$rej" = 0 ]; rc=$?
+check "drive: security stage advances only on SECURITY_VERDICT: APPROVED" 0 "$rc" "approved: $approved_out rejected: $rejected_out" "calls=4 stages=code,validate,review,security resume=0 grant=ok answers=ok state=awaiting_push recs=4 last=security:ok"
 
 ds_new sec-conditions feat/x; ds_fix "$DS_FIX" security "Audited alpha.
 SECURITY_VERDICT: APPROVED WITH CONDITIONS"

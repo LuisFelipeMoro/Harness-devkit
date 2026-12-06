@@ -65,8 +65,23 @@ grep -qF 'parts: a b' "$RV_ERR" || got=99
 check "verify runner: an unknown part name is refused" 2 "$got"
 
 # ── part name with a path refused ──
-rv_run "$rd" 1 ../a
-check "verify runner: a part name with a path is refused" 2 "$RV_RC"
+# Part names are basenames, so the allowlist refuses every name with a '/' on its own. Only the
+# name regex stands between a name and the parts dir for a name the allowlist accepts, so the
+# fixture holds x.y.sh (name x.y: in the allowlist, refused by the regex). A run that reaches it
+# would write MARK. sub/x.sh sits at the path a path-shaped name would reach; it must never run.
+rd=$(rv_fixture pathname)
+MARK="$W/rv-pathname-mark"
+mkdir -p "$rd/sub"
+printf ': > "%s"\ncheck "x: would run" 0 0\n' "$MARK" > "$rd/x.y.sh"
+printf ': > "%s"\ncheck "sub: would run" 0 0\n' "$MARK" > "$rd/sub/x.sh"
+got=2
+for arg in ../a sub/x x.y; do
+    rm -f "$MARK"
+    rv_run "$rd" 1 "$arg"
+    if [ -e "$MARK" ]; then got=99
+    elif [ "$RV_RC" != 2 ] && [ "$got" = 2 ]; then got=$RV_RC; fi
+done
+check "verify runner: a part name with a path is refused" 2 "$got"
 
 # ── full run below the floor fails ──
 rd=$(rv_fixture floor)
@@ -112,14 +127,15 @@ check "verify runner: each part gets its own TMPDIR" 0 "$RV_RC" \
     "$(tail -n 1 "$RV_OUT")" "verify tests: 2 passed, exit=0"
 
 # ── a part's FAIL line is printed before the part ends ──
-# slow.sh fails a check, then waits (≤ 20 s) for DEVKIT_TEST_GO. This test polls the
-# runner's streamed output for the FAIL line while the part is still waiting, then
-# releases the part. No fixed sleep: the poll ends as soon as the line appears.
+# slow.sh fails a check, then waits (≤ 60 s) for DEVKIT_TEST_GO. The test polls the runner's
+# streamed output for the FAIL line for at most 10 s, far less than the part waits, so a runner
+# that holds output until the part ends cannot pass by timing: the poll only ends early on the
+# line. GO is created only after the line was seen while the part was still waiting.
 rd=$(rv_fixture streaming)
 cat > "$rd/slow.sh" <<'EOF'
 check "slow: fails early" 0 1
 i=0
-while [ ! -e "$DEVKIT_TEST_GO" ] && [ "$i" -lt 200 ]; do sleep 0.1; i=$((i + 1)); done
+while [ ! -e "$DEVKIT_TEST_GO" ] && [ "$i" -lt 600 ]; do sleep 0.1; i=$((i + 1)); done
 EOF
 SO="$W/stream.out"
 GO="$W/go-file"
@@ -129,7 +145,7 @@ DEVKIT_VERIFY_JOBS=1 DEVKIT_TEST_GO="$GO" DEVKIT_VERIFY_PARTS_DIR="$rd" DEVKIT_V
 RP=$!
 seen=0
 i=0
-while [ "$i" -lt 200 ]; do
+while [ "$i" -lt 100 ]; do
     if grep -qF 'FAIL: slow: fails early' "$SO" 2>/dev/null; then seen=1; break; fi
     sleep 0.1; i=$((i + 1))
 done
@@ -143,10 +159,11 @@ check "verify runner: a part's FAIL line is printed before the part ends" 0 "$go
 
 # ── a part that dies without its summary line fails the run ──
 rd=$(rv_fixture dies)
+printf 'check "ok: passes" 0 0\n' > "$rd/a.sh"
 printf 'exit 3\n' > "$rd/die.sh"
 rv_run "$rd" 1
 got=$RV_RC
-grep -qF 'ended without a summary line' "$RV_OUT" || got=99
+grep -qF 'FAIL: part die ended without a summary line' "$RV_OUT" || got=99
 check "verify runner: a part that dies without its summary line fails the run" 1 "$got"
 
 # ── parts run concurrently and print in order ──
