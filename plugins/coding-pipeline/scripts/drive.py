@@ -712,16 +712,21 @@ def _verdict_lines(state: RunState) -> list[str] | None:
     return lines
 
 
-def _pr_stage(opts: Options, ctx: Context, state: RunState, state_path: str, git: GitFn, gh: GhFn) -> int:
-    """Push the audited branch and open a draft PR. Runs only after --confirm-push (ADR-4, SEC-2).
+@dataclass(frozen=True)
+class _PrInputs:
+    """What the pr stage checks before it pushes: the audited sha, the receipt verdicts and the PR title."""
 
-    Order: gh must be on PATH first, so a push never happens with no way to open its PR; the pushed HEAD
-    must be the one the security stage approved; the push sends that audited commit by sha (never force, never the branch tip); then
-    an existing PR for the branch is reported, and only a missing one is created with the receipt as body.
+    audited_sha: str
+    verdicts: list[str]
+    title: str
+
+
+def _pr_preflight(opts: Options, ctx: Context, state: RunState, state_path: str, head: str) -> _PrInputs | int:
+    """The checks before any push. Returns the inputs, or the exit code of the stop it recorded.
+
+    Order: gh must be on PATH first, so a push never happens with no way to open its PR; the HEAD must be
+    the one the security stage approved; the receipt's verdict lines and the plan title must be readable.
     """
-    head = _head(ctx.root, git)
-    if head is None:
-        return _stop(state, state_path, "cannot read HEAD before the pr stage")
     if shutil.which("gh") is None:
         return _pr_stop(state, state_path, head, "gh CLI not found on PATH; install gh, then rerun with --resume-from pr --confirm-push")
     audited = _last_record(state.stages, "security")
@@ -735,16 +740,25 @@ def _pr_stage(opts: Options, ctx: Context, state: RunState, state_path: str, git
             plan_text = fh.read()
     except OSError as exc:
         return _pr_stop(state, state_path, head, f"cannot read the plan for the PR title: {type(exc).__name__}")
-    title = pr_title(ctx.slug, plan_text)
+    return _PrInputs(audited_sha=audited.head, verdicts=verdicts, title=pr_title(ctx.slug, plan_text))
 
-    # The audited sha, not the branch name: a commit that lands after the HEAD check above must not reach the remote.
-    rc, out, err = git(["push", "origin", f"{audited.head}:refs/heads/{ctx.branch}"], ctx.root)
+
+def _push_audited(ctx: Context, state: RunState, state_path: str, git: GitFn, head: str, audited_sha: str) -> int | None:
+    """Push the audited commit and set the upstream. None on success; the stop's exit code when the push fails.
+
+    The audited sha, not the branch name: a commit that lands after the HEAD check above must not reach the remote.
+    """
+    rc, out, err = git(["push", "origin", f"{audited_sha}:refs/heads/{ctx.branch}"], ctx.root)
     if rc != 0:
         return _pr_stop(state, state_path, head, f"git push failed: {_tail(err or out) or 'no output'}")
     rc, out, err = git(["branch", "--set-upstream-to", f"origin/{ctx.branch}"], ctx.root)
     if rc != 0:
         print(f"drive: warning: could not set upstream for {ctx.branch}: {_tail(err or out) or 'no output'}", file=sys.stderr)
+    return None
 
+
+def _open_pr(opts: Options, ctx: Context, state: RunState, state_path: str, gh: GhFn, head: str, inputs: _PrInputs) -> int:
+    """Report the PR already open for the branch, or create a draft with the receipt as its body (only when none exists)."""
     rc, url_out, err = gh(["pr", "view", ctx.branch, "--json", "url", "-q", ".url"], ctx.root)
     url = url_out.strip()
     if rc == 0:
@@ -758,11 +772,11 @@ def _pr_stage(opts: Options, ctx: Context, state: RunState, state_path: str, git
     plan_rel = os.path.relpath(os.path.realpath(opts.plan), ctx.root)
     body_path = os.path.join(ctx.plan_dir, PR_BODY)
     try:
-        _write_text(body_path, receipt_text(head, verdicts, plan_rel))
+        _write_text(body_path, receipt_text(head, inputs.verdicts, plan_rel))
     except OSError as exc:
         return _pr_stop(state, state_path, head, f"cannot write the receipt: {exc.strerror or type(exc).__name__}")
     rc, created_out, err = gh(
-        ["pr", "create", "--draft", "--head", ctx.branch, "--title", title, "--body-file", body_path], ctx.root
+        ["pr", "create", "--draft", "--head", ctx.branch, "--title", inputs.title, "--body-file", body_path], ctx.root
     )
     created_lines = created_out.strip().splitlines()
     created = created_lines[-1].strip() if created_lines else ""
@@ -770,6 +784,24 @@ def _pr_stage(opts: Options, ctx: Context, state: RunState, state_path: str, git
         return _pr_stop(state, state_path, head, f"gh pr create failed: {_tail(err or created_out) or 'no output'}")
     print(f"drive: draft PR opened for {ctx.branch}: {created}")
     return _pr_done(state, state_path, head)
+
+
+def _pr_stage(opts: Options, ctx: Context, state: RunState, state_path: str, git: GitFn, gh: GhFn) -> int:
+    """Push the audited branch and open a draft PR. Runs only after --confirm-push (ADR-4, SEC-2).
+
+    The stage is three steps, each with its own stop: preflight (gh, audited HEAD, receipt inputs), push
+    of the audited sha (never force, never the branch tip), then open the PR unless one already exists.
+    """
+    head = _head(ctx.root, git)
+    if head is None:
+        return _stop(state, state_path, "cannot read HEAD before the pr stage")
+    inputs = _pr_preflight(opts, ctx, state, state_path, head)
+    if isinstance(inputs, int):
+        return inputs
+    pushed = _push_audited(ctx, state, state_path, git, head, inputs.audited_sha)
+    if pushed is not None:
+        return pushed
+    return _open_pr(opts, ctx, state, state_path, gh, head, inputs)
 
 
 def acquire_run_lock(ctx: Context) -> int:
