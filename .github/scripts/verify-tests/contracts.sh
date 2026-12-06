@@ -112,11 +112,28 @@ test_code_loop_final_proof_language() {  # step 2 passes each row's Language, la
         grep -qF -- 'one dispatch per `Language`' <<<"$fp" &&
         grep -qF -- '`wiring:` line' <<<"$fp" &&
         grep -qF -- 'NOT FALSIFIED' <<<"$fp" &&
-        grep -qF -- 'a `NOT FALSIFIED` line from step 2' <<<"$fp" &&
+        grep -qF -- 'a `NOT FALSIFIED` line from step 1' <<<"$fp" &&
         ! grep -qF -- 'Wiring check:' <<<"$fp"
 }
 test_code_loop_final_proof_language; rc=$?
 check "code-loop: Final proof names each row's Language and reports unfalsified rows" 0 "$rc"
+
+# ── fast Final proof (T16, AC19): gates once, falsification per part in parallel ──
+# The gate run is the single closing checkpoint; no numbered Gates step precedes falsification.
+# Each pin is a plain phrase, so a rewrite that drops one fails by name.
+test_final_proof_fast() {
+    local rc=0
+    [ "$(grep -c -F -- 'single gate run' "$CL")" -ge 1 ] || rc=1
+    [ "$(grep -c -F -- 'up to 3 at once' "$CL")" -ge 1 ] || rc=1
+    [ "$(grep -c -F -- 'own worktree' "$CL")" -ge 1 ] || rc=1
+    [ "$(grep -c -F -- 'narrowest selector' "$CL")" -ge 1 ] || rc=1
+    [ "$(grep -c -F -- 'merge --ff-only' "$CL")" -ge 1 ] || rc=1
+    [ "$(grep -c -E '^1\. \*\*Gates\*\*' "$CL")" -eq 0 ] || rc=1
+    [ "$(grep -c -F -- 'commit each row locally' "$CS")" -ge 1 ] || rc=1
+    return "$rc"
+}
+test_final_proof_fast; rc=$?
+check "wiring: Final proof runs the gates once and falsifies per part in parallel" 0 "$rc"
 
 test_coder_final_proof_timing() {  # the core and both overlays put Phase 3 in FINAL-PROOF; a row dispatch skips it
     local f
