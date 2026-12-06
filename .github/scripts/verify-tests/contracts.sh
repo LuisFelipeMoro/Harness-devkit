@@ -950,8 +950,8 @@ check "context-budget-doc: plugin users told how to set the window" 0 "$bad"
 # validate-wiring.py enforces both halves: a pipeline skill carrying the manual-only flag fails,
 # and any other skill lacking it fails. Each altered case runs on a scratch copy of the tree;
 # the real tree is only read.
-wiring_copy() {  # wiring_copy <dir> — the whole tree minus git, worktrees and plan artifacts
-    mkdir -p "$1" && tar -C "$ROOT" --exclude=./.git --exclude=./.worktrees --exclude=./docs -cf - . | tar -C "$1" -xf -
+wiring_copy() {  # wiring_copy <dir> — the whole tree minus git, local worktrees (incl. Claude Code agent worktrees) and plan artifacts
+    mkdir -p "$1" && tar -C "$ROOT" --exclude=./.git --exclude=./.worktrees --exclude=./.claude/worktrees --exclude=./docs -cf - . | tar -C "$1" -xf -
 }
 out=$(python3 "$ROOT/.github/scripts/validate-wiring.py" </dev/null 2>&1); rc=$?
 check "wiring: pipeline skills are model-invocable" 0 "$rc" "$out" "wiring OK"
@@ -1348,3 +1348,12 @@ wa="$W/wiring-autopilot-confirm-lost"; wiring_copy "$wa"
 sed 's/--confirm-push/--push-now/g' "$wa/plugins/coding-pipeline/references/headless-runs.md" > "$wa/hr.tmp" && mv "$wa/hr.tmp" "$wa/plugins/coding-pipeline/references/headless-runs.md"
 out=$(python3 "$wa/.github/scripts/validate-wiring.py" </dev/null 2>&1); rc=$?
 check "wiring: autopilot is documented end to end — dropping --confirm-push from headless-runs fails" 1 "$rc" "$out" "must contain '--confirm-push'"
+
+# ── wiring_copy skips local agent worktrees ──
+# A scratch copy that drags .claude/worktrees along costs seconds per copy once agents have run;
+# the copies only need the shipped tree.
+wcx="$W/wcx-src"; mkdir -p "$wcx"
+( cd "$wcx" && mkdir -p .claude/worktrees/agent-x .worktrees/old plugins && : > .claude/settings.json && : > .claude/worktrees/agent-x/big && : > plugins/keep )
+wcx_out="$W/wcx-out"; ( ROOT="$wcx"; wiring_copy "$wcx_out" )
+check "verify parts: scratch copies skip local agent worktrees" "keep=1 settings=1 agent=0 old=0" \
+  "keep=$([ -f "$wcx_out/plugins/keep" ] && echo 1 || echo 0) settings=$([ -f "$wcx_out/.claude/settings.json" ] && echo 1 || echo 0) agent=$([ -e "$wcx_out/.claude/worktrees" ] && echo 1 || echo 0) old=$([ -e "$wcx_out/.worktrees" ] && echo 1 || echo 0)"
