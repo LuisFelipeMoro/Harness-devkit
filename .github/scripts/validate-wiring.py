@@ -358,8 +358,16 @@ CONTRACT = [
     ("plugins/coding-pipeline/agents/coder-frontend.md", ["browser-verification.md"], []),
     ("plugins/coding-pipeline/agents/bug-investigator.md", ["browser-verification.md"], []),
     ("plugins/engineering/skills/performance-profiling/SKILL.md", ["browser-verification.md"], []),
-    ("plugins/engineering/skills/security-review/references/go-live-checklist.md",
+    ("plugins/engineering/skills/security-audit/references/go-live-checklist.md",
      ["browser-verification.md"], []),
+
+    # the renamed skill is pointed to by its new name; the plan template speaks OWASP Top 10:2025
+    ("plugins/coding-pipeline/CLAUDE.md", ["/security-audit"], []),
+    ("README.md", ["/security-audit"], []),
+    ("plugins/devtools/skills/devkit-help/SKILL.md", ["/security-audit"], []),
+    ("plugins/pr-workflow/skills/review-code/SKILL.md", ["/security-audit"], []),
+    ("plugins/coding-pipeline/references/plan-template.md",
+     ["A03 | Software Supply Chain Failures", "A10 | Mishandling of Exceptional Conditions"], []),
 
     ("CHANGELOG.md",
      ["## [3.0.0]", "## [2.8.0]", "**JetBrains/go-modern-guidelines** (Apache-2.0)",

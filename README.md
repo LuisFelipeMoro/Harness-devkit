@@ -144,7 +144,7 @@ Invoke by name. At a `Next:` step Claude asks whether to run the next pipeline s
 | `/bugfix` | Something is broken: `bug-investigator` builds a loop that goes red on the bug, ranks hypotheses, confirms the root cause and writes a RED test; `coder` makes the minimal fix. |
 | `/map [area]` | You need to know an area before changing it: read-only map with blast radius, reusable symbols, prior art, conventions, each cited `file:line`. |
 | `/deps` | Dependencies need an audit or upgrade: batches, majors separate, gates after each batch. |
-| `/security-review` | You want an OWASP Web and LLM Top 10 audit with severity-tagged findings. |
+| `/security-audit` | You want an OWASP Web and LLM Top 10 audit with severity-tagged findings. |
 | `/database-migration` | You need a schema change: additive, reversible, with a falsified test. |
 | `/observability` | You are adding logs, metrics or tracing, with a falsified contract test. |
 | `/performance-profiling` | Something is slow: trace-first latency and pprof investigation. |
@@ -446,7 +446,7 @@ The repo holds four plugins:
 ```
 plugins/
 ├── coding-pipeline/   # planning, code, validate, bugfix, map; agents, hooks, references
-├── engineering/       # deps, security-review, database-migration, observability,
+├── engineering/       # deps, security-audit, database-migration, observability,
 │                      #   performance-profiling, release-management
 ├── pr-workflow/       # review-code, pr, pr-fix
 └── devtools/          # improve-codebase-architecture, business/technical analysis,

@@ -353,6 +353,14 @@ D="$H/.claude/devkit/scripts"
 check "installs_drive_scripts" "install exited $rc, or drive.py is not executable / headless.py is missing under ~/.claude/devkit/scripts" $?
 rm -rf "$H" "$WORK"
 
+# install: ships the security-audit skill — the renamed skill must reach a flat install under its new name
+H="$(newhome)"; WORK="$(newhome)"
+( cd "$WORK" && HOME="$H" bash "$PLUGIN/scripts/install-global.sh" ) >/dev/null 2>&1
+rc=$?
+[ "$rc" = 0 ] && grep -q '^name: security-audit$' "$H/.claude/skills/security-audit/SKILL.md" 2>/dev/null
+check "install: ships the security-audit skill" "install exited $rc, or ~/.claude/skills/security-audit/SKILL.md lacks name: security-audit" $?
+rm -rf "$H" "$WORK"
+
 # ships symbol index, not bench — /map runs symbol-index.py on flat installs, so it ships executable;
 # bench.py and bench/ are a maintainer tool for a devkit checkout and must never reach a flat install.
 H="$(newhome)"; WORK="$(newhome)"

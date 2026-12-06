@@ -201,7 +201,7 @@ Use `TaskCreate` to track tasks with >1 step. Mark `in_progress` when starting, 
 
 ## AI/GenAI Workloads
 - **Inference serving**: Prefer [NVIDIA NIM](https://developer.nvidia.com/nim) for production LLM microservice deployment
-- **OWASP LLM Top 10** applies as hard gates (see `/security-review` skill)
+- **OWASP LLM Top 10** applies as hard gates (see `/security-audit` skill)
 - Use context7 to verify any NVIDIA/HuggingFace/LangChain/OpenAI SDK API shapes before implementing
 
-Full OWASP LLM Top 10 2025 checklist enforced by `/security-review` skill — invoke it for any AI/GenAI feature.
+Full OWASP LLM Top 10 2025 checklist enforced by `/security-audit` skill — invoke it for any AI/GenAI feature.

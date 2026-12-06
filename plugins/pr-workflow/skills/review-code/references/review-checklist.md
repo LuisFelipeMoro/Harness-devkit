@@ -8,18 +8,18 @@ baseline in `coding-pipeline/references/code-smells.md`) or **Spec** (CD1/CD3/CD
 finding that quotes an AC, Test Case row or request sentence). The split is defined in
 `coding-pipeline/agents/reviewer.md` § Two axes.
 
-## Security (OWASP Web Top 10)
+## Security (OWASP Top 10:2025)
 
-**Coverage note**: This review checks A01, A02, A03, A05, A07, A09. Missing: A04 (Insecure Design), A06 (Vulnerable Components), A08 (Software Integrity), A10 (SSRF). For a full 10-point audit run `/security-review`.
+**Coverage note**: This review checks A01, A02, A04, A05, A07, A09 (SSRF is part of A01). Missing: A03 (Software Supply Chain Failures), A06 (Insecure Design), A08 (Software or Data Integrity Failures), A10 (Mishandling of Exceptional Conditions). For a full 10-point audit run `/security-audit`.
 
 | Check | Look for |
 |-------|---------|
-| A01 Broken Access Control | missing authz checks, IDOR, path traversal |
-| A02 Crypto Failures | hardcoded secrets, weak algorithms, HTTP not HTTPS |
-| A03 Injection | SQL concat, shell exec with user data, eval() |
-| A05 Security Misconfiguration | debug flags in prod, permissive CORS, missing security headers |
-| A07 Auth Failures | insecure token storage, no rate limiting on auth endpoints |
-| A09 Logging Failures | PII/secrets in logs, missing request_id/trace_id |
+| A01 Broken Access Control | missing authz checks, IDOR, path traversal, SSRF |
+| A02 Security Misconfiguration | debug flags in prod, permissive CORS, missing security headers |
+| A04 Cryptographic Failures | hardcoded secrets, weak algorithms, HTTP not HTTPS |
+| A05 Injection | SQL concat, shell exec with user data, eval() |
+| A07 Authentication Failures | insecure token storage, no rate limiting on auth endpoints |
+| A09 Security Logging and Alerting Failures | PII/secrets in logs, missing request_id/trace_id |
 
 ## Go Standards (if .go files changed)
 

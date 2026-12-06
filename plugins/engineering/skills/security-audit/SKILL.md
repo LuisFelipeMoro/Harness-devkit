@@ -1,6 +1,6 @@
 ---
-name: security-review
-description: 'Audit code, a diff or a whole service for production readiness: risk map, scanner sensors (secrets, SAST, SCA, IaC, CI), OWASP Top 10:2025, API Top 10 and LLM Top 10 checks, and a verdict with severity-tagged, file:line findings. Usage: /security-review [target] [--go-live], e.g. "/security-review src/auth".'
+name: security-audit
+description: 'Audit code, a diff or a whole service for production readiness: risk map, scanner sensors (secrets, SAST, SCA, IaC, CI), OWASP Top 10:2025, API Top 10 and LLM Top 10 checks, and a verdict with severity-tagged, file:line findings. Usage: /security-audit [target] [--go-live], e.g. "/security-audit src/auth".'
 disable-model-invocation: true
 ---
 

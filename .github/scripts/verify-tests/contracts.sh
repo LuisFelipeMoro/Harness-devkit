@@ -1328,3 +1328,18 @@ wa="$W/wiring-browser-unloaded"; wiring_copy "$wa"
 sed 's/browser-verification\.md/browser-check.md/g' "$wa/plugins/coding-pipeline/agents/bug-investigator.md" > "$wa/bi.tmp" && mv "$wa/bi.tmp" "$wa/plugins/coding-pipeline/agents/bug-investigator.md"
 out=$(python3 "$wa/.github/scripts/validate-wiring.py" </dev/null 2>&1); rc=$?
 check "wiring: browser verification is reachable and safe by default — an unloaded reference fails" 1 "$rc" "$out" "must contain 'browser-verification.md'"
+
+# ── security-audit rename and OWASP Top 10:2025 IDs (T9, AC10): wiring checks, prose rows ──
+out=$(python3 "$ROOT/.github/scripts/validate-wiring.py" </dev/null 2>&1); rc=$?
+check "wiring: the skill is named security-audit everywhere it is pointed to" 0 "$rc" "$out" "wiring OK"
+wa="$W/wiring-audit-pointer-lost"; wiring_copy "$wa"
+sed 's#/security-audit#/security-check#g' "$wa/README.md" > "$wa/readme.tmp" && mv "$wa/readme.tmp" "$wa/README.md"
+out=$(python3 "$wa/.github/scripts/validate-wiring.py" </dev/null 2>&1); rc=$?
+check "wiring: the skill is named security-audit everywhere it is pointed to — a README pointer under another name fails" 1 "$rc" "$out" "must contain '/security-audit'"
+
+out=$(python3 "$ROOT/.github/scripts/validate-wiring.py" </dev/null 2>&1); rc=$?
+check "wiring: plan template uses OWASP Top 10:2025" 0 "$rc" "$out" "wiring OK"
+wa="$W/wiring-owasp-2021-row"; wiring_copy "$wa"
+sed 's/A03 | Software Supply Chain Failures/A03 | Injection/g' "$wa/plugins/coding-pipeline/references/plan-template.md" > "$wa/pt.tmp" && mv "$wa/pt.tmp" "$wa/plugins/coding-pipeline/references/plan-template.md"
+out=$(python3 "$wa/.github/scripts/validate-wiring.py" </dev/null 2>&1); rc=$?
+check "wiring: plan template uses OWASP Top 10:2025 — the pre-2025 A03 row fails" 1 "$rc" "$out" "must contain 'A03 | Software Supply Chain Failures'"

@@ -20,7 +20,7 @@ disable-model-invocation: true
    | Implement a plan or an inline task (spec-first) | `/code` | Plan & build |
    | Validate the diff: gates, qa, stress, verdict | `/validate-code` | Check |
    | Review a diff or PR on two axes (Standards · Spec); optionally post | `/review-code` | Check |
-   | Security audit | `/security-review` | Check |
+   | Security audit | `/security-audit` | Check |
    | Commit, push and open a PR (after your OK) | `/pr` | Ship & PR |
    | Triage and fix PR comments (`--list` is read-only) | `/pr-fix` | Ship & PR |
    | Cut a release | `/release-management` | Ship & PR |
