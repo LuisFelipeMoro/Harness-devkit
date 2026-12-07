@@ -324,7 +324,7 @@ python3 -I - "$CX/.codex/hooks.json" <<'PY'
 import json, sys
 hooks = json.load(open(sys.argv[1], encoding="utf-8"))["hooks"]
 names = {t for groups in hooks.values() for g in groups for t in g.get("matcher", "").split("|") if t}
-ok = ("PreCompact" not in hooks and "PreToolUse" in hooks
+ok = ("PreCompact" in hooks and "PreToolUse" in hooks
       and any(g.get("matcher") == "Bash" for g in hooks["PreToolUse"])
       and "apply_patch" in names and names <= {"Bash", "apply_patch"})
 sys.exit(0 if ok else 1)
@@ -690,6 +690,108 @@ ok = set(registry) == set(expected) and by_order == expected and orders == [1, 2
 sys.exit(0 if ok else 1)
 PY
 check "registry_loads_all_harnesses" "load_registry failed, keys differ from {claude,opencode,codex,deepseek,generic}, or orders are not 1..5 in that order" $?
+
+# ── devkit-v5 T13: adapter fixes (Codex and DSH) ─────────────────────────────
+
+# codex_precompact_supported — Codex ships PreCompact, so the install writes its hooks.json entry and reports no skip.
+PC="$(newhome)"
+pc_out="$(python3 -I "$HI" --harness codex --home "$PC" 2>&1)"
+pc_rc=$?
+python3 -I - "$PC/.codex/hooks.json" <<'PY'
+import json, sys
+hooks = json.load(open(sys.argv[1], encoding="utf-8"))["hooks"]
+sys.exit(0 if "PreCompact" in hooks else 1)
+PY
+s=$?
+if [ "$pc_rc" = 0 ] && [ "$s" = 0 ] && ! grep -qF "skipped: PreCompact" <<< "$pc_out"; then r=0; else r=1; fi
+check "codex_precompact_supported" "install exit=$pc_rc, hooks.json lacks the PreCompact entry, or the report says 'skipped: PreCompact': $pc_out" $r
+rm -rf "$PC"
+
+# codex_sandbox_mode_from_tools — a persona whose tools: line lists no write tool gets read-only; one that lists
+# Bash or Edit gets workspace-write. The fixture strips Bash from qa's tools: line in a copy of the agents dir.
+SB="$(newhome)"
+cp -R "$PLUGIN/agents" "$SB/agents"
+python3 -I - "$SB/agents/qa.md" <<'PY'
+import sys
+from pathlib import Path
+path = Path(sys.argv[1])
+text = path.read_text(encoding="utf-8")
+assert text.count("tools: Read, Grep, Glob, Bash") == 1
+path.write_text(text.replace("tools: Read, Grep, Glob, Bash", "tools: Read, Grep, Glob"), encoding="utf-8")
+PY
+python3 -I - "$PLUGIN/scripts" "$HARNESSES" "$SB" <<'PY'
+import importlib.util, sys
+from pathlib import Path
+scripts, harnesses, work = (Path(arg) for arg in sys.argv[1:4])
+sys.path.insert(0, str(scripts))
+import harness_install as hi
+loader = importlib.util.spec_from_file_location("codex_adapter", harnesses / "codex" / "adapter.py")
+adapter = importlib.util.module_from_spec(loader)
+loader.loader.exec_module(adapter)
+codex = hi.load_registry(harnesses)["codex"]
+ops = {op.rel: op.data.decode("utf-8") for op in adapter._agent_ops(codex, work, work / "home")}
+read_only = 'sandbox_mode = "read-only"' in ops[".codex/agents/qa.toml"]
+writes = all('sandbox_mode = "workspace-write"' in ops[f".codex/agents/{name}.toml"]
+             for name in ("reviewer", "coder-backend", "coder-frontend"))
+sys.exit(0 if read_only and writes else 1)
+PY
+s=$?
+rm -rf "$SB"
+if [ "$s" = 0 ]; then r=0; else r=1; fi
+check "codex_sandbox_mode_from_tools" "qa with no write tool is not read-only, or reviewer/coder personas are not workspace-write" $r
+
+# codex_hooks_feature_flag_warned — no [features] hooks = true: the report names the line, config.toml is untouched.
+# A config that already has the flag gets no such report.
+FF="$(newhome)"
+mkdir -p "$FF/.codex"
+printf 'model = "gpt"\n' > "$FF/.codex/config.toml"
+cp "$FF/.codex/config.toml" "$FF/before.toml"
+ff_out="$(python3 -I "$HI" --harness codex --home "$FF" 2>&1)"
+ff_rc=$?
+FF2="$(newhome)"
+mkdir -p "$FF2/.codex"
+printf '[features]\nhooks = true\n' > "$FF2/.codex/config.toml"
+ff2_out="$(python3 -I "$HI" --harness codex --home "$FF2" 2>&1)"
+ff2_rc=$?
+if [ "$ff_rc" = 0 ] && [ "$ff2_rc" = 0 ] && grep -qF "[features]" <<< "$ff_out" \
+   && grep -qF "hooks = true" <<< "$ff_out" && ! grep -qF "hooks = true" <<< "$ff2_out" \
+   && cmp -s "$FF/before.toml" "$FF/.codex/config.toml"; then r=0; else r=1; fi
+check "codex_hooks_feature_flag_warned" "no [features] hooks = true report, a report for a config that has the flag, exit=$ff_rc/$ff2_rc, or config.toml changed: $ff_out" $r
+rm -rf "$FF" "$FF2"
+
+# dsh_unmapped_matchers_lowercased — a matcher token with no tool_names entry (mcp__, Skill) passes through
+# lower-cased, and an event outside the DSH supported set is skipped and reported, never emitted.
+DM="$(newhome)"
+mkdir -p "$DM/core/hooks"
+printf '#!/usr/bin/env bash\n' > "$DM/core/hooks/guard.sh"
+python3 -I - "$DM/core/hooks/hooks.json" <<'PY'
+import json, sys
+hook = {"type": "command", "command": "bash ${CLAUDE_PLUGIN_ROOT}/hooks/guard.sh"}
+doc = {"hooks": {"PreToolUse": [{"matcher": "Bash|mcp__x__y|Skill", "hooks": [hook]}],
+                 "Notification": [{"hooks": [hook]}]}}
+open(sys.argv[1], "w", encoding="utf-8").write(json.dumps(doc))
+PY
+python3 -I - "$PLUGIN/scripts" "$HARNESSES" "$DM" <<'PY'
+import importlib.util, sys
+from pathlib import Path
+scripts, harnesses, work = (Path(arg) for arg in sys.argv[1:4])
+sys.path.insert(0, str(scripts))
+import harness_install as hi
+loader = importlib.util.spec_from_file_location("dsh_adapter", harnesses / "deepseek" / "adapter.py")
+adapter = importlib.util.module_from_spec(loader)
+loader.loader.exec_module(adapter)
+dsh = hi.load_registry(harnesses)["deepseek"]
+notes: list[str] = []
+doc = adapter._hooks_doc(dsh, work / "core", notes)
+matchers = [group.get("matcher") for group in doc["hooks"].get("PreToolUse", [])]
+skipped = any(note.startswith("skipped: Notification") for note in notes)
+ok = matchers == ["bash|mcp__x__y|skill"] and "Notification" not in doc["hooks"] and skipped
+sys.exit(0 if ok else 1)
+PY
+s=$?
+rm -rf "$DM"
+if [ "$s" = 0 ]; then r=0; else r=1; fi
+check "dsh_unmapped_matchers_lowercased" "matcher is not 'bash|mcp__x__y|skill', an unsupported event was emitted, or it was not reported as skipped" $r
 
 echo "harness install tests: $pass passed, exit=$fail"
 exit $fail

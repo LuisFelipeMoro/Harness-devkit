@@ -7,7 +7,7 @@
   "shared_skills": true,
   "hooks": {
     "shape": "hooks-json",
-    "unsupported": ["PreCompact"],
+    "unsupported": [],
     "unsupported_capabilities": ["updatedInput"]
   },
   "tool_names": {

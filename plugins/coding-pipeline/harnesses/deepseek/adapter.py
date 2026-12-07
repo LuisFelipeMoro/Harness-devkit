@@ -25,6 +25,9 @@ END = "<!-- harness-devkit:end -->"
 YAML_BEGIN = "# harness-devkit:begin"
 YAML_END = "# harness-devkit:end"
 HOOK_SCRIPT = re.compile(r"hooks/([A-Za-z0-9._-]+\.sh)")
+# The events the DSH bridge mounts. Anything else is skipped and reported, never emitted.
+DSH_EVENTS = frozenset({"SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop", "SubagentStart",
+                        "SubagentStop"})
 
 
 def _text(path: Path) -> str:
@@ -39,13 +42,14 @@ def _hook_command(script: str) -> str:
 
 
 def _hooks_doc(spec: HarnessSpec, core: Path, notes: list[str]) -> dict[str, object]:
-    """hooks/hooks.json rebuilt for the DSH bridge: tool names lower-cased through tool_names (unmapped names
-    drop out of a matcher, and a matcher left empty drops its group), unsupported events skipped and listed,
-    and an unsupported capability reported per hook that uses it."""
+    """hooks/hooks.json rebuilt for the DSH bridge: tool names lower-cased. A token with a tool_names entry maps
+    through it; any other token (mcp__…, Skill, a regex) passes through lower-cased, so no matcher loses its
+    tools silently. Events outside DSH_EVENTS are skipped and listed, and an unsupported capability is reported
+    per hook that uses it."""
     graph = json.loads(_text(core / "hooks" / "hooks.json")).get("hooks", {})
     doc: dict[str, object] = {}
     for event, groups in graph.items():
-        if event in spec.hooks.unsupported:
+        if event not in DSH_EVENTS:
             notes.append(f"skipped: {event} (unsupported by {spec.name})")
             continue
         out_groups: list[dict[str, object]] = []
@@ -53,8 +57,8 @@ def _hooks_doc(spec: HarnessSpec, core: Path, notes: list[str]) -> dict[str, obj
             matcher = group.get("matcher")
             mapped: str | None = None
             if matcher is not None:
-                tokens = [spec.tool_names[t] for t in matcher.split("|") if t in spec.tool_names]
-                mapped = "|".join(dict.fromkeys(tokens))
+                tokens = [spec.tool_names.get(t, t.lower()) for t in matcher.split("|")]
+                mapped = "|".join(dict.fromkeys(t for t in tokens if t))
                 if not mapped:
                     continue
             hooks: list[dict[str, object]] = []
