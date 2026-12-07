@@ -7,9 +7,9 @@ Hook matchers are written in Claude tool names; the plugin maps OpenCode tool na
 | Action | OpenCode | Fallback (degradable) |
 |---|---|---|
 | `ask-user` | `question` tool: at least 3 options with trade-offs and a recommendation | Numbered chat list, then wait |
-| `dispatch-subagent <name> [tier]` | `task` tool with `subagent_type: <name>`; the persona is `~/.config/opencode/agents/<name>.md` | Run the persona's steps inline |
+| `dispatch-subagent <name> [tier]` | V1: `task` tool with `subagent_type: <name>`. V2: `subagent` tool with `agent: "<name>"`. The persona is `~/.config/opencode/agents/<name>.md` | Run the persona's steps inline |
 | `resume-subagent` | Not exposed by OpenCode subagent tasks | Start a new subagent with the prior output in its prompt |
-| `track-tasks` | `todowrite` | Checklist in the working file or PR description |
+| `track-tasks` | V1: `todowrite`. V2 has no todo tool | Checklist in the working file or PR description |
 | `notify-user` | No notification tool | State the notice in the chat reply |
 | `load-skill` | Read `~/.agents/skills/<name>/SKILL.md` in the session | — |
 | `fetch-docs` | Context7 MCP when configured, otherwise the vendor's docs page | — |

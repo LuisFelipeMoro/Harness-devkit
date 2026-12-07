@@ -4,6 +4,10 @@
 // runs, with a Claude-shaped stdin payload. Installed as
 // ~/.config/opencode/plugins/harness-devkit.js with devkit.json beside it.
 //
+// Two host flavours are served. V2 (default export {id, setup}) registers session and tool
+// hooks on the ctx it is given. V1 (named export HarnessDevkitPlugin) returns the server-style
+// hook object: tool.execute.before/after and experimental.chat.messages.transform.
+//
 // Fails open: a hook that cannot run, times out or crashes never blocks a tool call.
 // Only an exit 2 from a PreToolUse script blocks, and it does so with the script's message.
 
@@ -14,9 +18,11 @@ import { fileURLToPath } from "node:url";
 
 const HOOK_TIMEOUT_MS = 5000;
 const EXIT_BLOCK = 2;
+const CHILD_SESSION_CACHE_MAX = 512;
 
 // OpenCode tool name -> Claude Code tool name, so matchers and scripts see the names they were written for.
-export const DEFAULT_TOOL_MAP = Object.freeze({
+// v1 names (bash, edit, task) and v2 names (shell, patch, subagent) map to the same Claude names.
+const DEFAULT_TOOL_MAP = Object.freeze({
   bash: "Bash",
   read: "Read",
   edit: "Edit",
@@ -25,32 +31,34 @@ export const DEFAULT_TOOL_MAP = Object.freeze({
   glob: "Glob",
   grep: "Grep",
   task: "Agent",
+  shell: "Bash",
+  patch: "Edit",
+  subagent: "Agent",
 });
 
 const toClaudeName = (ocName, toolMap) =>
   typeof ocName === "string" && Object.hasOwn(toolMap, ocName) ? toolMap[ocName] : ocName;
 
-const list = (value) => (Array.isArray(value) ? value : []);
-
 // toClaudePayload — the Claude Code PreToolUse/PostToolUse stdin shape the scripts read.
-export function toClaudePayload(event, sessionId, cwd, toolMap = DEFAULT_TOOL_MAP) {
+// v2 hosts name the tool input `input`; v1 hosts name it `args`.
+function toClaudePayload(event, sessionId, cwd, toolMap = DEFAULT_TOOL_MAP) {
   return {
     tool_name: toClaudeName(event.tool, toolMap),
-    tool_input: event.args ?? {},
+    tool_input: event.input ?? event.args ?? {},
     session_id: sessionId,
     cwd,
   };
 }
 
 // matches — Claude matcher syntax ("Write|Edit|MultiEdit"), applied to the mapped tool name.
-export function matches(matcher, ocToolName, toolMap = DEFAULT_TOOL_MAP) {
+function matches(matcher, ocToolName, toolMap = DEFAULT_TOOL_MAP) {
   if (matcher === undefined || matcher === "" || matcher === "*") return true;
   return matcher.split("|").includes(toClaudeName(ocToolName, toolMap));
 }
 
 // defaultSpawn — runs argv with the payload on stdin; resolves {code, stdout, stderr}
 // and rejects on spawn failure or timeout.
-export function defaultSpawn(argv, { stdin, env, timeoutMs }) {
+function defaultSpawn(argv, { stdin, env, timeoutMs }) {
   return new Promise((resolve, reject) => {
     let timer;
     let settled = false;
@@ -80,7 +88,7 @@ export function defaultSpawn(argv, { stdin, env, timeoutMs }) {
 }
 
 // runHook — runs one devkit hook script. The payload travels on stdin; argv carries only the script path.
-export async function runHook(
+async function runHook(
   scriptPath,
   payload,
   {
@@ -94,7 +102,9 @@ export async function runHook(
   return { code: result.code, stdout: result.stdout ?? "", stderr: result.stderr ?? "" };
 }
 
-const DEFAULT_CONFIG_PATH = join(dirname(fileURLToPath(import.meta.url)), "devkit.json");
+const list = (value) => (Array.isArray(value) ? value : []);
+
+const DEFAULT_CONFIG_PATH =join(dirname(fileURLToPath(import.meta.url)), "devkit.json");
 
 const defaultDeps = {
   spawn: defaultSpawn,
@@ -159,6 +169,65 @@ async function runEntries(entries, event, cwd, config, deps, blocking) {
   }
 }
 
+// toolHooks — the PreToolUse/PostToolUse bridge, shared by the V2 setup and the V1 named export.
+// `before` throws on exit 2, which is the documented block in both hosts.
+function toolHooks(config, deps, cwd) {
+  return {
+    before: async (event) => {
+      const message = await runEntries(config.hooks.PreToolUse, event, cwd, config, deps, true);
+      if (message !== null) throw new Error(message);
+    },
+    after: async (event) => {
+      await runEntries(config.hooks.PostToolUse, event, cwd, config, deps, false);
+    },
+  };
+}
+
+// bootstrapHook — the V2 session hook that appends the standards to `system`. A session whose
+// record carries a parentID is a task subagent and gets no bootstrap (its controller workflow
+// belongs to the parent). A failed lookup fails open: the bootstrap is injected.
+function bootstrapHook(bootstrap, getSession, warn) {
+  const childSessions = new Map();
+
+  const remember = (sessionID, child) => {
+    if (childSessions.size >= CHILD_SESSION_CACHE_MAX) childSessions.delete(childSessions.keys().next().value);
+    childSessions.set(sessionID, child);
+  };
+
+  const isChild = async (sessionID) => {
+    if (typeof getSession !== "function") return false;
+    if (childSessions.has(sessionID)) return childSessions.get(sessionID);
+    try {
+      const session = await getSession({ sessionID });
+      if (!session || typeof session !== "object" || session.id !== sessionID) {
+        throw new Error("session lookup returned no usable record");
+      }
+      const child = typeof session.parentID === "string" && session.parentID.length > 0;
+      remember(sessionID, child);
+      return child;
+    } catch (err) {
+      warn(`harness-devkit: session lookup failed for ${sessionID}, treating it as top-level: ${err.message}`);
+      return false;
+    }
+  };
+
+  const inject = (event) => {
+    if (!Array.isArray(event.system)) {
+      warn("harness-devkit: session hook event has no system array; bootstrap skipped");
+      return;
+    }
+    event.system.push({ type: "text", text: bootstrap });
+  };
+
+  return async (event) => {
+    if (!event.sessionID || !(await isChild(event.sessionID))) inject(event);
+  };
+}
+
+// internals — the helpers, reachable by tests through one frozen non-function object. A V1 loader
+// calls each exported function as a plugin, so no helper may be exported as a function.
+export const internals = Object.freeze({ toClaudePayload, matches, runHook, defaultSpawn, DEFAULT_TOOL_MAP });
+
 export default {
   id: "harness-devkit",
   async setup(ctx, overrides = {}) {
@@ -170,18 +239,39 @@ export default {
     const cwd = ctx.directory ?? process.cwd();
 
     if (bootstrap !== "") {
-      ctx.session.hook("context", (e) => {
-        e.system.push({ type: "text", text: bootstrap });
-      });
+      const inject = bootstrapHook(bootstrap, ctx.session.get, deps.warn);
+      for (const name of ["context", "compaction", "generate"]) {
+        ctx.session.hook(name, inject);
+      }
     }
 
-    ctx.tool.hook("execute.before", async (e) => {
-      const message = await runEntries(config.hooks.PreToolUse, e, cwd, config, deps, true);
-      if (message !== null) throw new Error(message);
-    });
-
-    ctx.tool.hook("execute.after", async (e) => {
-      await runEntries(config.hooks.PostToolUse, e, cwd, config, deps, false);
-    });
+    const tools = toolHooks(config, deps, cwd);
+    ctx.tool.hook("execute.before", tools.before);
+    ctx.tool.hook("execute.after", tools.after);
   },
+};
+
+// HarnessDevkitPlugin — the V1 server-style export. V1 hosts discover it by name and receive
+// the hook object back. V1 passes the tool input on `output.args` of the before hook.
+export const HarnessDevkitPlugin = async (ctx, overrides = {}) => {
+  const deps = { ...defaultDeps, ...overrides };
+  const config = loadConfig(deps.configPath, deps.warn);
+  if (config === null) return {};
+
+  const bootstrap = readBootstrap(config.devkit_home, deps.warn);
+  const tools = toolHooks(config, deps, ctx.directory ?? process.cwd());
+
+  return {
+    "tool.execute.before": async (input, output) =>
+      tools.before({ tool: input.tool, sessionID: input.sessionID, args: output?.args }),
+    "tool.execute.after": async (input) =>
+      tools.after({ tool: input.tool, sessionID: input.sessionID }),
+    "experimental.chat.messages.transform": async (_input, output) => {
+      if (bootstrap === "" || !output?.messages?.length) return;
+      const firstUser = output.messages.find((m) => m.info?.role === "user");
+      if (!firstUser || !firstUser.parts?.length) return;
+      if (firstUser.parts.some((p) => p.type === "text" && p.text === bootstrap)) return;
+      firstUser.parts.unshift({ type: "text", text: bootstrap });
+    },
+  };
 };

@@ -8,7 +8,10 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import plugin, { matches, runHook, toClaudePayload } from "./harness-devkit.js";
+import * as module from "./harness-devkit.js";
+import plugin, { HarnessDevkitPlugin, internals } from "./harness-devkit.js";
+
+const { matches, runHook, toClaudePayload } = internals;
 
 const noWarn = () => {};
 
@@ -26,13 +29,17 @@ function fixture(t, { hooks = {} } = {}) {
 }
 
 // fakeCtx — captures the hooks the plugin registers so a test can invoke them directly.
-function fakeCtx() {
+// `sessions` answers session.get lookups by id, as the V2 host does.
+function fakeCtx({ sessions = {} } = {}) {
   const captured = { session: {}, tool: {} };
   return {
     captured,
     ctx: {
       directory: "/work/project",
-      session: { hook: (name, fn) => { captured.session[name] = fn; } },
+      session: {
+        hook: (name, fn) => { captured.session[name] = fn; },
+        get: async ({ sessionID }) => sessions[sessionID],
+      },
       tool: { hook: (name, fn) => { captured.tool[name] = fn; } },
     },
   };
@@ -139,4 +146,91 @@ test("opencode bad config warns and disables", async (t) => {
     assert.deepEqual(Object.keys(captured.tool), [], "no tool hook may be registered under a bad config");
     assert.deepEqual(Object.keys(captured.session), [], "no session hook may be registered under a bad config");
   }
+});
+
+test("opencode v2 event input read", async (t) => {
+  const { configPath } = fixture(t, { hooks: bashGuard });
+  const seen = [];
+  const spawn = async (argv, options) => {
+    seen.push(JSON.parse(options.stdin).tool_input.command);
+    return { code: 0, stdout: "" };
+  };
+  const { captured, ctx } = fakeCtx();
+  await plugin.setup(ctx, { configPath, spawn, warn: noWarn });
+  await captured.tool["execute.before"]({ tool: "bash", input: { command: "rm -rf /" }, sessionID: "s1" });
+  await captured.tool["execute.before"]({ tool: "bash", args: { command: "rm -rf /" }, sessionID: "s1" });
+  assert.deepEqual(seen, ["rm -rf /", "rm -rf /"]);
+});
+
+test("opencode v2 tool names mapped", async (t) => {
+  assert.equal(toClaudePayload({ tool: "shell", input: {} }, "s1", "/w").tool_name, "Bash");
+  assert.equal(toClaudePayload({ tool: "patch", input: {} }, "s1", "/w").tool_name, "Edit");
+  assert.equal(toClaudePayload({ tool: "subagent", input: {} }, "s1", "/w").tool_name, "Agent");
+  assert.equal(matches("Bash", "shell"), true);
+  assert.equal(matches("Edit", "patch"), true);
+  assert.equal(matches("Agent", "subagent"), true);
+
+  const { configPath } = fixture(t, { hooks: bashGuard });
+  const { captured, ctx } = fakeCtx();
+  await plugin.setup(ctx, {
+    configPath,
+    spawn: async () => ({ code: 2, stdout: "BLOCKED v2 shell" }),
+    warn: noWarn,
+  });
+  await assert.rejects(
+    captured.tool["execute.before"]({ tool: "shell", input: { command: "rm -rf /" }, sessionID: "s1" }),
+    { message: "BLOCKED v2 shell" },
+  );
+});
+
+test("opencode v1 server export", async (t) => {
+  const { configPath } = fixture(t, { hooks: bashGuard });
+  const hooks = await HarnessDevkitPlugin(
+    { directory: "/work/project", client: {} },
+    { configPath, spawn: async () => ({ code: 2, stdout: "BLOCKED v1" }), warn: noWarn },
+  );
+  assert.equal(typeof hooks["tool.execute.before"], "function");
+  assert.equal(typeof hooks["tool.execute.after"], "function");
+  assert.equal(typeof hooks["experimental.chat.messages.transform"], "function");
+  await assert.rejects(
+    hooks["tool.execute.before"]({ tool: "bash", sessionID: "s1" }, { args: { command: "rm -rf /" } }),
+    { message: "BLOCKED v1" },
+  );
+});
+
+test("opencode bootstrap compaction and child skip", async (t) => {
+  const { configPath } = fixture(t);
+  const sessions = {
+    "root-1": { id: "root-1" },
+    "child-1": { id: "child-1", parentID: "root-1" },
+  };
+  const { captured, ctx } = fakeCtx({ sessions });
+  await plugin.setup(ctx, { configPath, warn: noWarn });
+  for (const name of ["context", "compaction", "generate"]) {
+    const root = { sessionID: "root-1", system: [] };
+    await captured.session[name](root);
+    const text = root.system.map((part) => part.text).join("\n");
+    assert.match(text, /<!-- fixture standards marker -->/, `${name} must inject on a root session`);
+
+    const child = { sessionID: "child-1", system: [] };
+    await captured.session[name](child);
+    assert.deepEqual(child.system, [], `${name} must not inject on a child session`);
+  }
+});
+
+test("opencode v1 bootstrap transform", async (t) => {
+  const { configPath } = fixture(t);
+  const hooks = await HarnessDevkitPlugin({ directory: "/work/project" }, { configPath, warn: noWarn });
+  const output = { messages: [{ info: { role: "user" }, parts: [{ type: "text", text: "hello" }] }] };
+  const countBootstrap = () => output.messages[0].parts.filter((p) => p.text?.includes("<!-- fixture standards marker -->")).length;
+  await hooks["experimental.chat.messages.transform"]({}, output);
+  assert.equal(countBootstrap(), 1, "bootstrap must be present once after the first call");
+  await hooks["experimental.chat.messages.transform"]({}, output);
+  assert.equal(countBootstrap(), 1, "a second call must not duplicate the bootstrap");
+});
+
+test("opencode exports only plugins", () => {
+  const functionExports = Object.keys(module).filter((name) => typeof module[name] === "function");
+  assert.deepEqual(functionExports, ["HarnessDevkitPlugin"]);
+  assert.equal(Object.isFrozen(module.internals), true, "internals must be frozen");
 });
