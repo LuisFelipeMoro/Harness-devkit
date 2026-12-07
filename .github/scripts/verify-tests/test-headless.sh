@@ -700,3 +700,15 @@ print(f"no_auto={ok}")
 PY
 ); rc=$?
 check "hd_opencode_argv_no_auto" 0 "$rc" "$out" "no_auto=True"
+
+# ── S-L (review round 1, finding 3): a codex resume keeps the reasoning-effort override ──
+# sl_codex_resume_keeps_effort — the resumed argv names the session and carries the tier as the effort override.
+out=$(hl_py <<'PY'
+from headless import CLIS
+resumed = CLIS["codex"].build_argv("P", "high", 1.0, "/t", "Bash", "thr_1", None)
+ok = ("resume" in resumed and resumed[resumed.index("resume") + 1] == "thr_1"
+      and resumed[resumed.index("-c") + 1] == "model_reasoning_effort=high" and "-m" not in resumed)
+print("resume_effort=" + str(ok))
+PY
+); rc=$?
+check "sl_codex_resume_keeps_effort" 0 "$rc" "$out" "resume_effort=True"

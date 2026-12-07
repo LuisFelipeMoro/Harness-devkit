@@ -129,22 +129,32 @@ class UsageError(Exception):
     """The arguments do not parse. Reported with the usage line, exit 2."""
 
 
+_TIER_VALUE = re.compile(r"[A-Za-z0-9._/:][A-Za-z0-9._/:-]*")  # one argv token that cannot read as a flag
+
+
 def _cli_model(harness: str, alias: str) -> str:
     """The --model value the harness's CLI receives: the alias through its harness.json model_tiers (AC2).
 
     claude takes the alias as written. An empty model_tiers (DeepSeek) passes nothing, since its CLI takes no
-    model. An alias the non-empty map lacks is a UsageError, raised before any stage runs.
+    model. A malformed harness.json, a non-model tier value, or an alias the non-empty map lacks is a
+    UsageError, raised before any stage runs.
     """
     if harness == DEFAULT_HARNESS:
         return alias
     path = os.path.join(HARNESSES_DIR, harness, "harness.json")
     try:
         with open(path, encoding="utf-8") as fh:
-            tiers: dict[str, str] = json.load(fh)["model_tiers"]
-    except (OSError, ValueError, KeyError) as exc:
+            doc = json.load(fh)
+    except (OSError, ValueError) as exc:
         raise UsageError(f"cannot read {path} (model_tiers): {exc}") from exc
+    tiers = doc.get("model_tiers") if isinstance(doc, dict) else None
+    if not isinstance(tiers, dict):
+        raise UsageError(f"{path}: model_tiers must be a JSON object")
     if not tiers:
         return ""
+    for key, value in tiers.items():
+        if not isinstance(value, str) or not _TIER_VALUE.fullmatch(value):
+            raise UsageError(f"{path}: model_tiers[{key!r}] must be one bare model name, got {value!r}")
     if alias not in tiers:
         known = ", ".join(sorted(tiers))
         raise UsageError(f"--model {alias!r} is not a tier of harness {harness!r}; known aliases: {known}")
