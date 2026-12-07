@@ -793,5 +793,45 @@ rm -rf "$DM"
 if [ "$s" = 0 ]; then r=0; else r=1; fi
 check "dsh_unmapped_matchers_lowercased" "matcher is not 'bash|mcp__x__y|skill', an unsupported event was emitted, or it was not reported as skipped" $r
 
+# check_reports_escaped_path_modified — .agents/skills replaced by a symlink to a dir outside the home that holds
+# byte-identical copies: --check still exits 0, names every escaped skill path as modified (bytes match, but the
+# path cannot be proven ours), and leaves the home and the outside dir byte-identical.
+H="$(newhome)"
+O="$(newhome)"
+python3 -I "$HI" --harness generic --home "$H" >/dev/null 2>&1
+irc=$?
+rels=""
+if [ "$irc" = 0 ]; then
+    rels="$(python3 -I - "$H" "$O" <<'PY'
+import json, os, shutil, sys
+home, outside = sys.argv[1], sys.argv[2]
+with open(os.path.join(home, ".local", "state", "harness-devkit", "install-state.json"), encoding="utf-8") as handle:
+    state = json.load(handle)
+rels = sorted(rel for record in state["harnesses"].values() for rel in record["files"]
+              if rel.startswith(".agents/skills/"))
+src = os.path.join(home, ".agents", "skills")
+if rels and os.path.isdir(src) and not os.path.islink(src):
+    shutil.copytree(src, os.path.join(outside, "skills"))
+    shutil.rmtree(src)
+    os.symlink(os.path.join(outside, "skills"), src)
+    print("\n".join(rels))
+PY
+)"
+fi
+before="$(tree_hash "$H")"
+outside_before="$(tree_hash "$O")"
+out="$(python3 -I "$HI" --check --home "$H" 2>&1)"
+rc=$?
+after="$(tree_hash "$H")"
+outside_after="$(tree_hash "$O")"
+r=0
+[ "$irc" = 0 ] && [ -n "$rels" ] || r=1
+[ "$rc" = 0 ] && [ "$before" = "$after" ] && [ "$outside_before" = "$outside_after" ] || r=1
+while IFS= read -r rel; do
+    printf '%s\n' "$out" | grep -qxF "  modified: $rel" || r=1
+done <<< "$rels"
+check "check_reports_escaped_path_modified" "install exit=$irc or no skill paths recorded, --check exit=$rc (want 0), tree or outside dir changed, or an escaped path not reported modified: $out" $r
+rm -rf "$H" "$O"
+
 echo "harness install tests: $pass passed, exit=$fail"
 exit $fail
