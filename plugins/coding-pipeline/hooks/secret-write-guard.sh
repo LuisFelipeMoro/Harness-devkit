@@ -33,9 +33,9 @@ match 'glpat-[A-Za-z0-9_-]{20,}'                          "GitLab token"
 
 if [ -n "$hit" ]; then
     file="$(devkit_field "$input" file_path path)"
-    echo "BLOCKED by devkit secret-write-guard: this write contains what looks like a $hit${file:+ (target: $file)}."
-    echo "Secrets belong in the environment, not the tree. Read it from an env var and document the variable name instead."
-    echo "False positive (a redacted example, a test fixture)? Set DEVKIT_DISABLED_HOOKS=pre:write:secret-guard for this session."
+    echo "BLOCKED by devkit secret-write-guard: this write contains what looks like a $hit${file:+ (target: $file)}." >&2
+    echo "Secrets belong in the environment, not the tree. Read it from an env var and document the variable name instead." >&2
+    echo "False positive (a redacted example, a test fixture)? Set DEVKIT_DISABLED_HOOKS=pre:write:secret-guard for this session." >&2
     exit 2
 fi
 exit 0

@@ -76,7 +76,7 @@ rg_bash() {     # rg_bash <command> -> Bash payload, cwd = the repo fixture
     printf '{"cwd":"%s","tool_input":{"command":"%s"}}' "$RG/repo" "$1"
 }
 rg_says() {     # rg_says <name> <payload> <substring> -> blocked (exit 2) and the output names the substring
-    RG_OUT=$(printf '%s' "$2" | env "${RG_ENV[@]}" bash "$HOOKS/read-guard.sh" 2>/dev/null); RG_RC=$?
+    RG_OUT=$(printf '%s' "$2" | env "${RG_ENV[@]}" bash "$HOOKS/read-guard.sh" 2>&1 >/dev/null); RG_RC=$?
     case "$RG_OUT" in *"$3"*) [ "$RG_RC" = 2 ] && pass=$((pass + 1)) || { echo "FAIL: $1 — exit $RG_RC, want 2"; fail=1; } ;;
         *) echo "FAIL: $1 — output lacks '$3': $RG_OUT"; fail=1 ;; esac
 }
@@ -1221,6 +1221,40 @@ if [ "$got" = 0 ]; then pass=$((pass + 1)); else echo "FAIL: apply_patch_garbage
 got=$(printf '%s' "$(ap_json '*** Begin Patch\n*** End Patch')" | bash "$HOOKS/tasks-state-guard.sh" >/dev/null 2>&1; echo $?)
 if [ "$got" = 0 ]; then pass=$((pass + 1)); else echo "FAIL: apply_patch_garbage_fails_open — header-less patch gave $got (want 0)"; fail=1; fi
 rm -rf "$AP"
+
+# ── guard block reasons reach stderr (T16) ───────────────────────────────────
+# Claude Code and Codex feed only stderr back to the model on exit 2. A reason printed to
+# stdout reaches nobody, and the model reads "No stderr output". Each check runs the hook
+# with the two streams captured apart: exit 2, the reason on stderr, no BLOCKED on stdout.
+SER="$(mktemp -d "${TMPDIR:-/tmp}/ser-test.XXXXXX")"
+SER_KEY="AKIA$(printf '%s' 'IOSFODNN7EXAMPLE')"
+ser_check() {    # ser_check <row> <hook> <payload> [env...]
+    local row="$1" hook="$2" payload="$3" got
+    shift 3
+    printf '%s' "$payload" | env "$@" bash "$HOOKS/$hook" >"$SER/out" 2>"$SER/err"; got=$?
+    if [ "$got" != 2 ]; then echo "FAIL: $row — $hook exit $got (want 2)"; fail=1; return; fi
+    if ! grep -q "BLOCKED" "$SER/err"; then echo "FAIL: $row — no BLOCKED reason on stderr: $(cat "$SER/err")"; fail=1; return; fi
+    if grep -q "BLOCKED" "$SER/out"; then echo "FAIL: $row — BLOCKED reason on stdout, which exit 2 does not feed back"; fail=1; return; fi
+    pass=$((pass + 1))
+}
+ser_check "guard_reason_on_stderr_destructive" destructive-guard.sh '{"tool_input":{"command":"git push --force origin main"}}'
+ser_check "guard_reason_on_stderr_env" env-guard.sh '{"tool_input":{"file_path":"/r/.env"}}'
+mkdir -p "$SER/repo" "$SER/home" "$SER/plugin"
+head -c 40000 /dev/zero | tr '\0' 'a' > "$SER/repo/big.txt"
+ser_check "guard_reason_on_stderr_read" read-guard.sh "{\"cwd\":\"$SER/repo\",\"tool_input\":{\"file_path\":\"$SER/repo/big.txt\"}}" HOME="$SER/home" CLAUDE_PLUGIN_ROOT="$SER/plugin" DEVKIT_READ_MAX_BYTES= DEVKIT_HOOK_PROFILE= DEVKIT_DISABLED_HOOKS=
+ser_check "guard_reason_on_stderr_secret_write" secret-write-guard.sh "{\"tool_input\":{\"content\":\"$SER_KEY\"}}"
+SERDG="$SER/clean"; dg_test_repo "$SERDG"
+rm -rf "${TMPDIR:-/tmp}/harness-devkit/serdg"
+printf '%s' '{"session_id":"serdg","tool_input":{"file_path":"/r/a.go","content":"x"}}' | bash "$HOOKS/session-tracker.sh" >/dev/null 2>&1
+ser_check "guard_reason_on_stderr_delivery_gate" delivery-gate.sh "$(dg_test_payload serdg "$SERDG")" DEVKIT_HOOK_PROFILE=strict
+rm -rf "${TMPDIR:-/tmp}/harness-devkit/serdg"
+# the clean-state block (a leftover break marker under strict) also puts the finding itself on stderr
+rm -rf "${TMPDIR:-/tmp}/harness-devkit/serdgc"
+printf '%s' '{"session_id":"serdgc","tool_input":{"file_path":"/r/a.go","content":"x"}}' | bash "$HOOKS/session-tracker.sh" >/dev/null 2>&1
+SERM="$SER/marker"; dg_test_repo "$SERM"; : > "$SERM/a.go.devkit-break"
+ser_check "guard_reason_on_stderr_delivery_gate" delivery-gate.sh "$(dg_test_payload serdgc "$SERM")" DEVKIT_HOOK_PROFILE=strict
+if grep -q "a.go.devkit-break" "$SER/err"; then pass=$((pass + 1)); else echo "FAIL: guard_reason_on_stderr_delivery_gate — clean-state finding missing from stderr: $(cat "$SER/err")"; fail=1; fi
+rm -rf "${TMPDIR:-/tmp}/harness-devkit/serdgc" "$SER"
 
 echo "hook tests: $pass passed, exit=$fail"
 exit $fail

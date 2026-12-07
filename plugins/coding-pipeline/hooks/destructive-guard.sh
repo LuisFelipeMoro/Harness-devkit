@@ -21,8 +21,8 @@ cmd="$(devkit_field "$input" command)"
 [ -n "$cmd" ] || exit 0
 
 block() {
-    echo "BLOCKED by devkit destructive-guard: $1"
-    echo "If this is genuinely intended, run it yourself outside the agent, or set DEVKIT_DISABLED_HOOKS=pre:bash:destructive-guard for this session."
+    echo "BLOCKED by devkit destructive-guard: $1" >&2
+    echo "If this is genuinely intended, run it yourself outside the agent, or set DEVKIT_DISABLED_HOOKS=pre:bash:destructive-guard for this session." >&2
     exit 2
 }
 

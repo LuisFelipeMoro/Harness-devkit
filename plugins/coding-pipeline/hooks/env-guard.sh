@@ -18,8 +18,8 @@ target="$(devkit_field "$input" file_path path command pattern)"
 [ -n "$target" ] || exit 0
 
 if printf '%s' "$target" | grep -qE '(^|[/[:space:]"'\''])\.(env)(rc|(\.[^/[:space:]"'\'']+)?)?([/[:space:]"'\''`]|$)'; then
-    echo "BLOCKED: .env / .envrc files may contain production secrets — Claude must never read them."
-    echo "Need a value from one? Ask the operator for the variable name, and read it from the environment at runtime."
+    echo "BLOCKED: .env / .envrc files may contain production secrets — Claude must never read them." >&2
+    echo "Need a value from one? Ask the operator for the variable name, and read it from the environment at runtime." >&2
     exit 2
 fi
 exit 0
