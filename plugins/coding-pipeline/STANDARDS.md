@@ -205,3 +205,10 @@ Use `track-tasks` to track tasks with >1 step. Mark each `in_progress` when star
 - Use context7 to verify any NVIDIA/HuggingFace/LangChain/OpenAI SDK API shapes before implementing
 
 Full OWASP LLM Top 10 2025 checklist enforced by `/security-audit` skill — invoke it for any AI/GenAI feature.
+
+## Harness mapping
+
+This file names work by neutral action ids (`ask-user`, `dispatch-subagent`, `track-tasks`, and the rest),
+defined with their degradation rules in `references/harness-actions.md`. Each harness maps those ids to its own
+tools in its `harnesses/<key>/tools.md` table. An action a harness cannot perform uses the fallback in that
+table, and the step still runs. The mapping for each harness is loaded by that harness's bootstrap.
