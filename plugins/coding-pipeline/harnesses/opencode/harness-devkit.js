@@ -113,7 +113,7 @@ function loadConfig(path, warn) {
     }
     return { devkit_home: parsed.devkit_home, hooks: parsed.hooks ?? {} };
   } catch (err) {
-    warn(`harness-devkit: devkit.json unusable (${err.message}); bootstrap and hooks disabled`);
+    warn(`harness-devkit: devkit.json unusable at ${path} (${err.message}); bootstrap and hooks disabled`);
     return null;
   }
 }

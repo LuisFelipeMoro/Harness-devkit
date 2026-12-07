@@ -122,3 +122,21 @@ test("bridge overhead under 50ms", async (t) => {
   const median = (samples[9] + samples[10]) / 2;
   assert.ok(median <= 50, `median bridge overhead ${median.toFixed(1)}ms exceeds 50ms`);
 });
+
+test("opencode bad config warns and disables", async (t) => {
+  const { configPath } = fixture(t, { hooks: bashGuard });
+  const cases = [
+    "{ not valid json",
+    JSON.stringify({ devkit_home: "relative/harness-devkit", hooks: bashGuard }),
+  ];
+  for (const badConfig of cases) {
+    writeFileSync(configPath, badConfig);
+    const { captured, ctx } = fakeCtx();
+    const warnings = [];
+    await plugin.setup(ctx, { configPath, warn: (message) => warnings.push(message) });
+    assert.equal(warnings.length, 1, `expected one warning for ${badConfig}, got ${warnings.length}`);
+    assert.ok(warnings[0].includes(configPath), `warning does not name ${configPath}: ${warnings[0]}`);
+    assert.deepEqual(Object.keys(captured.tool), [], "no tool hook may be registered under a bad config");
+    assert.deepEqual(Object.keys(captured.session), [], "no session hook may be registered under a bad config");
+  }
+});

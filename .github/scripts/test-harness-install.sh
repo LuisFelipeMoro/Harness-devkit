@@ -422,6 +422,69 @@ python3 -I "$HI" --uninstall codex --home "$CX2" >/dev/null 2>&1
 if [ -e "$CX2/.codex/hooks.json" ]; then gone=1; else gone=0; fi
 if [ "$kept" = 0 ] && [ "$gone" = 0 ]; then r=0; else r=1; fi
 check "codex_uninstall_keeps_user_hooks" "user hook lost, devkit hook left after uninstall, or devkit-only hooks.json not deleted" $r
+# ── opencode (AC8) ───────────────────────────────────────────────────────────
+
+# One install shared by the opencode rows below; each row names what it proves.
+OC="$(newhome)"
+oc_out="$(python3 -I "$HI" --harness opencode --home "$OC" 2>&1)"
+oc_rc=$?
+
+# opencode_agent_md_generated — reviewer.md is a subagent on the sonnet tier model and denies edit; it keeps shell.
+python3 -I - "$OC/.config/opencode/agents/reviewer.md" "$HARNESSES/opencode/harness.json" <<'PY'
+import json, sys
+text = open(sys.argv[1], encoding="utf-8").read()
+tiers = json.load(open(sys.argv[2], encoding="utf-8"))["model_tiers"]
+lines = text.split("---")[1].splitlines()
+ok = ("mode: subagent" in lines and f"model: {tiers['sonnet']}" in lines
+      and "  - action: edit" in lines and "  - action: shell" not in lines)
+sys.exit(0 if ok else 1)
+PY
+r=$?
+check "opencode_agent_md_generated" "install exit=$oc_rc or reviewer.md lacks mode/model/edit-deny, or denies shell: $oc_out" $r
+
+# opencode_agent_shell_deny — a persona with tools: Read, Grep gets both edit and shell denied.
+OCF="$(newhome)"
+cat > "$OCF/fixture-agent.md" <<'MD'
+---
+name: fixture-agent
+description: Fixture agent with read-only tools.
+model: sonnet
+tools: Read, Grep
+---
+Fixture body.
+MD
+python3 -I - "$PLUGIN/scripts" "$HARNESSES/opencode/adapter.py" "$HARNESSES/opencode/harness.json" "$OCF/fixture-agent.md" <<'PY'
+import importlib.util, json, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+module_spec = importlib.util.spec_from_file_location("oc_adapter_test", sys.argv[2])
+adapter = importlib.util.module_from_spec(module_spec)
+module_spec.loader.exec_module(adapter)
+tiers = json.load(open(sys.argv[3], encoding="utf-8"))["model_tiers"]
+lines = adapter.render_agent_file(Path(sys.argv[4]), tiers).split("\n")
+sys.exit(0 if "  - action: edit" in lines and "  - action: shell" in lines else 1)
+PY
+r=$?
+check "opencode_agent_shell_deny" "generated fixture agent does not deny both edit and shell (exit=$r)" $r
+
+# opencode_plugin_installed — the plugin file is the shipped one, and devkit.json names the devkit home and a
+# PreToolUse guard that the devkit home actually carries.
+python3 -I - "$OC" "$HARNESSES/opencode/harness-devkit.js" <<'PY'
+import json, os, sys
+home, source = sys.argv[1], sys.argv[2]
+plugin_dir = os.path.join(home, ".config/opencode/plugins")
+devkit_home = os.path.join(os.path.realpath(home), ".agents/harness-devkit")   # the installer resolves --home
+cfg = json.load(open(os.path.join(plugin_dir, "devkit.json"), encoding="utf-8"))
+same_plugin = open(os.path.join(plugin_dir, "harness-devkit.js"), "rb").read() == open(source, "rb").read()
+guard = {"matcher": "Bash", "script": "destructive-guard.sh"}
+ok = (same_plugin and cfg.get("devkit_home") == devkit_home and guard in cfg.get("hooks", {}).get("PreToolUse", [])
+      and os.path.isfile(os.path.join(devkit_home, "hooks", "destructive-guard.sh")))
+sys.exit(0 if ok else 1)
+PY
+r=$?
+check "opencode_plugin_installed" "install exit=$oc_rc, plugin differs from source, or devkit.json lacks the home or PreToolUse guard (exit=$r)" $r
+rm -rf "$OC" "$OCF"
+
 rm -rf "$CX" "$CX2"
 
 echo "harness install tests: $pass passed, exit=$fail"

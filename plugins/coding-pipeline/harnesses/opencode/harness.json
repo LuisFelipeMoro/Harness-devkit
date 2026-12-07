@@ -1,0 +1,28 @@
+{
+  "key": "opencode",
+  "name": "OpenCode",
+  "order": 2,
+  "detect": "opencode",
+  "skills_dir": ".agents/skills",
+  "shared_skills": true,
+  "hooks": {
+    "shape": "plugin",
+    "unsupported": [],
+    "unsupported_capabilities": []
+  },
+  "tool_names": {},
+  "model_tiers": {
+    "haiku": "anthropic/claude-haiku-5-5",
+    "sonnet": "anthropic/claude-sonnet-5-5",
+    "opus": "anthropic/claude-opus-5-5"
+  },
+  "headless": "opencode",
+  "install": {
+    "npm": "opencode-ai",
+    "brew": null
+  },
+  "bootstrap": {
+    "kind": "plugin",
+    "target": ".config/opencode/plugins/harness-devkit.js"
+  }
+}
