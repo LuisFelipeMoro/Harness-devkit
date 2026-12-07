@@ -1,0 +1,24 @@
+{
+  "key": "generic",
+  "name": "Generic (any harness)",
+  "order": 5,
+  "detect": "",
+  "skills_dir": ".agents/skills",
+  "shared_skills": true,
+  "hooks": {
+    "shape": "none",
+    "unsupported": [],
+    "unsupported_capabilities": []
+  },
+  "tool_names": {},
+  "model_tiers": {},
+  "headless": null,
+  "install": {
+    "npm": null,
+    "brew": null
+  },
+  "bootstrap": {
+    "kind": "print",
+    "target": ".agents/harness-devkit/STANDARDS.md"
+  }
+}
