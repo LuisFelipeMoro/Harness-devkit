@@ -2,7 +2,7 @@
 
 ## Phase 1 — Map sub-agent call
 
-Dispatch one read-only `explore` subagent at tier `fast` (`dispatch-subagent explorer fast`) with this prompt:
+Dispatch one read-only `explorer` subagent at tier `fast` (`dispatch-subagent explorer fast`) with this prompt:
 
 ```text
 prompt: "Map [cwd]. Return one table: List · file:line · Symbol · Observation.
