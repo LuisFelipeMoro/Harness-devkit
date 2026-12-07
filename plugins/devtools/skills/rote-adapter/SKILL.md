@@ -7,7 +7,7 @@ disable-model-invocation: true
 Dispatch the autonomous rote-adapter agent to build a new integration connector from scratch.
 
 ## Anti-patterns
-- Don't read the agent definition directly — dispatch it as the `coding-pipeline:rote-adapter` sub-agent to keep the 8-phase discovery out of main context
+- Don't read the agent definition directly — dispatch it as the `rote-adapter` subagent (tier `standard`) to keep the 8-phase discovery out of main context
 - Don't use this for integrations that already have an adapter — use `/rote` instead
 - Don't skip verification (Phase 6) — an adapter that doesn't verify is not complete
 

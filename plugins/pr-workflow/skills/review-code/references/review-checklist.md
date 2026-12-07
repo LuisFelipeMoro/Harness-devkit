@@ -85,7 +85,7 @@ A per-file or per-task review never sees the whole change at once, so a helper w
 two different Tasks rows is invisible until here. A perfect duplicate lints clean, types clean, and
 covers clean — this is the only place it gets caught before it becomes rework.
 
-Run `bash ~/.claude/git-hooks/dup-gate.sh` on the checked-out branch and quote its `introduced` / `pre-existing` line — the same verdict pre-push gives.
+Run the dup gate (`coding-pipeline/git-hooks/dup-gate.sh`, resolved by the standards' Path resolution rule) on the checked-out branch and quote its `introduced` / `pre-existing` line — the same verdict pre-push gives.
 
 - RD1 New symbol reimplements one that already exists (cite both `file:line`) → HIGH
 - RD2 Near-copy of an existing block, differing only in literals, types, or field names → HIGH

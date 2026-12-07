@@ -51,8 +51,8 @@ dependency, cloud resource, workflow). **Rigor High** when any of: sensitive or 
 payment/bank data, identity documents, authentication or account recovery, admin area, new public
 exposure, a new vendor receiving data. Otherwise baseline.
 
-### Step 1 — Scope map + secrets scan (1 Explore sub-agent, model: haiku)
-Multi-file grunt work — keep it out of main context. Dispatch one read-only Explore sub-agent with
+### Step 1 — Scope map + secrets scan (1 read-only `explore` subagent, tier `fast`)
+Multi-file grunt work — keep it out of main context. Dispatch one read-only `explore` subagent (tier `fast`) with
 the template in `references/scope-map-reference.md`.
 
 ### Step 2 — Scanner sensors

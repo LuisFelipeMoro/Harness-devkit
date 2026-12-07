@@ -11,7 +11,7 @@ rtk git diff --name-only --cached
 
 ## Reviewer payload
 
-Dispatch the Reviewer subagent — `coding-pipeline:reviewer` (or `reviewer` in a flat `~/.claude/agents` install). The subagent already carries its Reviewer role; do not read the agent file into the main context. Pass paths, never pasted contents:
+Dispatch the reviewer persona (`dispatch-subagent reviewer standard`). The subagent already carries its Reviewer role; do not read the agent file into the main context. Pass paths, never pasted contents:
 
 1. The diff range plus the changed-file paths — the Reviewer opens each changed file in full (not just the hunks), because context-sensitive checks need complete context. Paths, never pasted content.
 2. One-line gate summary: `"Gates: all green — {X}% coverage, {N} tests"`
