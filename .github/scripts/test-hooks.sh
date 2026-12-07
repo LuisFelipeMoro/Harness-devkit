@@ -39,6 +39,22 @@ expect() {          # expect <name> <hook> <json> <expected-exit> [env assignmen
     fi
 }
 
+# expect_patch <row> <hook> <payload> <expected-exit> — for an apply_patch payload the exit
+# code is the verdict, and a block must print its reason on stderr. The row label names the case.
+expect_patch() {
+    local row="$1" hook="$2" payload="$3" want="$4" err got
+    err=$(printf '%s' "$payload" | bash "$HOOKS/$hook" 2>&1 >/dev/null); got=$?
+    case "$want:$got:$err" in
+        0:0:*|2:2:"BLOCKED "*) pass=$((pass + 1)) ;;
+        *) echo "FAIL: $row — $hook exit $got (want $want), stderr was: $err"; fail=1 ;;
+    esac
+}
+
+# patch_json <cwd> <path> <path> -> apply_patch payload adding two files, one path per line
+patch_json() {
+    printf '{"cwd":"%s","tool_name":"apply_patch","tool_input":{"command":"*** Begin Patch\\n*** Add File: %s\\n+x\\n*** Add File: %s\\n+x\\n*** End Patch"}}' "$1" "$2" "$3"
+}
+
 # ── env-guard: secrets must stay unread, in either payload shape ─────────────
 expect "env flat"          env-guard.sh '{"file_path":"/r/.env"}' 2
 expect "env nested"        env-guard.sh '{"tool_input":{"file_path":"/r/.env"}}' 2
@@ -204,6 +220,14 @@ cp "$HOOKS/go-test-name-guard.sh" "$HOOKS/hook-lib.sh" "$ST/hooks/"
 printf 'exit 3\n' > "$ST/git-hooks/go-test-name.sh"
 got=$(printf '%s' "$(gtg_json "$GT/block/bar_test.go")" | env HOME="$GT/home" bash "$ST/hooks/go-test-name-guard.sh" >/dev/null 2>&1; echo $?)
 if [ "$got" = 0 ]; then pass=$((pass + 1)); else echo "FAIL: go-test-guard: fails open on internal error — stub shared script exit 3 gave $got (want 0)"; fail=1; fi
+# hd_go_guard_multi_patch: the unpaired test file is the first path of the patch, so the
+# guard must judge every path, not only the last one the joined list ends with.
+expect_patch "hd_go_guard_multi_patch" go-test-name-guard.sh "$(patch_json "$GT/block" bar_test.go notes.txt)" 2
+# hd_guards_single_path_unchanged: single-path Write payloads keep their exit codes.
+# go-test-name Write blocked
+expect "hd_guards_single_path_unchanged" go-test-name-guard.sh "$(gtg_json "$GT/block/bar_test.go")" 2
+# go-test-name Write paired allowed
+expect "hd_guards_single_path_unchanged" go-test-name-guard.sh "$(gtg_json "$GT/paired/foo_test.go")" 0
 rm -rf "$GT"
 
 # ── tasks-state-guard: tasks.json is written only by tasks_state.py ──
@@ -237,6 +261,14 @@ case "$checkout_out" in
     *"BLOCKED "*"exit=2") pass=$((pass + 1)) ;;
     *) echo "FAIL: tasks-state guard: checkout path containing docs/plans — want exit 2 with BLOCKED, got: $checkout_out"; fail=1 ;;
 esac
+# hd_tasks_guard_multi_patch: the plan state file is the second path of the patch, so the
+# guard must judge every path, not only the first one the patch names.
+expect_patch "hd_tasks_guard_multi_patch" tasks-state-guard.sh "$(patch_json "$TS" notes.txt docs/plans/x/tasks.json)" 2
+# hd_guards_single_path_unchanged: single-path Write payloads keep their exit codes.
+# tasks-state Write blocked
+expect "hd_guards_single_path_unchanged" tasks-state-guard.sh "$(tsg_json "$TS/docs/plans/x/tasks.json")" 2
+# tasks-state Write other json allowed
+expect "hd_guards_single_path_unchanged" tasks-state-guard.sh "$(tsg_json "$TS/src/tasks.json")" 0
 rm -rf "$TS"
 
 # ── delivery-gate: warns on unproven work, silent once a gate ran ────────────
