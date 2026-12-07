@@ -17,7 +17,7 @@ jobs:
     name: shell — shellcheck + syntax
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: shellcheck (error severity)
         run: |
           sudo apt-get update -qq && sudo apt-get install -y shellcheck
@@ -40,7 +40,7 @@ jobs:
     name: json — manifests valid
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: validate all JSON
         run: |
           fail=0
@@ -54,7 +54,7 @@ jobs:
     name: wiring — manifests, hooks, cross-references
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: python syntax
         run: |
           fail=0
@@ -75,7 +75,7 @@ jobs:
     name: hooks — guards behave
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           # full history: the git-hook and verify tests build refs against it.
           fetch-depth: 0
@@ -97,7 +97,7 @@ jobs:
     name: install — bootstrap and settings merge
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: installer behaviour tests
         # The settings merge edits a file holding the operator's permissions and
         # model config; a bad merge destroys work that is not recoverable from git.
@@ -107,8 +107,8 @@ jobs:
     name: opencode — plugin bridge tests
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '22'
       - name: opencode plugin behaviour tests

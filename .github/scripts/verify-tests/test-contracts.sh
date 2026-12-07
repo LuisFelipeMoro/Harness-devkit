@@ -1428,3 +1428,21 @@ test_harness_link() {  # a harnesses/ path that resolves nowhere fails the link 
 }
 test_harness_link; rc=$?
 check "harness_paths_in_link_check" 0 "$rc"
+
+# ── CI actions pinned by SHA (devkit-v5 H2, AC3): every uses: is a 40-hex commit ──
+ci_actions_pinned() {  # ci_actions_pinned <file> — 0 only if it has uses: lines and every one pins a 40-hex SHA
+    local uses
+    uses=$(grep -E '^[[:space:]]*(-[[:space:]]+)?uses:' "$1") || return 1
+    [ -n "$uses" ] || return 1
+    ! printf '%s\n' "$uses" | grep -qvE '@[0-9a-f]{40}([[:space:]]|$)'
+}
+test_ci_actions_sha_pinned() {  # the real ci.yml pins every uses: to a SHA, and the same check FAILs on a tag-pinned line
+    local tag="$W/ci-tag-pinned.yml" sha="$W/ci-sha-pinned.yml"
+    printf '      - uses: actions/checkout@v4\n' > "$tag" || return 1
+    printf '      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4\n' > "$sha" || return 1
+    ci_actions_pinned "$ROOT/.github/workflows/ci.yml" &&
+        ci_actions_pinned "$sha" &&
+        ! ci_actions_pinned "$tag"
+}
+test_ci_actions_sha_pinned; rc=$?
+check "hd_ci_actions_sha_pinned" 0 "$rc"
