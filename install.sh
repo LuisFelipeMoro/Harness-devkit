@@ -428,8 +428,9 @@ PYCHECK
 
 # ── harness selection ────────────────────────────────────────────────────────
 # The registry belongs to the harness core: load_registry validates every harness.json.
-# This reads it read-only and prints one "key detect" line per harness, in registry order.
-# The module is registered in sys.modules before it runs, because dataclasses needs that.
+# This reads it read-only and prints one "key detect npm brew" line per harness, in registry
+# order; an empty field prints as "-". The module is registered in sys.modules before it runs,
+# because dataclasses needs that.
 registry_rows() {   # registry_rows <source-dir>
     python3 -I - "$1/plugins/$PLUGIN_NAME/scripts/harness_install.py" "$1/plugins/$PLUGIN_NAME/harnesses" <<'PY'
 import importlib.util, pathlib, sys
@@ -444,7 +445,8 @@ except ValueError as exc:
     print("harness registry: %s" % exc, file=sys.stderr)
     sys.exit(1)
 for harness in sorted(registry.values(), key=lambda h: h.order):
-    print(harness.key, harness.detect)
+    fields = [harness.key, harness.detect, harness.install.npm or "", harness.install.brew or ""]
+    print(" ".join(field or "-" for field in fields))
 PY
 }
 
@@ -468,7 +470,8 @@ EOF
 
 detected_keys() {   # comma list of registered keys whose detect binary is on PATH
     local key detect out=""
-    while read -r key detect; do
+    while read -r key detect _; do
+        [ "$detect" = "-" ] && continue
         command -v "$detect" >/dev/null 2>&1 || continue
         out="${out:+$out,}$key"
     done <<EOF
@@ -485,6 +488,54 @@ check_known_keys() {   # check_known_keys <comma-list>
     done
 }
 
+# Interactive only on a tty (DEVKIT_FORCE_TTY=1 is the test seam) and never with --yes.
+interactive_tty() { [ "${DEVKIT_FORCE_TTY:-0}" = "1" ] || [ -t 0 ]; }
+
+# Numbered multi-select in registry order, pre-checked with the detected CLIs. A number toggles
+# its line; an empty line accepts. Sets SELECTED. EOF accepts the current marks, as Enter does.
+multiselect_harnesses() {
+    local keys="" marks="" det key n=0 i=0 token cur nxt reply
+    det=",$(detected_keys),"
+    while read -r key _; do
+        n=$((n + 1))
+        keys="$keys $key"
+        case "$det" in *",$key,"*) marks="${marks}1" ;; *) marks="${marks}0" ;; esac
+    done <<EOF
+$REGISTRY
+EOF
+    while :; do
+        say ""
+        say "  Harnesses (type a number to toggle, Enter to accept):"
+        i=0
+        for key in $keys; do
+            i=$((i + 1))
+            cur=" "; [ "${marks:$((i - 1)):1}" = 1 ] && cur="x"
+            printf '    %s) [%s] %s\n' "$i" "$cur" "$key"
+        done
+        printf '  > '
+        read -r reply || reply=""
+        [ -z "$reply" ] && break
+        for token in $(printf '%s' "$reply" | tr ',' ' '); do
+            case "$token" in
+                *[!0-9]*|'') warn "'$token' is not a number"; continue ;;
+            esac
+            if [ "$token" -lt 1 ] || [ "$token" -gt "$n" ]; then
+                warn "$token is out of range 1-$n"; continue
+            fi
+            cur="${marks:$((token - 1)):1}"
+            if [ "$cur" = 1 ]; then nxt=0; else nxt=1; fi
+            marks="${marks:0:$((token - 1))}$nxt${marks:$token}"
+        done
+    done
+    SELECTED=""
+    i=0
+    for key in $keys; do
+        i=$((i + 1))
+        [ "${marks:$((i - 1)):1}" = 1 ] && SELECTED="${SELECTED:+$SELECTED,}$key"
+    done
+    [ -n "$SELECTED" ] || usage_fail "no harness selected; type a number to pick one, or use --harness KEY"
+}
+
 # Sets SELECTED: the comma list this run installs into.
 select_harnesses() {
     if [ "$ALL_HARNESSES" = 1 ]; then
@@ -492,6 +543,8 @@ select_harnesses() {
     elif [ -n "$HARNESS_KEYS" ]; then
         check_known_keys "$HARNESS_KEYS"
         SELECTED="$HARNESS_KEYS"
+    elif [ "$ASSUME_YES" = 0 ] && interactive_tty; then
+        multiselect_harnesses
     else
         SELECTED="$(detected_keys)"
         [ -n "$SELECTED" ] || usage_fail "no harness CLI found on PATH. Name the harness with --harness KEY, or use --all. Valid keys: $(valid_keys_text)"
@@ -503,6 +556,39 @@ has_harness() {   # has_harness <key>: 0 when the key is in SELECTED
         *",$1,"*) return 0 ;;
         *)        return 1 ;;
     esac
+}
+
+# A selected harness whose CLI is absent keeps its files (the core wrote them); its install command
+# from harness.json is offered here. npm is preferred, brew second. Claude Code is handled by
+# install_claude_code, and a harness with no detect binary (generic) has no CLI to offer. Nothing is
+# piped to a shell: a declined, unattended or --no-deps run prints the command and runs nothing.
+offer_cli_installs() {
+    local key detect npm brew pm pkg cmd
+    while read -r key detect npm brew <&3; do
+        pm=""; pkg=""; cmd=""
+        [ "$detect" = "-" ] && continue
+        [ "$key" = claude ] && continue
+        has_harness "$key" || continue
+        command -v "$detect" >/dev/null 2>&1 && continue
+        if [ "$npm" != "-" ]; then cmd="npm install -g $npm"
+        elif [ "$brew" != "-" ]; then cmd="brew install $brew"
+        else warn "$key: '$detect' not found and harness.json lists no installer"; continue
+        fi
+        if [ "$npm" != "-" ] && command -v npm >/dev/null 2>&1; then pm=npm; pkg=$npm
+        elif [ "$brew" != "-" ] && command -v brew >/dev/null 2>&1; then pm=brew; pkg=$brew
+        fi
+        warn "$key: '$detect' not found; its files are installed. Install command: $cmd"
+        if [ "$DRY_RUN" = "1" ]; then say "  would offer: $cmd"; continue; fi
+        if [ "$SKIP_DEPS" = "1" ] || [ -z "$pm" ]; then continue; fi
+        if confirm "install $key with $pm?"; then
+            if [ "$pm" = npm ]; then npm install -g "$pkg"; else brew install "$pkg"; fi \
+                || warn "$key install failed; its files are in place"
+        else
+            warn "$key CLI not installed; run: $cmd"
+        fi
+    done 3<<EOF
+$REGISTRY
+EOF
 }
 
 # The harness install core, with this run's options. The core owns the state file,
@@ -585,6 +671,7 @@ fi
 
 step "3/4  harness installs → $TARGET_HOME"
 run_core --harness "$SELECTED" || die "harness install failed — see above"
+offer_cli_installs
 
 step "4/4  verify wiring"
 if ! has_harness claude; then

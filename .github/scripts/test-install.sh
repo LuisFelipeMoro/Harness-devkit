@@ -500,7 +500,116 @@ SH
 chmod +x "$FAKE/npm"
 ( cd "$WORK" && PATH="$FAKE:$SHADOW" "$BASH" "$REPO/install.sh" --harness generic --yes --home "$H" ) >/dev/null 2>&1; rc=$?
 [ "$rc" = 0 ] && grep -qx 'install -g jscpd' "$NPM_LOG" 2>/dev/null
-check "jscpd_installed_for_any_harness" "exit=$rc, or fake npm was not called with 'install -g jscpd' (log: $(cat "$NPM_LOG" 2>/dev/null))" $?
+r=$?
+check "jscpd_installed_for_any_harness" "exit=$rc, or fake npm was not called with 'install -g jscpd' (log: $(cat "$NPM_LOG" 2>/dev/null))" $r
+rm -rf "$H" "$WORK" "$FAKE"
+
+# Harness selection (T3b). Every run below sends stdin from /dev/null or a fixed answer, so a developer's
+# terminal can never leave a prompt waiting; DEVKIT_FORCE_TTY=1 is the test-only seam for the multi-select.
+state_keys() {   # state_keys <home>: the harness keys the install state records, sorted, comma-joined
+    python3 -I -c '
+import json, sys
+print(",".join(sorted(json.load(open(sys.argv[1], encoding="utf-8"))["harnesses"])))' \
+        "$1/.local/state/harness-devkit/install-state.json" 2>/dev/null
+}
+
+fake_bin() {   # fake_bin <dir> <name>...: executables that exit 0 and log nothing
+    local d="$1" n; shift
+    mkdir -p "$d"
+    for n in "$@"; do printf '#!/bin/sh\nexit 0\n' > "$d/$n"; chmod +x "$d/$n"; done
+}
+
+# selection_installs_only_named — --harness codex installs codex and nothing another harness owns
+H="$(newhome)"; WORK="$(newhome)"
+( cd "$WORK" && PATH="$SHADOW" "$BASH" "$REPO/install.sh" --harness codex --no-deps --home "$H" ) </dev/null >/dev/null 2>&1; rc=$?
+[ "$rc" = 0 ] && [ "$(state_keys "$H")" = codex ] && [ -f "$H/.codex/agents/qa.toml" ] \
+    && [ ! -e "$H/.claude" ] && [ ! -e "$H/.config/opencode" ] && [ ! -e "$H/.dsh" ]
+r=$?
+check "selection_installs_only_named" "exit=$rc, state=$(state_keys "$H"), or a file outside codex's directories was written" $r
+rm -rf "$H" "$WORK"
+
+# all_installs_every_harness — --all records all five keys, and each harness's marker file exists
+H="$(newhome)"; WORK="$(newhome)"; FAKE="$(newhome)"
+fake_bin "$FAKE" claude codex opencode dsh
+( cd "$WORK" && PATH="$FAKE:$SHADOW" "$BASH" "$REPO/install.sh" --all --no-deps --home "$H" ) </dev/null >/dev/null 2>&1; rc=$?
+[ "$rc" = 0 ] && [ "$(state_keys "$H")" = claude,codex,deepseek,generic,opencode ] \
+    && [ -f "$H/.claude/CLAUDE.md" ] && [ -f "$H/.codex/agents/qa.toml" ] \
+    && [ -f "$H/.config/opencode/plugins/harness-devkit.js" ] && [ -f "$H/.dsh/AGENTS.md" ] \
+    && [ -f "$H/.agents/harness-devkit/STANDARDS.md" ]
+r=$?
+check "all_installs_every_harness" "exit=$rc, state=$(state_keys "$H"), or a harness marker file is missing" $r
+rm -rf "$H" "$WORK" "$FAKE"
+
+# detect_default_noninteractive — with --yes and no flag, the default is what is on PATH: only opencode here
+H="$(newhome)"; WORK="$(newhome)"; FAKE="$(newhome)"
+fake_bin "$FAKE" opencode
+( cd "$WORK" && PATH="$FAKE:$SHADOW" "$BASH" "$REPO/install.sh" --yes --no-deps --home "$H" ) </dev/null >/dev/null 2>&1; rc=$?
+[ "$rc" = 0 ] && [ "$(state_keys "$H")" = opencode ]
+r=$?
+check "detect_default_noninteractive" "exit=$rc, state=$(state_keys "$H") (expected opencode alone)" $r
+rm -rf "$H" "$WORK" "$FAKE"
+
+# interactive_multiselect_prechecks_detected — the seam makes stdin a tty for the menu; Enter accepts the detected CLIs
+H="$(newhome)"; WORK="$(newhome)"; FAKE="$(newhome)"
+fake_bin "$FAKE" claude codex
+printf '\n' | ( cd "$WORK" && DEVKIT_FORCE_TTY=1 PATH="$FAKE:$SHADOW" "$BASH" "$REPO/install.sh" --no-deps --home "$H" ) >/dev/null 2>&1; rc=$?
+[ "$rc" = 0 ] && [ "$(state_keys "$H")" = claude,codex ]
+r=$?
+check "interactive_multiselect_prechecks_detected" "exit=$rc, state=$(state_keys "$H") (expected claude,codex from Enter)" $r
+rm -rf "$H" "$WORK" "$FAKE"
+
+# interactive_multiselect_toggles — typing 2 adds opencode to the detected pair; a second Enter accepts
+H="$(newhome)"; WORK="$(newhome)"; FAKE="$(newhome)"
+fake_bin "$FAKE" claude codex
+printf '2\n\n' | ( cd "$WORK" && DEVKIT_FORCE_TTY=1 PATH="$FAKE:$SHADOW" "$BASH" "$REPO/install.sh" --no-deps --home "$H" ) >/dev/null 2>&1; rc=$?
+[ "$rc" = 0 ] && [ "$(state_keys "$H")" = claude,codex,opencode ]
+r=$?
+check "interactive_multiselect_toggles" "exit=$rc, state=$(state_keys "$H") (expected claude,codex,opencode)" $r
+rm -rf "$H" "$WORK" "$FAKE"
+
+# missing_cli_offers_install — --yes accepts the offer: the harness.json npm args run exactly once
+H="$(newhome)"; WORK="$(newhome)"; FAKE="$(newhome)"; NPM_LOG="$FAKE/npm.log"
+cat > "$FAKE/npm" <<SH
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "$NPM_LOG"
+SH
+chmod +x "$FAKE/npm"
+( cd "$WORK" && PATH="$FAKE:$SHADOW" "$BASH" "$REPO/install.sh" --harness opencode --yes --home "$H" ) </dev/null >/dev/null 2>&1; rc=$?
+[ "$rc" = 0 ] && [ -f "$H/.config/opencode/plugins/harness-devkit.js" ] \
+    && [ "$(grep -cx 'install -g opencode-ai' "$NPM_LOG" 2>/dev/null)" = 1 ]
+r=$?
+check "missing_cli_offers_install" "exit=$rc, files missing, or npm was not run once with 'install -g opencode-ai' (log: $(cat "$NPM_LOG" 2>/dev/null))" $r
+rm -rf "$H" "$WORK" "$FAKE"
+
+# missing_cli_declined_warns — no tty and no --yes: files are written, the command is printed, npm is never run
+H="$(newhome)"; WORK="$(newhome)"; FAKE="$(newhome)"; NPM_LOG="$FAKE/npm.log"
+cat > "$FAKE/npm" <<SH
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "$NPM_LOG"
+SH
+chmod +x "$FAKE/npm"
+out="$( cd "$WORK" && PATH="$FAKE:$SHADOW" "$BASH" "$REPO/install.sh" --harness opencode --home "$H" 2>&1 </dev/null )"; rc=$?
+[ "$rc" = 0 ] && [ -f "$H/.config/opencode/plugins/harness-devkit.js" ] \
+    && printf '%s' "$out" | grep -q 'npm install -g opencode-ai' && [ ! -s "$NPM_LOG" ]
+r=$?
+check "missing_cli_declined_warns" "exit=$rc, files missing, the command is not printed, or npm ran (log: $(cat "$NPM_LOG" 2>/dev/null))" $r
+rm -rf "$H" "$WORK" "$FAKE"
+
+# claude_deps_only_with_claude — codex selected: the jscpd gate ran, but no Claude Code and no claude-mem preflight
+H="$(newhome)"; WORK="$(newhome)"; FAKE="$(newhome)"; NPM_LOG="$FAKE/npm.log"; NPX_LOG="$FAKE/npx.log"
+cat > "$FAKE/npm" <<SH
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "$NPM_LOG"
+SH
+cat > "$FAKE/npx" <<SH
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "$NPX_LOG"
+SH
+chmod +x "$FAKE/npm" "$FAKE/npx"
+( cd "$WORK" && PATH="$FAKE:$SHADOW" "$BASH" "$REPO/install.sh" --harness codex --yes --home "$H" ) </dev/null >/dev/null 2>&1; rc=$?
+[ "$rc" = 0 ] && grep -qx 'install -g jscpd' "$NPM_LOG" 2>/dev/null \
+    && ! grep -q '@anthropic-ai/claude-code' "$NPM_LOG" && [ ! -e "$NPX_LOG" ]
+check "claude_deps_only_with_claude" "exit=$rc, the jscpd gate did not run, Claude Code was installed, or claude-mem preflight ran" $?
 rm -rf "$H" "$WORK" "$FAKE"
 
 rm -rf "$SHADOW_ROOT"

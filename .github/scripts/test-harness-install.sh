@@ -562,5 +562,25 @@ if [ "$dp_rc1" = 0 ] && [ "$dp_rc2" = 0 ] && [ "$s" = 0 ]; then r=0; else r=1; f
 check "deepseek_profile_block" "installs exit=$dp_rc1/$dp_rc2, user entries lost, or the managed block is missing or duplicated" $r
 rm -rf "$DP"
 
+# uninstall_removes_only_owned — uninstalling opencode removes its files and leaves codex's skills and agents
+H="$(newhome)"; WORK="$(newhome)"
+( cd "$WORK" && bash "$REPO/install.sh" --harness codex,opencode --no-deps --home "$H" ) </dev/null >/dev/null 2>&1; irc=$?
+( cd "$WORK" && bash "$REPO/install.sh" --uninstall opencode --home "$H" ) </dev/null >/dev/null 2>&1; rc=$?
+[ "$irc" = 0 ] && [ "$rc" = 0 ] && [ -z "$(find "$H/.config/opencode" -type f 2>/dev/null)" ] \
+    && [ -d "$H/.agents/skills/code" ] && [ -f "$H/.codex/agents/qa.toml" ] \
+    && [ "$(python3 -I -c 'import json,sys; print(",".join(sorted(json.load(open(sys.argv[1]))["harnesses"])))' "$H/.local/state/harness-devkit/install-state.json")" = codex ]
+check "uninstall_removes_only_owned" "install exit=$irc, uninstall exit=$rc, opencode files left, or codex's skills/agents/state were touched" $?
+rm -rf "$H" "$WORK"
+
+# devkit_home_refcounted — the devkit home is shared by codex and deepseek: it outlives the first uninstall
+H="$(newhome)"; WORK="$(newhome)"
+( cd "$WORK" && bash "$REPO/install.sh" --harness codex,deepseek --no-deps --home "$H" ) </dev/null >/dev/null 2>&1; irc=$?
+( cd "$WORK" && bash "$REPO/install.sh" --uninstall deepseek --home "$H" ) </dev/null >/dev/null 2>&1; rc1=$?
+kept=0; [ -f "$H/.agents/harness-devkit/STANDARDS.md" ] && kept=1
+( cd "$WORK" && bash "$REPO/install.sh" --uninstall codex --home "$H" ) </dev/null >/dev/null 2>&1; rc2=$?
+[ "$irc" = 0 ] && [ "$rc1" = 0 ] && [ "$rc2" = 0 ] && [ "$kept" = 1 ] && [ ! -e "$H/.agents/harness-devkit" ]
+check "devkit_home_refcounted" "install exit=$irc, uninstall exits=$rc1/$rc2, devkit home kept after deepseek=$kept, or not removed after codex" $?
+rm -rf "$H" "$WORK"
+
 echo "harness install tests: $pass passed, exit=$fail"
 exit $fail
