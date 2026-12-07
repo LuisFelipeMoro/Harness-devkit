@@ -5,18 +5,24 @@
 # `foo_test.go`). The rule lives in git-hooks/go-test-name.sh, shared with
 # checkpoint-m and pre-commit so the three gates cannot drift. That script judges
 # paths that exist, so the guard asks it about a throwaway mirror of the target
-# directory: file names only, nothing written into the tree. Existing files are
+# directories: file names only, nothing written into the tree. Existing files are
 # never judged, because renaming them is the coder's call. An apply_patch payload
-# names several files, one per line; every one is judged.
-# Exit 2 blocks the call and prints the shared script's message on stderr, and
-# only when the shared script exits 1 (its naming verdict). Every other outcome
-# exits 0 silently: shared script not found, scratch mirror not made, shared
-# script exiting anything but 0 or 1. A guard fault must never block every
+# names several files, one per line; every new one is judged in ONE shared-script call
+# over one mirror, so the guard stays inside the 3 s hook timeout. A patch over
+# PATH_CAP paths is blocked outright, since a timed-out hook does not block.
+# Exit 2 blocks the call and prints the reason on stderr: the shared script's naming verdict
+# (exit 1), the PATH_CAP refusal, or a directory collision the mirror cannot keep apart.
+# Every other outcome exits 0 silently: shared script not found, scratch mirror not made,
+# shared script exiting anything but 0 or 1. A guard fault must never block every
 # test-file Write (fail open, A05).
 set -u
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=./hook-lib.sh
 . "$SCRIPT_DIR/hook-lib.sh"
+
+# The most paths one call may name. Above it the guard cannot judge them all within its
+# timeout, so the call is refused with the cap named. tasks-state-guard.sh carries the same cap.
+PATH_CAP=200
 
 # block <message> — the agent learns the naming rule at the moment it writes.
 block() {
@@ -26,26 +32,67 @@ block() {
 
 devkit_hook_enabled "pre:write:go-test-name" || exit 0
 
-# scratch_verdict <shared> <abs> <rel> — runs the shared naming script on a mirror of the
-# target directory. It runs in a subshell so the mirror is removed on every exit path.
-# Prints the shared script's message and exits 1 only on its naming verdict; every other
-# outcome exits 0 (fail open).
-scratch_verdict() {
-    local shared="$1" abs="$2" rel="$3" reldir realdir f out rc
+# new_test_pairs <cwd> reads every target on stdin and prints, for each new `*_test.go` (one
+# that does not exist yet), two lines: its normalised absolute path, then its path relative
+# to cwd (or without the leading slash when outside cwd). Existing files print nothing.
+# Exit 3 when two targets land in one relative directory from two real directories: the
+# mirror could not keep their siblings apart, so the caller blocks rather than guess.
+new_test_pairs() {
+    python3 -I -c '
+import os, sys
+cwd = os.path.normpath(sys.argv[1])
+seen = {}
+for target in sys.stdin.read().split("\n"):
+    if not target.endswith("_test.go"):
+        continue
+    ab = os.path.normpath(target if target.startswith("/") else os.path.join(cwd, target))
+    # Only creation is judged: renaming an existing file is a choice its author makes.
+    if os.path.exists(ab):
+        continue
+    rel = ab[len(cwd) + 1:] if ab.startswith(cwd + "/") else ab.lstrip("/")
+    reldir = os.path.dirname(rel) or "."
+    if seen.setdefault(reldir, os.path.dirname(ab)) != os.path.dirname(ab):
+        sys.exit(3)
+    print(ab)
+    print(rel)
+' "$1" 2>/dev/null
+}
+
+# judge_all <shared> <pairs> — runs the shared naming script once over a mirror of every
+# target directory. The mirror holds each directory's sibling .go names plus the targets, so
+# the shared script sees the same pairing it would see in the tree. It runs in a subshell so
+# the mirror is removed on every exit path. Prints the shared script's message and exits 1
+# only on its naming verdict; every other outcome exits 0 (fail open).
+judge_all() {
+    local shared="$1" pairs="$2" abs rel reldir realdir f out rc
+    local rels=() mirrored=$'\n'
     # SCRATCH is global on purpose: the EXIT trap runs after this function's locals are gone.
     SCRATCH=""
     trap '[ -z "$SCRATCH" ] || rm -rf "$SCRATCH"' EXIT
     SCRATCH="$(mktemp -d "${TMPDIR:-/tmp}/go-test-name.XXXXXX")" || exit 0
-    # Mirror the target directory by name only, so the shared script sees the same
-    # siblings and the same relative path it would see in the tree.
-    reldir="$(dirname "$rel")"
-    mkdir -p "$SCRATCH/$reldir" || exit 0
-    realdir="$(dirname "$abs")"
-    for f in "$realdir"/*.go; do
-        [ -f "$f" ] && : > "$SCRATCH/$reldir/$(basename "$f")"
-    done
-    : > "$SCRATCH/$rel" || exit 0
-    out="$(cd "$SCRATCH" && bash "$shared" "$rel" 2>&1)"
+    while IFS= read -r abs && IFS= read -r rel; do
+        case "$rel" in
+            */*) reldir="${rel%/*}" ;;
+            *) reldir="." ;;
+        esac
+        # Each directory is mirrored once, however many of its files the patch names.
+        case "$mirrored" in
+            *$'\n'"$reldir"$'\n'*) ;;
+            *)
+                mirrored="$mirrored$reldir"$'\n'
+                mkdir -p "$SCRATCH/$reldir" || exit 0
+                realdir="${abs%/*}"
+                [ -n "$realdir" ] || realdir="/"
+                for f in "$realdir"/*.go; do
+                    [ -f "$f" ] && : > "$SCRATCH/$reldir/${f##*/}"
+                done
+                ;;
+        esac
+        : > "$SCRATCH/$rel" || exit 0
+        rels+=("$rel")
+    done <<< "$pairs"
+    [ "${#rels[@]}" -gt 0 ] || exit 0
+    out="$(cd "$SCRATCH" && bash "$shared" "${rels[@]}" 2>&1)"
     rc=$?
     if [ "$rc" -eq 1 ]; then
         printf '%s' "$out"
@@ -54,57 +101,37 @@ scratch_verdict() {
     exit 0
 }
 
-# check_path <file_path> <cwd> — exits 2 (via block) when the path is a new Go test file
-# the shared script rejects. Returns 0 for every other path and for an internal fault on
-# this path (fail open), so the remaining paths of the same call are still judged.
-check_path() {
-    local target="$1" cwd="$2" abs rel shared="" cand out rc
-    case "$target" in
-        *_test.go) ;;
-        *) return 0 ;;
-    esac
-
-    case "$target" in
-        /*) abs="$target" ;;
-        *) abs="$cwd/$target" ;;
-    esac
-    # Lexical normalisation: `..` must not let the mirror escape its scratch dir, and a
-    # doubled slash must not hide the cwd prefix.
-    abs="$(python3 -c 'import os, sys; print(os.path.normpath(sys.argv[1]))' "$abs" 2>/dev/null)"
-    [ -n "$abs" ] || return 0
-
-    # Only creation is judged: an existing file is rewritten or renamed by the coder's choice.
-    [ -e "$abs" ] && return 0
-
-    for cand in "$SCRIPT_DIR/../git-hooks/go-test-name.sh" "${HOME:-}/.claude/git-hooks/go-test-name.sh"; do
-        if [ -n "${HOME:-}" ] || [ "$cand" != "/.claude/git-hooks/go-test-name.sh" ]; then
-            if [ -f "$cand" ]; then
-                shared="$cand"
-                break
-            fi
-        fi
-    done
-    [ -n "$shared" ] || return 0
-
-    case "$abs" in
-        "$cwd"/*) rel="${abs#"$cwd"/}" ;;
-        *) rel="${abs#/}" ;;
-    esac
-
-    out="$(scratch_verdict "$shared" "$abs" "$rel")"
-    rc=$?
-    [ "$rc" -eq 0 ] || block "$out"
-    return 0
-}
-
 input=$(cat)
 # One line per touched path: an apply_patch payload joins its paths with newlines.
 targets="$(devkit_field "$input" file_path)"
 cwd="$(devkit_field "$input" cwd)"
 [ -n "$cwd" ] || cwd="$PWD"
-cwd="$(python3 -c 'import os, sys; print(os.path.normpath(sys.argv[1]))' "$cwd" 2>/dev/null)"
-[ -n "$cwd" ] || cwd="/"
-while IFS= read -r target; do
-    check_path "$target" "$cwd"
-done <<< "$targets"
+
+count="$(printf '%s\n' "$targets" | grep -c .)"
+if [ "$count" -gt "$PATH_CAP" ]; then
+    block "go-test-name: apply_patch names $count paths, over the $PATH_CAP-path cap this guard judges per call — split the patch so every new test file is judged."
+fi
+
+pairs="$(printf '%s\n' "$targets" | new_test_pairs "$cwd")"
+pairs_rc=$?
+if [ "$pairs_rc" -eq 3 ]; then
+    block "go-test-name: two new test files in this patch resolve to one directory from two real locations, so they cannot be judged together; split the patch."
+fi
+[ "$pairs_rc" -eq 0 ] || exit 0
+[ -n "$pairs" ] || exit 0
+
+shared=""
+for cand in "$SCRIPT_DIR/../git-hooks/go-test-name.sh" "${HOME:-}/.claude/git-hooks/go-test-name.sh"; do
+    if [ -n "${HOME:-}" ] || [ "$cand" != "/.claude/git-hooks/go-test-name.sh" ]; then
+        if [ -f "$cand" ]; then
+            shared="$cand"
+            break
+        fi
+    fi
+done
+[ -n "$shared" ] || exit 0
+
+out="$(judge_all "$shared" "$pairs")"
+rc=$?
+[ "$rc" -eq 0 ] || block "$out"
 exit 0

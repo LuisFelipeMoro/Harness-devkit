@@ -1258,6 +1258,84 @@ got=$(printf '%s' "$(ap_json '*** Begin Patch\n*** End Patch')" | bash "$HOOKS/t
 if [ "$got" = 0 ]; then pass=$((pass + 1)); else echo "FAIL: apply_patch_garbage_fails_open — header-less patch gave $got (want 0)"; fail=1; fi
 rm -rf "$AP"
 
+# ── sl: the write guards judge every path of a patch, and cap the count ──────
+# A multi-file patch is judged in one pass: a guard that forks per path outruns the 3 s hook
+# timeout, and a timed-out hook does not block, so the unjudged paths pass. A patch over
+# 200 paths is blocked outright, naming the cap, so no path goes unjudged. Wall time is the
+# child's span on python3's monotonic clock; a timed row runs three times, all must hold.
+SL="$(mktemp -d "${TMPDIR:-/tmp}/sl-test.XXXXXX")"
+mkdir -p "$SL/docs/plans/x" "$SL/gt" "$SL/gm"
+for i in $(seq 0 98); do : > "$SL/gt/t$i.go"; done
+: > "$SL/gm/keep.go"
+
+# sl_payload <out> <cwd> <prefix> <suffix> <n> [path...] — an apply_patch payload with <n> paths
+# prefix<i>suffix, then the given paths in order, each as one Add File header.
+sl_payload() {
+    python3 -I -c '
+import json, sys
+out, cwd, prefix, suffix, n = sys.argv[1:6]
+paths = [prefix + str(i) + suffix for i in range(int(n))] + sys.argv[6:]
+text = "*** Begin Patch\n" + "".join("*** Add File: %s\n+x\n" % p for p in paths) + "*** End Patch"
+json.dump({"cwd": cwd, "tool_name": "apply_patch", "tool_input": {"command": text}}, open(out, "w"))
+' "$@"
+}
+
+# sl_run <hook> <payload-file> -> SL_RC exit code, SL_SECS wall seconds of the hook, SL_ERR stderr
+sl_run() {
+    local res
+    res="$(python3 -I -c '
+import subprocess, sys, time
+t0 = time.monotonic()
+p = subprocess.run(["bash", sys.argv[1]], stdin=open(sys.argv[2], "rb"), stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+sys.stdout.write("%d\n%.3f\n" % (p.returncode, time.monotonic() - t0))
+sys.stdout.write(p.stderr.decode("utf-8", "replace"))
+' "$HOOKS/$1" "$2")"
+    SL_RC="$(printf '%s\n' "$res" | sed -n 1p)"
+    SL_SECS="$(printf '%s\n' "$res" | sed -n 2p)"
+    SL_ERR="$(printf '%s\n' "$res" | sed -n '3,$p')"
+}
+
+# sl_expect <row> <hook> <payload-file> <want-exit> <needle> [runs] — the hook exits <want-exit>,
+# its stderr names <needle>, and each run finishes inside the 3 s bound.
+sl_expect() {
+    local row="$1" hook="$2" payload="$3" want="$4" needle="$5" runs="${6:-1}" n=0
+    while [ "$n" -lt "$runs" ]; do
+        n=$((n + 1))
+        sl_run "$hook" "$payload"
+        case "$SL_ERR" in *"$needle"*) ;; *) echo "FAIL: $row — stderr lacks '$needle': $SL_ERR"; fail=1; return ;; esac
+        if [ "$SL_RC" != "$want" ]; then echo "FAIL: $row — $hook exit $SL_RC (want $want)"; fail=1; return; fi
+        if ! awk -v s="$SL_SECS" 'BEGIN { exit !(s + 0 < 3) }'; then
+            echo "FAIL: $row — $hook took ${SL_SECS}s on run $n (bound 3 s)"; fail=1; return
+        fi
+        echo "$row run $n: exit $SL_RC in ${SL_SECS}s"
+    done
+    pass=$((pass + 1))
+}
+
+# sl_tasks_guard_many_paths: 2000 paths, the protected tasks.json last — blocked within the bound.
+sl_payload "$SL/many-tasks.json" "$SL" notes/f .txt 2000 docs/plans/x/tasks.json
+sl_expect "sl_tasks_guard_many_paths" tasks-state-guard.sh "$SL/many-tasks.json" 2 "BLOCKED" 3
+# sl_go_guard_many_test_files: 100 new *_test.go paths, one unpaired last — blocked within the bound.
+sl_payload "$SL/many-go.json" "$SL" gt/t _test.go 99 gt/orphan_test.go
+sl_expect "sl_go_guard_many_test_files" go-test-name-guard.sh "$SL/many-go.json" 2 "orphan_test.go" 3
+# sl_guard_path_cap: 201 harmless paths are blocked by both guards, the reason naming the cap.
+sl_payload "$SL/cap.json" "$SL" notes/f .txt 201
+sl_expect "sl_guard_path_cap" tasks-state-guard.sh "$SL/cap.json" 2 "200-path cap"
+sl_expect "sl_guard_path_cap" go-test-name-guard.sh "$SL/cap.json" 2 "200-path cap"
+# sl_tasks_guard_middle_path / sl_go_guard_middle_path: the protected path sits between two
+# harmless ones, so a guard that only reads the first or last path misses it.
+sl_payload "$SL/mid-tasks.json" "$SL" "" "" 0 notes.txt docs/plans/x/tasks.json other.txt
+sl_expect "sl_tasks_guard_middle_path" tasks-state-guard.sh "$SL/mid-tasks.json" 2 "BLOCKED"
+sl_payload "$SL/mid-go.json" "$SL" "" "" 0 notes.txt gm/orphan_test.go other.txt
+sl_expect "sl_go_guard_middle_path" go-test-name-guard.sh "$SL/mid-go.json" 2 "orphan_test.go"
+# sl_go_guard_dir_collision: q/a_test.go (inside cwd) and /q/b_test.go (outside it) land in one
+# relative directory from two real ones. Their siblings must not be merged, so the patch is
+# blocked for a split rather than judged on a mirror that mixes them.
+mkdir -p "$SL/cw/q"
+sl_payload "$SL/collide.json" "$SL/cw" "" "" 0 q/a_test.go /q/b_test.go
+sl_expect "sl_go_guard_dir_collision" go-test-name-guard.sh "$SL/collide.json" 2 "split the patch"
+rm -rf "$SL"
+
 # ── guard block reasons reach stderr (T16) ───────────────────────────────────
 # Claude Code and Codex feed only stderr back to the model on exit 2. A reason printed to
 # stdout reaches nobody, and the model reads "No stderr output". Each check runs the hook
