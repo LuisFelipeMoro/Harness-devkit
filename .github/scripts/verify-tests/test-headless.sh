@@ -558,3 +558,84 @@ PY
 ); rc=$?
 check "sl1_timeout_kills_group" 0 "$rc" "$out" "state=timeout child=dead"
 
+# ── rv1 (review round 1): prompt after `--`, error signals reach the record ──
+# rv1_opencode_prompt_after_separator — a prompt that starts with `-` must not parse as a flag (finding 4).
+out=$(hl_py <<'PY'
+from headless import CLIS
+fresh = CLIS["opencode"].build_argv("-rf /", "m", 1.0, "/t", "Bash", None, None)
+resumed = CLIS["opencode"].build_argv("-rf /", "m", 1.0, "/t", "Bash", "ses_1", None)
+ok = fresh[-2:] == ["--", "-rf /"] and resumed[-2:] == ["--", "-rf /"]
+print("sep" if ok else f"differs={fresh} {resumed}")
+PY
+); rc=$?
+check "rv1_opencode_prompt_after_separator" 0 "$rc" "$out" "sep"
+
+out=$(hl_py <<'PY'
+from headless import CLIS
+fresh = CLIS["codex"].build_argv("-rf /", "m", 1.0, "/t", "Bash", None, None)
+resumed = CLIS["codex"].build_argv("-rf /", "m", 1.0, "/t", "Bash", "thr_1", None)
+ok = fresh[-2:] == ["--", "-rf /"] and resumed[-2:] == ["--", "-rf /"]
+print("sep" if ok else f"differs={fresh} {resumed}")
+PY
+); rc=$?
+check "rv1_codex_prompt_after_separator" 0 "$rc" "$out" "sep"
+
+# rv1_clean_stream_stays_ok — a stream with no error signal still reads as ok (guards over-broad fixes).
+out=$(hl_py <<'PY'
+import json
+from headless import CLIS, run_stage
+lines = [{"type": "text", "sessionID": "ses_1", "part": {"text": "all good"}}]
+body = "\n".join(json.dumps(l) for l in lines) + "\n"
+r = run_stage("code", "P", "m", ".", budget_usd=1.0, tmp_dir=".", allowed_tools="Bash",
+              runner=lambda a, c: (0, body, ""), cli=CLIS["opencode"])
+print(f"status={r.status} subtype={r.subtype}")
+PY
+); rc=$?
+check "rv1_clean_stream_stays_ok" 0 "$rc" "$out" "status=ok subtype=success"
+
+# rv1_opencode_error_event — an error event fails the stage even though text parsed and exit was 0.
+out=$(hl_py <<'PY'
+import json
+from headless import CLIS, run_stage
+lines = [
+    {"type": "text", "sessionID": "ses_1", "part": {"text": "partial answer"}},
+    {"type": "error", "sessionID": "ses_1", "error": {"name": "APIError"}},
+]
+body = "\n".join(json.dumps(l) for l in lines) + "\n"
+r = run_stage("code", "P", "m", ".", budget_usd=1.0, tmp_dir=".", allowed_tools="Bash",
+              runner=lambda a, c: (0, body, ""), cli=CLIS["opencode"])
+print(f"status={r.status} subtype={r.subtype}")
+PY
+); rc=$?
+check "rv1_opencode_error_event" 0 "$rc" "$out" "status=error subtype=error"
+
+# rv1_codex_turn_failed — codex's turn.failed event fails the stage on exit 0.
+out=$(hl_py <<'PY'
+import json
+from headless import CLIS, run_stage
+lines = [
+    {"type": "thread.started", "thread_id": "thr_1"},
+    {"type": "item.completed", "item": {"type": "agent_message", "text": "half done"}},
+    {"type": "turn.failed"},
+]
+body = "\n".join(json.dumps(l) for l in lines) + "\n"
+r = run_stage("code", "P", "m", ".", budget_usd=1.0, tmp_dir=".", allowed_tools="Bash",
+              runner=lambda a, c: (0, body, ""), cli=CLIS["codex"])
+print(f"status={r.status} subtype={r.subtype}")
+PY
+); rc=$?
+check "rv1_codex_turn_failed" 0 "$rc" "$out" "status=error subtype=error"
+
+# rv1_failed_exit_subtype — a non-zero exit is recorded as an error subtype, not as "success".
+out=$(hl_py <<'PY'
+import json
+from headless import CLIS, run_stage
+lines = [{"type": "item.completed", "item": {"type": "agent_message", "text": "looks fine"}}]
+body = "\n".join(json.dumps(l) for l in lines) + "\n"
+r = run_stage("code", "P", "m", ".", budget_usd=1.0, tmp_dir=".", allowed_tools="Bash",
+              runner=lambda a, c: (1, body, ""), cli=CLIS["codex"])
+print(f"status={r.status} subtype={r.subtype}")
+PY
+); rc=$?
+check "rv1_failed_exit_subtype" 0 "$rc" "$out" "status=error subtype=error"
+

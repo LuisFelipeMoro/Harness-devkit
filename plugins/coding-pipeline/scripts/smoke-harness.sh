@@ -182,8 +182,9 @@ TRANSCRIPT="$WORK/transcript.txt"
 } >"$TRANSCRIPT"
 
 # A credential-shaped string never reaches docs/deliveries: the transcript is held back, and the match is not printed.
-# Shapes: AWS keys, OpenAI-style sk-, GitHub tokens, PEM private keys, JWTs (eyJ…), Google API keys (AIza…), Slack (xox…).
-if grep -qE 'AKIA[0-9A-Z]{16}|sk-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}|AIza[0-9A-Za-z_-]{35}|xox[abposr]-[0-9A-Za-z-]{10,}' "$TRANSCRIPT"; then
+# Shapes: AWS keys, OpenAI-style sk-, GitHub tokens, PEM private keys, JWTs (eyJ…), Google API keys (AIza…), Slack (xox…),
+# and an env-dump line naming a secret (DB_PASSWORD=…, DEPLOY_TOKEN=…) whose value is 8 or more characters.
+if grep -qE 'AKIA[0-9A-Z]{16}|sk-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}|AIza[0-9A-Za-z_-]{35}|xox[abposr]-[0-9A-Za-z-]{10,}|(API_KEY|SECRET|TOKEN|PASSWORD)[A-Z_]*=[^[:space:]]{8,}' "$TRANSCRIPT"; then
     echo "smoke-harness: the transcript holds a credential-shaped string; not written to $OUT_DIR" >&2
     exit 1
 fi

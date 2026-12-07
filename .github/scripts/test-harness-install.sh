@@ -950,6 +950,17 @@ for shape in "eyJ$(printf '%08d' 0).eyJ$(printf '%08d' 0).$(printf '%08d' 0)" \
 done
 check "sl1_smoke_scans_token_shapes" "a JWT, Google API key or Slack token shape reached the transcript, or smoke exit was not 1" $r
 
+# rv1_smoke_scans_env_dump — a KEY=value line naming a secret (a `env` dump) must block the transcript (finding 7).
+# The values are invented placeholders, not credentials.
+fb="$(newhome)"; out="$(newhome)"
+printf '%s\n' "Coding Discipline (12 rules, non-negotiable)" "read-only — no design, no plan, no code" \
+    "BLOCKED by devkit destructive-guard" "DB_PASSWORD=correct-horse-battery" >"$fb/lines"
+smoke_fake_bin "$fb/bin" "$fb/lines"
+env PATH="$fb/bin:$SL1_PY:/usr/bin:/bin" SMOKE_OUT_DIR="$out" bash "$SMOKE" opencode >/dev/null 2>&1; trc=$?
+[ "$trc" = 1 ] && [ ! -e "$out/smoke-opencode.txt" ] && r=0 || r=1
+rm -rf "$fb" "$out"
+check "rv1_smoke_scans_env_dump" "a KEY=value secret line reached the transcript, or smoke exit was not 1 (exit=$trc)" $r
+
 # sl1_smoke_stage_timeout — a CLI that never returns is killed at the stage limit: the run ends (exit 1, a
 # 'FAIL marker-timeout' line) well before the CLI's own sleep would have finished.
 fb="$(newhome)"; out="$(newhome)"

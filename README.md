@@ -82,6 +82,11 @@ full harnesses ship adapters checked against the patterns other repos already us
 The generic harness has no hooks, so none of the guards (env, destructive command, read size, dispatch budget)
 runs under it. Its per-harness tool mapping is in [`harnesses/generic/tools.md`](plugins/coding-pipeline/harnesses/generic/tools.md).
 
+Two limits differ by harness. Only Claude Code enforces the per-stage `--budget-usd` cap: OpenCode, Codex and DSH
+enforce no budget, so their stages report cost 0 and never stop on a budget. Their stages are still bounded by the
+timeout. The OpenCode plugin runs each PreToolUse guard under a 5-second limit; a guard that overruns fails open with
+a console warning and lets the tool call proceed, so a slow guard is a visible warning rather than a block.
+
 Per-harness notes: [Claude Code](plugins/coding-pipeline/harnesses/claude/tools.md) ·
 [OpenCode](plugins/coding-pipeline/harnesses/opencode/tools.md) ·
 [Codex CLI](plugins/coding-pipeline/harnesses/codex/tools.md) (install notes in [`harnesses/codex/README.md`](plugins/coding-pipeline/harnesses/codex/README.md)) ·

@@ -15,7 +15,7 @@ classify() — first match wins (AC7):
   1. a result line opens with "hit your ... limit"      -> limit, whatever the exit code
   2. subtype == "error_max_budget_usd"                  -> budget
   3. a NEEDS_USER: line in the result                   -> needs_user
-  4. exit != 0, timeout, or the binary not found        -> error
+  4. exit != 0, an error subtype, timeout, or no binary -> error
   5. otherwise                                          -> ok
 
 Sentinels are read only from the stage's final result text, and only the last occurrence of a
@@ -157,7 +157,7 @@ def classify(exit_code: int, payload: dict[str, Any]) -> str:
         return "budget"
     if last_sentinel(result, "NEEDS_USER") is not None:
         return "needs_user"
-    if exit_code != 0:
+    if exit_code != 0 or payload.get("subtype") == "error":
         return "error"
     return "ok"
 
@@ -281,15 +281,36 @@ def _events(stdout: str) -> list[dict[str, Any]] | None:
     return events or None
 
 
-def _normalised(result: str, session_id: str, turns: int) -> dict[str, Any]:
-    """The Claude-shaped payload for a CLI that reports no cost and no budget stop: cost 0, subtype success."""
+# Event types a CLI emits when the stage failed on its own terms, whatever the text it produced.
+_ERROR_EVENTS = ("error", "turn.failed")
+# read(events) -> (result text or None, session id, turn count) for one CLI's event shape.
+EventReader = Callable[[list[dict[str, Any]]], tuple[str | None, str, int]]
+
+
+def _normalised(result: str, session_id: str, turns: int, failed: bool) -> dict[str, Any]:
+    """The Claude-shaped payload for a CLI that reports no cost and no budget stop: cost 0.
+
+    `failed` sets the subtype to "error", which classify() reads as a failed stage even at exit 0.
+    """
     return {
         "result": result,
         "total_cost_usd": 0,
         "num_turns": turns,
         "session_id": session_id,
-        "subtype": "success",
+        "subtype": "error" if failed else "success",
     }
+
+
+def _from_events(stdout: str, read: EventReader) -> dict[str, Any] | None:
+    """The normalised payload for an NDJSON CLI, or None: unparsable stdout or no result text is never ok."""
+    events = _events(stdout)
+    if events is None:
+        return None
+    result, session, turns = read(events)
+    if not isinstance(result, str):
+        return None
+    failed = any(event.get("type") in _ERROR_EVENTS for event in events)
+    return _normalised(result, session, turns, failed)
 
 
 class OpenCodeCLI:
@@ -307,27 +328,26 @@ class OpenCodeCLI:
         if resume is not None:
             argv += ["--session", resume]
         argv += ["-m", model, "--auto"]
-        return argv + [prompt]
+        return argv + ["--", prompt]  # `--`: a prompt that starts with `-` is text, not a flag
 
     def stdin_text(self, prompt: str) -> str | None:
         return None
 
     def to_payload(self, stdout: str) -> dict[str, Any] | None:
-        events = _events(stdout)
-        if events is None:
-            return None
-        session = next((e["sessionID"] for e in events if isinstance(e.get("sessionID"), str)), "")
-        text_events = [e for e in events if "text" in str(e.get("type", ""))]
-        if not text_events:
-            return None
-        last = text_events[-1]
-        text = last.get("text")
-        if not isinstance(text, str):
-            part = last.get("part")
-            text = part.get("text") if isinstance(part, dict) else None
-        if not isinstance(text, str):
-            return None
-        return _normalised(text, session, 0)
+        return _from_events(stdout, _opencode_read)
+
+
+def _opencode_read(events: list[dict[str, Any]]) -> tuple[str | None, str, int]:
+    session = next((e["sessionID"] for e in events if isinstance(e.get("sessionID"), str)), "")
+    text_events = [e for e in events if "text" in str(e.get("type", ""))]
+    if not text_events:
+        return None, session, 0
+    last = text_events[-1]
+    text = last.get("text")
+    if not isinstance(text, str):
+        part = last.get("part")
+        text = part.get("text") if isinstance(part, dict) else None
+    return text, session, 0
 
 
 class CodexCLI:
@@ -341,31 +361,31 @@ class CodexCLI:
         resume: str | None, extra_args: list[str] | None,
     ) -> list[str]:
         # the workspace-write sandbox stands in for allowed_tools; budget_usd is not enforced by this CLI
+        # `--` before the prompt: a prompt that starts with `-` is text, not a flag
         if resume is not None:
-            return ["codex", "exec", "resume", resume, "--json", "-m", model, prompt]
-        return ["codex", "exec", "--json", "--sandbox", "workspace-write", "-m", model, prompt]
+            return ["codex", "exec", "resume", resume, "--json", "-m", model, "--", prompt]
+        return ["codex", "exec", "--json", "--sandbox", "workspace-write", "-m", model, "--", prompt]
 
     def stdin_text(self, prompt: str) -> str | None:
         return None
 
     def to_payload(self, stdout: str) -> dict[str, Any] | None:
-        events = _events(stdout)
-        if events is None:
-            return None
-        session, turns, result = "", 0, None
-        for event in events:
-            kind = event.get("type")
-            if kind == "thread.started" and not session:
-                session = str(event.get("thread_id") or "")
-            elif kind == "turn.completed":
-                turns += 1
-            elif kind == "item.completed":
-                item = event.get("item")
-                if isinstance(item, dict) and item.get("type") == "agent_message" and isinstance(item.get("text"), str):
-                    result = item["text"]
-        if result is None:
-            return None
-        return _normalised(result, session, turns)
+        return _from_events(stdout, _codex_read)
+
+
+def _codex_read(events: list[dict[str, Any]]) -> tuple[str | None, str, int]:
+    session, turns, result = "", 0, None
+    for event in events:
+        kind = event.get("type")
+        if kind == "thread.started" and not session:
+            session = str(event.get("thread_id") or "")
+        elif kind == "turn.completed":
+            turns += 1
+        elif kind == "item.completed":
+            item = event.get("item")
+            if isinstance(item, dict) and item.get("type") == "agent_message" and isinstance(item.get("text"), str):
+                result = item["text"]
+    return result, session, turns
 
 
 class DeepSeekCLI:
@@ -388,21 +408,20 @@ class DeepSeekCLI:
         return prompt
 
     def to_payload(self, stdout: str) -> dict[str, Any] | None:
-        events = _events(stdout)
-        if events is None:
-            return None
-        session, turns, final = "", 0, None
-        for event in events:
-            kind = event.get("type")
-            if kind == "session" and not session:
-                session = str(event.get("sessionId") or "")
-            elif kind == "status" and event.get("phase") == "turn_end":
-                turns += 1
-            elif kind == "final" and isinstance(event.get("text"), str):
-                final = event["text"]
-        if final is None:
-            return None
-        return _normalised(final, session, turns)
+        return _from_events(stdout, _deepseek_read)
+
+
+def _deepseek_read(events: list[dict[str, Any]]) -> tuple[str | None, str, int]:
+    session, turns, final = "", 0, None
+    for event in events:
+        kind = event.get("type")
+        if kind == "session" and not session:
+            session = str(event.get("sessionId") or "")
+        elif kind == "status" and event.get("phase") == "turn_end":
+            turns += 1
+        elif kind == "final" and isinstance(event.get("text"), str):
+            final = event["text"]
+    return final, session, turns
 
 
 CLIS: dict[str, HarnessCLI] = {
@@ -458,11 +477,14 @@ def run_stage(
     if payload is None and status == "ok":
         status = "error"  # exit 0 with no parsable result: nothing was measured
     usage = body.get("usage") if isinstance(body.get("usage"), dict) else {}
+    subtype = "unparsable output" if payload is None else str(body.get("subtype") or "")
+    if exit_code != 0 and subtype in ("", "success"):
+        subtype = "error"  # a failed exit never records as success
     return StageResult(
         stage=stage,
         status=status,
         exit_code=exit_code,
-        subtype="unparsable output" if payload is None else str(body.get("subtype") or ""),
+        subtype=subtype,
         reason="",
         model=model,
         cost_usd=_num(body.get("total_cost_usd")),
