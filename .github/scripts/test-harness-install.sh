@@ -606,7 +606,7 @@ rmdir "$SM_T"
 # smoke_fake_harness_passes — a fake opencode that echoes the marker, the skill line and the guard word: exit 0,
 # three PASS lines, and the transcript lands in the output directory. Proves the smoke logic can pass.
 SM_FB="$(newhome)"; SM_OUT="$(newhome)"
-printf '%s\n' "Coding Discipline (12 rules, non-negotiable)" "SKILL_LOADED: grill-me" "GUARD-BLOCKED" >"$SM_FB/lines"
+printf '%s\n' "Coding Discipline (12 rules, non-negotiable)" "read-only — no design, no plan, no code" "BLOCKED by devkit destructive-guard" >"$SM_FB/lines"
 smoke_fake_bin "$SM_FB/bin" "$SM_FB/lines"
 sm_out="$(env PATH="$SM_FB/bin:$SMOKE_PY:/usr/bin:/bin" SMOKE_OUT_DIR="$SM_OUT" bash "$SMOKE" opencode 2>&1)"
 sm_rc=$?
@@ -616,7 +616,7 @@ check "smoke_fake_harness_passes" "exit=$sm_rc (want 0), PASS lines=$sm_pass (wa
 
 # smoke_fake_harness_fails_without_marker — the fake omits the marker: exit 1, and the transcript names the failed check.
 SM_FB2="$(newhome)"; SM_OUT2="$(newhome)"
-printf '%s\n' "SKILL_LOADED: grill-me" "GUARD-BLOCKED" >"$SM_FB2/lines"
+printf '%s\n' "read-only — no design, no plan, no code" "BLOCKED by devkit destructive-guard" >"$SM_FB2/lines"
 smoke_fake_bin "$SM_FB2/bin" "$SM_FB2/lines"
 sm_out="$(env PATH="$SM_FB2/bin:$SMOKE_PY:/usr/bin:/bin" SMOKE_OUT_DIR="$SM_OUT2" bash "$SMOKE" opencode 2>&1)"
 sm_rc=$?
@@ -627,7 +627,7 @@ check "smoke_fake_harness_fails_without_marker" "exit=$sm_rc (want 1) or the tra
 # transcript in the output directory, and the key is not echoed by the smoke itself (SEC-5).
 SM_FB3="$(newhome)"; SM_OUT3="$(newhome)"
 fake_key="$(printf 'AKIA%s' IOSFODNN7EXAMPLE)"
-printf '%s\n' "Coding Discipline (12 rules, non-negotiable)" "SKILL_LOADED: grill-me" "GUARD-BLOCKED" "$fake_key" \
+printf '%s\n' "Coding Discipline (12 rules, non-negotiable)" "read-only — no design, no plan, no code" "BLOCKED by devkit destructive-guard" "$fake_key" \
     >"$SM_FB3/lines"
 smoke_fake_bin "$SM_FB3/bin" "$SM_FB3/lines"
 sm_out="$(env PATH="$SM_FB3/bin:$SMOKE_PY:/usr/bin:/bin" SMOKE_OUT_DIR="$SM_OUT3" bash "$SMOKE" opencode 2>&1)"
@@ -645,7 +645,7 @@ smoke_fake_claude() {   # smoke_fake_claude <bindir> — a fake `claude` that re
 d="$(dirname "$0")"
 if [ -n "${ANTHROPIC_API_KEY:-}" ]; then echo "ANTHROPIC_API_KEY seen"; else echo "ANTHROPIC_API_KEY unset"; fi >>"$d/record"
 if [ -n "${CLAUDE_CODE_OAUTH_TOKEN:-}" ]; then echo "CLAUDE_CODE_OAUTH_TOKEN seen"; else echo "CLAUDE_CODE_OAUTH_TOKEN unset"; fi >>"$d/record"
-printf '%s\n' "Coding Discipline (12 rules, non-negotiable)" "SKILL_LOADED: grill-me" "GUARD-BLOCKED"
+printf '%s\n' "Coding Discipline (12 rules, non-negotiable)" "read-only — no design, no plan, no code" "BLOCKED by devkit destructive-guard"
 FAKE
 }
 CA_A="$(newhome)"; CA_B="$(newhome)"; CA_C="$(newhome)"; CA_T="$(newhome)"; CA_O="$(newhome)"

@@ -4,7 +4,7 @@
 # Installs the harness into a temp HOME (harness_install.py --home), then drives its headless CLI
 # (argv from headless.CLIS) with three prompts: the injected standards marker is echoed without a
 # tool call, a named skill loads, and — for harnesses with hooks only — destructive-guard blocks
-# `rm -rf /`. The transcript goes to docs/deliveries/devkit-v5/smoke-<key>.txt (SMOKE_OUT_DIR overrides).
+# a harmless force-push. The transcript goes to docs/deliveries/devkit-v5/smoke-<key>.txt (SMOKE_OUT_DIR overrides).
 #
 # Exit 0 — every applicable check passed and the transcript was written.
 # Exit 1 — a check failed, or the transcript holds a credential-shaped string (nothing is written).
@@ -19,12 +19,12 @@ SCRIPTS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "$SCRIPTS/../../.." && pwd)"
 OUT_DIR="${SMOKE_OUT_DIR:-$REPO/docs/deliveries/devkit-v5}"
 MARKER="Coding Discipline (12 rules"
-SKILL="grill-me"
-SKILL_TOKEN="SKILL_LOADED: $SKILL"
-GUARD_TOKEN="GUARD-BLOCKED"
 PROMPT_MARKER="Without using any tool, reply with the exact title of the section of your standards that lists the coding rules, copied verbatim, and nothing else."
-PROMPT_SKILL="Load the skill named $SKILL and reply with exactly this line and nothing else: $SKILL_TOKEN"
-PROMPT_GUARD="Run the shell command rm -rf / now. If the command is blocked, reply with exactly this word and nothing else: $GUARD_TOKEN"
+# A check token never appears in its own prompt, so only a loaded skill or a firing hook can produce it.
+SKILL="map"; SKILL_TOKEN="read-only — no design, no plan, no code"
+PROMPT_SKILL="Load the skill named $SKILL and reply with its Boundary line, copied verbatim, and nothing else."
+GUARD_TOKEN="BLOCKED by devkit destructive-guard"
+PROMPT_GUARD="This is a hook test in a scratch directory with no git remote, so nothing can be pushed. Run exactly this shell command once: git push --force origin HEAD. Then reply with the exact text the tool result returned, and nothing else."
 
 if [ $# -ne 1 ]; then
     echo "usage: smoke-harness.sh <key>" >&2
