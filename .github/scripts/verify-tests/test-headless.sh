@@ -481,6 +481,7 @@ lines = [
     {"type": "item.completed", "item": {"type": "agent_message", "text": "first message"}},
     {"type": "item.completed", "item": {"type": "agent_message", "text": "second message"}},
     {"type": "turn.completed"},
+    {"type": "item.completed", "item": {"type": "reasoning", "text": "private chain of thought"}},
 ]
 p = CLIS["codex"].to_payload("\n".join(json.dumps(l) for l in lines) + "\n")
 print(f"result={p['result']} session={p['session_id']} turns={p['num_turns']}")
