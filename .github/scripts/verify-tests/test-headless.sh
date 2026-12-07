@@ -639,3 +639,53 @@ PY
 ); rc=$?
 check "rv1_failed_exit_subtype" 0 "$rc" "$out" "status=error subtype=error"
 
+
+# rv2_codex_nonfatal_error_ok — codex may emit a non-fatal `error` event (a reconnect notice) in a run that still
+# succeeds; only codex's turn.failed fails a codex stage, so this stage is ok (finding 1).
+out=$(hl_py <<'PY'
+import json
+from headless import CLIS, run_stage
+lines = [
+    {"type": "thread.started", "thread_id": "thr_1"},
+    {"type": "error", "message": "reconnecting to the model"},
+    {"type": "item.completed", "item": {"type": "agent_message", "text": "done"}},
+    {"type": "turn.completed"},
+]
+body = "\n".join(json.dumps(l) for l in lines) + "\n"
+r = run_stage("code", "P", "m", ".", budget_usd=1.0, tmp_dir=".", allowed_tools="Bash",
+              runner=lambda a, c: (0, body, ""), cli=CLIS["codex"])
+print(f"status={r.status} subtype={r.subtype}")
+PY
+); rc=$?
+check "rv2_codex_nonfatal_error_ok" 0 "$rc" "$out" "status=ok subtype=success"
+
+# rv2_deepseek_error_line_ignored — DeepSeek documents no `error` event type, so an error-typed line does not fail
+# a stage whose final text arrived (finding 1).
+out=$(hl_py <<'PY'
+import json
+from headless import CLIS, run_stage
+lines = [
+    {"type": "session", "sessionId": "sess-9"},
+    {"type": "error", "message": "unrelated notice"},
+    {"type": "final", "text": "done here"},
+]
+body = "\n".join(json.dumps(l) for l in lines) + "\n"
+r = run_stage("code", "P", "m", ".", budget_usd=1.0, tmp_dir=".", allowed_tools="Bash",
+              runner=lambda a, c: (0, body, ""), cli=CLIS["deepseek"])
+print(f"status={r.status} subtype={r.subtype}")
+PY
+); rc=$?
+check "rv2_deepseek_error_line_ignored" 0 "$rc" "$out" "status=ok subtype=success"
+
+# rv2_claude_exit1_subtype_kept — a Claude record that exits 1 with an empty subtype keeps that subtype, so drive's
+# halt message reads "exit 1" (finding 2). The override is for the non-Claude CLIs only.
+out=$(hl_py <<'PY'
+import json
+from headless import run_stage
+payload = json.dumps({"subtype": "", "result": "boom", "total_cost_usd": 0, "num_turns": 0, "session_id": "s"})
+r = run_stage("code", "P", "sonnet", ".", budget_usd=1.0, tmp_dir=".", allowed_tools="Bash",
+              runner=lambda a, c: (1, payload, ""))
+print(f"status={r.status} subtype={r.subtype!r}")
+PY
+); rc=$?
+check "rv2_claude_exit1_subtype_kept" 0 "$rc" "$out" "status=error subtype=''"

@@ -975,5 +975,27 @@ rm -rf "$fb" "$out"
 
 rm -rf "$SL1_PY"
 
+# rv2_adapter_loaded_once_per_path — loading the same adapter path twice in one process executes it once (finding 3).
+# The adapter appends one line per execution to a counter file; a second load must come from the module cache.
+AC="$(newhome)"
+mkdir -p "$AC/adapter"
+python3 -I - "$PLUGIN/scripts" "$AC" <<'PY'
+import sys
+from pathlib import Path
+scripts, work = Path(sys.argv[1]), Path(sys.argv[2])
+sys.path.insert(0, str(scripts))
+import harness_install as hi
+counter = work / "count"
+adapter = work / "adapter" / "adapter.py"
+adapter.write_text(f"open({str(counter)!r}, 'a').write('x')\ndef adapter_zz(*a):\n    return []\n", encoding="utf-8")
+first = hi._adapter_module("zz", adapter)
+second = hi._adapter_module("zz", adapter)
+runs = len(counter.read_text(encoding="utf-8")) if counter.exists() else 0
+sys.exit(0 if runs == 1 and first is second else 1)
+PY
+ac=$?
+check "rv2_adapter_loaded_once_per_path" "the same adapter path executed more than once in one process (or the module was not reused)" "$ac"
+rm -rf "$AC"
+
 echo "harness install tests: $pass passed, exit=$fail"
 exit $fail

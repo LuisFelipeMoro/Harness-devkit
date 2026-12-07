@@ -281,8 +281,6 @@ def _events(stdout: str) -> list[dict[str, Any]] | None:
     return events or None
 
 
-# Event types a CLI emits when the stage failed on its own terms, whatever the text it produced.
-_ERROR_EVENTS = ("error", "turn.failed")
 # read(events) -> (result text or None, session id, turn count) for one CLI's event shape.
 EventReader = Callable[[list[dict[str, Any]]], tuple[str | None, str, int]]
 
@@ -301,15 +299,19 @@ def _normalised(result: str, session_id: str, turns: int, failed: bool) -> dict[
     }
 
 
-def _from_events(stdout: str, read: EventReader) -> dict[str, Any] | None:
-    """The normalised payload for an NDJSON CLI, or None: unparsable stdout or no result text is never ok."""
+def _from_events(stdout: str, read: EventReader, failure_events: tuple[str, ...]) -> dict[str, Any] | None:
+    """The normalised payload for an NDJSON CLI, or None: unparsable stdout or no result text is never ok.
+
+    `failure_events` are the event types that fail this CLI's stage on its own terms. They are per CLI:
+    a non-fatal event of another CLI's failure type does not fail the stage.
+    """
     events = _events(stdout)
     if events is None:
         return None
     result, session, turns = read(events)
     if not isinstance(result, str):
         return None
-    failed = any(event.get("type") in _ERROR_EVENTS for event in events)
+    failed = any(event.get("type") in failure_events for event in events)
     return _normalised(result, session, turns, failed)
 
 
@@ -334,7 +336,7 @@ class OpenCodeCLI:
         return None
 
     def to_payload(self, stdout: str) -> dict[str, Any] | None:
-        return _from_events(stdout, _opencode_read)
+        return _from_events(stdout, _opencode_read, ("error",))
 
 
 def _opencode_read(events: list[dict[str, Any]]) -> tuple[str | None, str, int]:
@@ -370,7 +372,7 @@ class CodexCLI:
         return None
 
     def to_payload(self, stdout: str) -> dict[str, Any] | None:
-        return _from_events(stdout, _codex_read)
+        return _from_events(stdout, _codex_read, ("turn.failed",))
 
 
 def _codex_read(events: list[dict[str, Any]]) -> tuple[str | None, str, int]:
@@ -408,7 +410,7 @@ class DeepSeekCLI:
         return prompt
 
     def to_payload(self, stdout: str) -> dict[str, Any] | None:
-        return _from_events(stdout, _deepseek_read)
+        return _from_events(stdout, _deepseek_read, ())  # DeepSeek documents no failure event type
 
 
 def _deepseek_read(events: list[dict[str, Any]]) -> tuple[str | None, str, int]:
@@ -478,8 +480,8 @@ def run_stage(
         status = "error"  # exit 0 with no parsable result: nothing was measured
     usage = body.get("usage") if isinstance(body.get("usage"), dict) else {}
     subtype = "unparsable output" if payload is None else str(body.get("subtype") or "")
-    if exit_code != 0 and subtype in ("", "success"):
-        subtype = "error"  # a failed exit never records as success
+    if cli.key != "claude" and status == "error" and exit_code != 0 and subtype in ("", "success"):
+        subtype = "error"  # a failed non-Claude exit never records as success; Claude payloads stay as written
     return StageResult(
         stage=stage,
         status=status,
