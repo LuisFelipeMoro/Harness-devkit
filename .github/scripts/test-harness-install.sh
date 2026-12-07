@@ -487,5 +487,80 @@ rm -rf "$OC" "$OCF"
 
 rm -rf "$CX" "$CX2"
 
+# ── deepseek (AC9, AC21) ─────────────────────────────────────────────────────
+
+# One install shared by the read-only deepseek rows below; each row names what it proves.
+DS="$(newhome)"
+ds_out="$(python3 -I "$HI" --harness deepseek --home "$DS" --dsh-profile work 2>&1)"
+ds_rc=$?
+
+# deepseek_bridge_config — hooks-dsh.json uses lower-case tool names only, PreCompact is absent,
+# and the install report lists the skipped event.
+python3 -I - "$DS/.dsh/harness-devkit/hooks-dsh.json" <<'PY'
+import json, sys
+hooks = json.load(open(sys.argv[1], encoding="utf-8"))["hooks"]
+names = {t for groups in hooks.values() for g in groups for t in g.get("matcher", "").split("|") if t}
+ok = ("PreCompact" not in hooks and "PreToolUse" in hooks
+      and any(g.get("matcher") == "bash" for g in hooks["PreToolUse"])
+      and names and names <= {"bash", "edit", "write", "read", "grep", "glob", "subagent"})
+sys.exit(0 if ok else 1)
+PY
+s=$?
+if [ "$ds_rc" = 0 ] && [ "$s" = 0 ] && grep -q "skipped: PreCompact" <<< "$ds_out"; then r=0; else r=1; fi
+check "deepseek_bridge_config" "install exit=$ds_rc, hooks-dsh.json has Claude names or PreCompact, or report lacks 'skipped: PreCompact': $ds_out" $r
+
+# dsh_hook_commands_static — every bridge command is the static CLAUDE_PLUGIN_ROOT form, with no tool-input placeholder.
+python3 -I - "$DS/.dsh/harness-devkit/hooks-dsh.json" <<'PY'
+import json, re, sys
+pattern = re.compile(r"^CLAUDE_PLUGIN_ROOT=\S+ bash \S+/hooks/[a-z-]+\.sh$")
+hooks = json.load(open(sys.argv[1], encoding="utf-8"))["hooks"]
+commands = [h["command"] for groups in hooks.values() for g in groups for h in g["hooks"]]
+sys.exit(0 if commands and all(pattern.fullmatch(c) for c in commands) else 1)
+PY
+s=$?
+if [ "$ds_rc" = 0 ] && [ "$s" = 0 ]; then r=0; else r=1; fi
+check "dsh_hook_commands_static" "install exit=$ds_rc, or a bridge command is not the static CLAUDE_PLUGIN_ROOT form" $r
+
+# devkit_home_staged — the AC21 files the skills cite exist under the devkit home, and are recorded as shared.
+python3 -I - "$DS" "$PLUGIN" <<'PY'
+import json, os, sys
+home, plugin = sys.argv[1], sys.argv[2]
+devkit = os.path.join(home, ".agents/harness-devkit")
+wanted = ["STANDARDS.md", "agents/qa.md", "hooks/hook-lib.sh", "git-hooks/go-test-name.sh",
+          "references/thresholds.md", "harnesses/deepseek/tools.md"]
+state = json.load(open(os.path.join(home, ".local/state/harness-devkit/install-state.json"), encoding="utf-8"))
+files = state["harnesses"]["deepseek"]["files"]
+exists = all(os.path.isfile(os.path.join(devkit, w)) for w in wanted)
+shared = all(files.get(".agents/harness-devkit/" + w, {}).get("ownership") == "shared" for w in wanted)
+same = open(os.path.join(devkit, "STANDARDS.md"), "rb").read() == open(os.path.join(plugin, "STANDARDS.md"), "rb").read()
+sys.exit(0 if exists and shared and same else 1)
+PY
+s=$?
+if [ "$ds_rc" = 0 ] && [ "$s" = 0 ]; then r=0; else r=1; fi
+check "devkit_home_staged" "install exit=$ds_rc, a devkit-home file is missing, not recorded shared, or STANDARDS.md differs from source" $r
+rm -rf "$DS"
+
+# deepseek_profile_block — the managed block is inserted once into a profile that holds user entries; a rerun
+# leaves exactly one block and keeps the user's text byte-for-byte as the prefix.
+DP="$(newhome)"
+mkdir -p "$DP/.dsh/profiles/work"
+printf 'models:\n  default: "user-model"\n' > "$DP/.dsh/profiles/work/cordis.patch.yml"
+python3 -I "$HI" --harness deepseek --home "$DP" --dsh-profile work >/dev/null 2>&1
+dp_rc1=$?
+python3 -I "$HI" --harness deepseek --home "$DP" --dsh-profile work >/dev/null 2>&1
+dp_rc2=$?
+python3 -I - "$DP/.dsh/profiles/work/cordis.patch.yml" <<'PY'
+import sys
+text = open(sys.argv[1], encoding="utf-8").read()
+user = 'models:\n  default: "user-model"\n'
+ok = (text.startswith(user) and text.count("# harness-devkit:begin") == 1
+      and text.count("# harness-devkit:end") == 1 and "@deepseek-ai/dsh-hooks-claude-code" in text)
+sys.exit(0 if ok else 1)
+PY
+s=$?
+if [ "$dp_rc1" = 0 ] && [ "$dp_rc2" = 0 ] && [ "$s" = 0 ]; then r=0; else r=1; fi
+check "deepseek_profile_block" "installs exit=$dp_rc1/$dp_rc2, user entries lost, or the managed block is missing or duplicated" $r
+rm -rf "$DP"
+
 echo "harness install tests: $pass passed, exit=$fail"
 exit $fail
