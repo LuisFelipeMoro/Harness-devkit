@@ -122,7 +122,7 @@ echo "✓ sensor scripts staged to ~/.claude/devkit/scripts/"
 # ── CLAUDE.md — never overwrite the user's lines ────────────────────────────
 # Devkit standards land in ~/.claude/devkit/STANDARDS.md. The devkit owns exactly one
 # @include line in ~/.claude/CLAUDE.md: any line under ~/.claude/devkit/ (a stale
-# devkit/CLAUDE.md include, or a duplicate) is replaced in place by the current one,
+# older standards include, or a duplicate) is replaced in place by the current one,
 # and every other line is kept as the user wrote it.
 INCLUDE_LINE="@~/.claude/devkit/STANDARDS.md"
 cp "$PLUGIN/STANDARDS.md" "$GLOBAL/devkit/STANDARDS.md"

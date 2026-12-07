@@ -655,7 +655,7 @@ grep -qF 'Score Loop needs the branch checked out' "$SL_RC" \
 check "score-loop: review loop needs checked-out branch" 0 "$rc"
 
 sl_pf_boundary=$(grep -F '**Boundary**' "$SL_PF")
-grep -qF 'FIX_BASE' "$SL_PF" && grep -qF 'subagent_type: "reviewer"' "$SL_PF" \
+grep -qF 'FIX_BASE' "$SL_PF" && grep -qF 'Dispatch `reviewer` (tier `standard`)' "$SL_PF" \
     && grep -qF 'Score Loop' "$SL_PF" \
     && printf '%s\n' "$sl_pf_boundary" | grep -qF 'reviewer'; rc=$?
 check "score-loop: pr-fix reviewer pass" 0 "$rc"
@@ -1112,7 +1112,7 @@ bad=0
 for needle in 'at most 8' '**mechanical**' '**judgement**' 'retro/SKILL.md'; do
     grep -qF -- "$needle" "$SK" || bad=1
 done
-for needle in '## Project rules' 'config snippet' 'context7' 'unverified against the installed version'; do
+for needle in '## Project rules' 'config snippet' 'fetch-docs' 'unverified against the installed version'; do
     grep -qF -- "$needle" "$RR" || bad=1
 done
 check "arch skill: rules classified mechanical or judgement" 0 "$bad"
@@ -1124,7 +1124,7 @@ grep -qF -- 'coding-pipeline/references/connascence.md' "$SK" || bad=1
 check "arch report: glossary of terms used" 0 "$bad"
 
 bad=0
-for needle in 'score S/10, N findings' 'which plan step to execute' 'same AskUserQuestion call'; do
+for needle in 'score S/10, N findings' 'which plan step to execute' 'same `ask-user` call'; do
     grep -qF -- "$needle" "$SK" || bad=1
 done
 grep '^Next:' "$SK" | grep -qF -- '/code "' || bad=1
@@ -1136,7 +1136,7 @@ grep -qF -- 'credential' "$SK" || bad=1
 check "arch skill: credential-looking values never quoted" 0 "$bad"
 
 bad=0
-for needle in 'One Explore dispatch' 'reports only' '/tmp/arch-report-<YYYY-MM-DD>.html' 'characterization test' 'disable-model-invocation: true'; do
+for needle in 'One read-only `explorer` dispatch' 'reports only' '/tmp/arch-report-<YYYY-MM-DD>.html' 'characterization test' 'disable-model-invocation: true'; do
     grep -qF -- "$needle" "$SK" || bad=1
 done
 [ "$(wc -l < "$SK" | tr -d ' ')" -le 80 ] || bad=1
@@ -1204,7 +1204,7 @@ test_coder_cross_cutting() {  # the backend-only rules live in the backend overl
         grep -qF -- '### Error Logging' "$cb" &&
         ! grep -qF -- '### Graceful Shutdown' "$cc" && ! grep -qF -- '## Cross-Cutting Patterns' "$cc" &&
         ! grep -qF -- '5. Least privilege' "$cc" &&
-        grep -qF -- 'CLAUDE.md` § Security Defaults' "$cc"
+        grep -qF -- 'STANDARDS.md` § Security Defaults' "$cc"
 }
 test_coder_cross_cutting; rc=$?
 check "coder: cross-cutting in backend overlay" 0 "$rc"
@@ -1380,3 +1380,82 @@ test_parallel_rules_stated() {  # loop.md states the merge rule, phases.md the d
 }
 test_parallel_rules_stated; rc=$?
 check "wiring: parallel merge and dependency rules are stated" 0 "$rc"
+
+# ── neutral prose, tool mapping and bash 3.2 (T4e, AC11 · AC12 · AC16): the wiring sensors ──
+# Each sensor is proven on a copy of the tree: a fixture breaks one rule, validate-wiring must
+# exit 1 and name the file:line. The real-tree rows fail while a content file still offends.
+vw() {  # vw <tree> — run validate-wiring.py from <tree>; sets vw_out and vw_rc
+    vw_out=$(python3 "$1/.github/scripts/validate-wiring.py" </dev/null 2>&1); vw_rc=$?
+}
+
+nf="$W/neutral-flags"; wiring_copy "$nf"
+printf '\nAsk with AskUserQuestion before continuing.\n' >> "$nf/plugins/coding-pipeline/skills/code/SKILL.md"
+vw "$nf"
+test_neutral_flags() {  # the run exits 1 and names the skill's file and line
+    [ "$vw_rc" = 1 ] && printf '%s\n' "$vw_out" | grep -qE '\[neutral\] plugins/coding-pipeline/skills/code/SKILL\.md:[0-9]+: .*AskUserQuestion'
+}
+test_neutral_flags; rc=$?
+check "neutral_prose_check_flags_claude_primitive" 0 "$rc"
+
+na="$W/neutral-allows"; wiring_copy "$na"
+sed 's/^tools: /tools: AskUserQuestion, /' "$na/plugins/coding-pipeline/agents/coder.md" > "$na/coder.tmp" && mv "$na/coder.tmp" "$na/plugins/coding-pipeline/agents/coder.md"
+vw "$na"
+test_neutral_allows() {  # the Claude mapping and the agent's tools: line hold the token, and neither is named
+    grep -qF 'AskUserQuestion' "$na/plugins/coding-pipeline/harnesses/claude/tools.md" &&
+        grep -q '^tools: AskUserQuestion' "$na/plugins/coding-pipeline/agents/coder.md" &&
+        ! printf '%s\n' "$vw_out" | grep -qE '\[neutral\] (plugins/coding-pipeline/harnesses/|plugins/coding-pipeline/agents/coder\.md:)'
+}
+test_neutral_allows; rc=$?
+check "neutral_prose_check_allows_claude_mapping" 0 "$rc"
+
+vw "$ROOT"
+test_repo_neutral() {  # the real tree has no Claude-only primitive in shipped prose
+    ! printf '%s\n' "$vw_out" | grep -q '\[neutral\]'
+}
+test_repo_neutral; rc=$?
+check "repo_content_is_neutral" 0 "$rc"
+
+test_tools_real() {  # every harness tools.md maps every action id (real tree)
+    ! printf '%s\n' "$vw_out" | grep -q '\[tools\]'
+}
+test_tools_real; rc=$?
+check "tool_mapping_complete" 0 "$rc"
+
+tm="$W/tools-deleted"; wiring_copy "$tm"
+grep -v '^| `track-tasks`' "$tm/plugins/coding-pipeline/harnesses/opencode/tools.md" > "$tm/tools.tmp" && mv "$tm/tools.tmp" "$tm/plugins/coding-pipeline/harnesses/opencode/tools.md"
+vw "$tm"
+test_tools_deleted() {  # deleting the opencode track-tasks row exits 1 and names harness and action
+    [ "$vw_rc" = 1 ] && printf '%s\n' "$vw_out" | grep -qF "[tools] plugins/coding-pipeline/harnesses/opencode/tools.md: action 'track-tasks' has no row"
+}
+test_tools_deleted; rc=$?
+check "tool_mapping_complete" 0 "$rc"
+
+vw "$ROOT"
+test_bash32_real() {  # install.sh and the shipped shell scripts carry no bash 4 construct (real tree)
+    ! printf '%s\n' "$vw_out" | grep -q '\[bash32\]'
+}
+test_bash32_real; rc=$?
+check "bash32_constructs_absent" 0 "$rc"
+
+bt="$W/bash32-fixture"; wiring_copy "$bt"
+printf '\ndeclare -A seen\n' >> "$bt/install.sh"
+printf 'mapfile -t lines < /dev/null\nreadarray -t more < /dev/null\necho "${x^^}"\n' >> "$bt/plugins/coding-pipeline/scripts/smoke-harness.sh"
+vw "$bt"
+test_bash32_fixture() {  # each bash 4 construct fails at its file:line
+    [ "$vw_rc" = 1 ] &&
+        printf '%s\n' "$vw_out" | grep -qE '\[bash32\] install\.sh:[0-9]+: declare -A' &&
+        printf '%s\n' "$vw_out" | grep -qE '\[bash32\] plugins/coding-pipeline/scripts/smoke-harness\.sh:[0-9]+: mapfile' &&
+        printf '%s\n' "$vw_out" | grep -qE '\[bash32\] plugins/coding-pipeline/scripts/smoke-harness\.sh:[0-9]+: readarray' &&
+        printf '%s\n' "$vw_out" | grep -qE '\[bash32\] plugins/coding-pipeline/scripts/smoke-harness\.sh:[0-9]+: case conversion'
+}
+test_bash32_fixture; rc=$?
+check "bash32_constructs_absent" 0 "$rc"
+
+hl="$W/harness-link"; wiring_copy "$hl"
+printf '\nSee `harnesses/opencode/missing.md` for the mapping.\n' >> "$hl/plugins/coding-pipeline/references/harness-actions.md"
+vw "$hl"
+test_harness_link() {  # a harnesses/ path that resolves nowhere fails the link check, named
+    [ "$vw_rc" = 1 ] && printf '%s\n' "$vw_out" | grep -qF '[link] plugins/coding-pipeline/references/harness-actions.md: path reference does not resolve -> harnesses/opencode/missing.md'
+}
+test_harness_link; rc=$?
+check "harness_paths_in_link_check" 0 "$rc"

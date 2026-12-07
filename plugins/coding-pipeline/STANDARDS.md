@@ -97,7 +97,7 @@ Rules:
   arithmetic; grep answers "where is X" and "does this pattern exist" for the price of a tool call.
   A subagent is for judgment, not for lookup.
 - **Load on demand.** Agents and skills load a reference only when its trigger fires, one file at a time; exactly one language file up front; dispatch prompts pass paths, never contents. Each agent's "load on demand" table says when.
-- **Path resolution.** Devkit paths are written plugin-relative. In a plugin install they resolve against the plugin root; in a flat install (`install-global.sh`) `references/…` → `~/.claude/references/…`, `agents/…` → `~/.claude/agents/…`, `scripts/…` → `~/.claude/devkit/scripts/…`, `git-hooks/…` → `~/.claude/git-hooks/…`. The **devkit home** is the root those paths resolve against: `~/.claude` (plus `~/.claude/devkit` for scripts) for Claude, and `~/.agents/harness-devkit` for every other harness; each `harnesses/<key>/tools.md` states its devkit home in its first row. A **cross-plugin** path (`coding-pipeline/scripts/…`, written by a skill in another plugin) drops its `coding-pipeline/` prefix and resolves, first existing wins: the `coding-pipeline` plugin root when it is determinable (a sibling of `${CLAUDE_PLUGIN_ROOT}`) → the flat mapping above → `plugins/coding-pipeline/…` in a devkit checkout. None exists → the step reports `<name>: UNMEASURED — script not found` and says so; it never skips silently or reports the check as run.
+- **Path resolution.** Devkit paths are plugin-relative (plugin install: plugin root); a flat install (`install-global.sh`) maps `references/…` → `~/.claude/references/…`, `agents/…` → `~/.claude/agents/…`, `scripts/…` → `~/.claude/devkit/scripts/…`, `git-hooks/…` → `~/.claude/git-hooks/…`. The **devkit home** is that root: `~/.claude` (scripts under `~/.claude/devkit`) for Claude, `~/.agents/harness-devkit` for other harnesses (per `harnesses/<key>/tools.md`). A **cross-plugin** path (`coding-pipeline/scripts/…`) drops its `coding-pipeline/` prefix and resolves to the first existing of: the `coding-pipeline` plugin root (when determinable), the flat mapping, `plugins/coding-pipeline/…` in a checkout. None exists → report `<name>: UNMEASURED — script not found`; never skipped or reported as run.
 
 ### Model assignment
 
@@ -208,7 +208,4 @@ Full OWASP LLM Top 10 2025 checklist enforced by `/security-audit` skill — inv
 
 ## Harness mapping
 
-This file names work by neutral action ids (`ask-user`, `dispatch-subagent`, `track-tasks`, and the rest),
-defined with their degradation rules in `references/harness-actions.md`. Each harness maps those ids to its own
-tools in its `harnesses/<key>/tools.md` table. An action a harness cannot perform uses the fallback in that
-table, and the step still runs. The mapping for each harness is loaded by that harness's bootstrap.
+Steps name neutral action ids (`ask-user`, `dispatch-subagent`, `track-tasks`, …); `references/harness-actions.md` defines them and their fallbacks. Each `harnesses/<key>/tools.md` maps them to its tools; an action it cannot perform takes the fallback and the step still runs.
