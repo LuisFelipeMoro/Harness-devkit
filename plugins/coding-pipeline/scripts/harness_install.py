@@ -480,7 +480,7 @@ def _files(root: Path, pattern: str) -> list[Path]:
     return sorted(p for p in root.glob(pattern) if p.is_file()) if root.is_dir() else []
 
 
-def _read_op(rel: str, source: Path, home: Path, ownership: str) -> FileOp:
+def read_op(rel: str, source: Path, home: Path, ownership: str) -> FileOp:
     if not source.is_file():
         raise ValueError(f"source file missing: {source}")
     return FileOp(action="write", rel=rel, target=home / rel, data=source.read_bytes(),
@@ -498,9 +498,9 @@ def copy_skills(spec: HarnessSpec, src: Path, home: Path) -> list[FileOp]:
             raise ValueError(f"duplicate skill name {skill.name!r}")
         names.add(skill.name)
         base = f"{spec.skills_dir}/{skill.name}"
-        ops.append(_read_op(f"{base}/SKILL.md", skill_md, home, ownership))
+        ops.append(read_op(f"{base}/SKILL.md", skill_md, home, ownership))
         for ref in _files(skill / "references", "*.md"):
-            ops.append(_read_op(f"{base}/references/{ref.name}", ref, home, ownership))
+            ops.append(read_op(f"{base}/references/{ref.name}", ref, home, ownership))
     return ops
 
 
@@ -524,13 +524,13 @@ def copy_devkit_home(src: Path, home: Path) -> list[FileOp]:
     rels = [rel for rel, _ in pairs]
     if len(set(rels)) != len(rels):
         raise ValueError("devkit home: two sources map to one path")
-    return [_read_op(f"{DEVKIT_HOME}/{rel}", path, home, "shared") for rel, path in pairs]
+    return [read_op(f"{DEVKIT_HOME}/{rel}", path, home, "shared") for rel, path in pairs]
 
 
 def tools_md_op(src: Path, home: Path, key: str) -> FileOp:
     """The harness's own tool mapping, staged into the devkit home (AC21)."""
     source = src / "plugins" / "coding-pipeline" / "harnesses" / key / "tools.md"
-    return _read_op(f"{DEVKIT_HOME}/harnesses/{key}/tools.md", source, home, "shared")
+    return read_op(f"{DEVKIT_HOME}/harnesses/{key}/tools.md", source, home, "shared")
 
 
 # ── plan / apply / uninstall ─────────────────────────────────────────────────
@@ -717,10 +717,38 @@ def apply(ops: list[FileOp], home: Path, opts: InstallOptions) -> ApplyReport:
     return report
 
 
-def uninstall(key: str, home: Path, state: InstallState, force: bool) -> ApplyReport:
-    """Remove what the state records for this key. Modified files are kept unless force; shared files
-    another harness references are released, not deleted."""
-    return apply(uninstall_ops(key, home, state), home, InstallOptions(force=force))
+def _uninstall_hook(key: str, src: Path) -> Callable[..., list[str]] | None:
+    """The optional uninstall_<key>(spec, home, opts) hook in harnesses/<key>/adapter.py, or None."""
+    path = src / "plugins" / "coding-pipeline" / "harnesses" / key / "adapter.py"
+    if not path.is_file():
+        return None
+    ident = key.replace("-", "_")
+    scripts_dir = str(Path(__file__).resolve().parent)
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+    sys.modules.setdefault("harness_install", sys.modules[__name__])
+    module_spec = importlib.util.spec_from_file_location(f"harness_adapter_{ident}", path)
+    if module_spec is None or module_spec.loader is None:
+        raise ValueError(f"{key}: cannot load adapter {path}")
+    module = importlib.util.module_from_spec(module_spec)
+    module_spec.loader.exec_module(module)
+    hook = getattr(module, f"uninstall_{ident}", None)
+    if hook is None:
+        return None
+    if not callable(hook):
+        raise ValueError(f"{path}: uninstall_{ident} is not callable")
+    return cast(Callable[..., list[str]], hook)
+
+
+def uninstall(key: str, home: Path, state: InstallState, force: bool, spec: HarnessSpec, src: Path,
+              dry_run: bool = False) -> tuple[ApplyReport, list[str]]:
+    """Run the adapter's uninstall hook, if it defines one, then remove what the state records for this key.
+    Modified files are kept unless force; shared files another harness references are released, not deleted.
+    Returns the report and the hook's messages."""
+    opts = InstallOptions(force=force, dry_run=dry_run)
+    hook = _uninstall_hook(key, src)
+    messages = list(hook(spec, home, opts)) if hook is not None else []
+    return apply(uninstall_ops(key, home, state), home, opts), messages
 
 
 def with_harness(state: InstallState, key: str, records: dict[str, FileRecord], commit: str,
@@ -735,8 +763,10 @@ def with_harness(state: InstallState, key: str, records: dict[str, FileRecord], 
 
 # ── CLI ──────────────────────────────────────────────────────────────────────
 
-def _print_install(key: str, report: ApplyReport, commit: str) -> None:
-    if not report.changed and not report.kept:
+def _print_install(key: str, report: ApplyReport, commit: str, first: bool) -> None:
+    if first:
+        print(f"{key}: installed at {commit[:12]} — {len(report.written)} written, {len(report.unchanged)} unchanged")
+    elif not report.changed and not report.kept:
         print(f"{key}: up to date at {commit[:12]}")
     else:
         print(f"{key}: {commit[:12]} — {len(report.written)} written, {len(report.unchanged)} unchanged, "
@@ -835,13 +865,15 @@ def main(argv: list[str] | None = None) -> int:
                 continue
             record = state.harnesses[key]
             try:
-                report = uninstall(key, home, state, args.force)
+                report, notes = uninstall(key, home, state, args.force, registry[key], src, args.dry_run)
             except (OSError, ValueError) as exc:
                 print(f"{key}: aborted — {exc}", file=sys.stderr)
                 failures += 1
                 continue
             state = with_harness(state, key, report.records, record.commit, record.installed_at)
             print(f"{key}: {len(report.deleted)} removed, {len(report.released)} released")
+            for note in notes:
+                print(f"  {note}")
             for line in report.kept:
                 print(f"  kept: {line}")
             for rel in report.released:
@@ -860,7 +892,7 @@ def main(argv: list[str] | None = None) -> int:
             same = current is not None and current.commit == commit and not report.changed
             installed_at = current.installed_at if same and current is not None else now
             state = with_harness(state, key, report.records, commit, installed_at)
-            _print_install(key, report, commit)
+            _print_install(key, report, commit, first=current is None)
             bootstrap = spec.bootstrap
             if bootstrap.kind == "print":
                 print(f"  reference from your harness instructions: {home / bootstrap.target}")

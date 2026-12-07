@@ -119,20 +119,33 @@ cp "$PLUGIN/scripts/estimate-run.py" "$PLUGIN/scripts/harness-metrics.py" "$PLUG
 chmod +x "$GLOBAL/devkit/scripts/verify/"* "$GLOBAL/devkit/scripts/estimate-run.py" "$GLOBAL/devkit/scripts/harness-metrics.py" "$GLOBAL/devkit/scripts/headless.py" "$GLOBAL/devkit/scripts/drive.py" "$GLOBAL/devkit/scripts/tasks_state.py" "$GLOBAL/devkit/scripts/symbol-index.py"
 echo "✓ sensor scripts staged to ~/.claude/devkit/scripts/"
 
-# ── CLAUDE.md — never overwrite ─────────────────────────────────────────────
-# Devkit standards land in ~/.claude/devkit/STANDARDS.md. An @include line is
-# injected once into ~/.claude/CLAUDE.md so your personal rules are preserved.
+# ── CLAUDE.md — never overwrite the user's lines ────────────────────────────
+# Devkit standards land in ~/.claude/devkit/STANDARDS.md. The devkit owns exactly one
+# @include line in ~/.claude/CLAUDE.md: any line under ~/.claude/devkit/ (a stale
+# devkit/CLAUDE.md include, or a duplicate) is replaced in place by the current one,
+# and every other line is kept as the user wrote it.
 INCLUDE_LINE="@~/.claude/devkit/STANDARDS.md"
 cp "$PLUGIN/STANDARDS.md" "$GLOBAL/devkit/STANDARDS.md"
 
 if [ ! -f "$GLOBAL/CLAUDE.md" ]; then
     printf '%s\n' "$INCLUDE_LINE" > "$GLOBAL/CLAUDE.md"
     echo "✓ CLAUDE.md created with @include → devkit/STANDARDS.md"
-elif ! grep -qF "$INCLUDE_LINE" "$GLOBAL/CLAUDE.md"; then
-    printf '\n%s\n' "$INCLUDE_LINE" >> "$GLOBAL/CLAUDE.md"
-    echo "✓ CLAUDE.md — @include injected (your existing content preserved)"
 else
-    echo "✓ CLAUDE.md — @include already present, skipped"
+    # Written beside the target, then copied over it, so the file keeps its mode and inode.
+    claude_md_tmp="$(mktemp "$GLOBAL/CLAUDE.md.XXXXXX")"
+    awk -v inc="$INCLUDE_LINE" '
+        index($0, "@~/.claude/devkit/") == 1 { if (!done) print inc; done = 1; next }
+        { print }
+        END { if (!done) { print ""; print inc } }
+    ' "$GLOBAL/CLAUDE.md" > "$claude_md_tmp"
+    if cmp -s "$claude_md_tmp" "$GLOBAL/CLAUDE.md"; then
+        rm -f "$claude_md_tmp"
+        echo "✓ CLAUDE.md — @include already present, skipped"
+    else
+        cat "$claude_md_tmp" > "$GLOBAL/CLAUDE.md"
+        rm -f "$claude_md_tmp"
+        echo "✓ CLAUDE.md — @include set (your existing content preserved)"
+    fi
 fi
 
 # ── Claude Code hooks (every plugin that ships *.sh) ─────────────────────────

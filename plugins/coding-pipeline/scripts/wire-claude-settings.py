@@ -17,7 +17,10 @@ accumulating beside its replacement. Anything else in settings.json is left alon
 It also sets top-level "autoCompactWindow" when the key is absent, so a flat install
 checkpoints before Claude Code compacts. An existing value is never overwritten.
 
-Usage: wire-claude-settings.py <plugin-dir> [--home DIR] [--dry-run]
+--remove is the uninstall direction: it drops the same devkit-owned entries and writes nothing
+else, so foreign hooks and every other key survive. AUTO_COMPACT_WINDOW is left in place.
+
+Usage: wire-claude-settings.py <plugin-dir> [--home DIR] [--dry-run] [--remove]
 """
 import json
 import os
@@ -63,6 +66,37 @@ def is_ours(entry, hooks_home, shipped):
     return False
 
 
+def remove_devkit_entries(settings, hooks_home, shipped):
+    """Drop the devkit's hook entries and nothing else; returns how many entries were dropped."""
+    existing = settings.get("hooks")
+    if not isinstance(existing, dict):
+        return 0
+    dropped = 0
+    for event in list(existing):
+        entries = existing[event]
+        if not isinstance(entries, list):
+            continue
+        kept = [e for e in entries if not (isinstance(e, dict) and is_ours(e, hooks_home, shipped))]
+        if len(kept) == len(entries):
+            continue
+        dropped += len(entries) - len(kept)
+        if kept:
+            existing[event] = kept
+        else:
+            del existing[event]
+    return dropped
+
+
+def write_settings(settings_path, settings):
+    """Atomic replace: a reader sees the old file or the new one, never a half-written JSON."""
+    os.makedirs(os.path.dirname(settings_path), exist_ok=True)
+    tmp = settings_path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(settings, f, indent=2)
+        f.write("\n")
+    os.replace(tmp, settings_path)
+
+
 def merge(settings, graph, hooks_home, shipped):
     existing = settings.get("hooks")
     if not isinstance(existing, dict):
@@ -88,13 +122,15 @@ def main():
     args = [a for a in sys.argv[1:]]
     dry_run = "--dry-run" in args
     args = [a for a in args if a != "--dry-run"]
+    remove = "--remove" in args
+    args = [a for a in args if a != "--remove"]
     home = os.path.expanduser("~")
     if "--home" in args:
         i = args.index("--home")
         home = args[i + 1]
         del args[i:i + 2]
     if not args:
-        print("usage: wire-claude-settings.py <plugin-dir> [--home DIR] [--dry-run]",
+        print("usage: wire-claude-settings.py <plugin-dir> [--home DIR] [--dry-run] [--remove]",
               file=sys.stderr)
         return 2
     plugin_dir = args[0]
@@ -127,6 +163,18 @@ def main():
                   file=sys.stderr)
             return 1
 
+    if remove:
+        if not os.path.exists(settings_path):
+            print(f"no settings.json at {settings_path} — nothing to remove")
+            return 0
+        dropped = remove_devkit_entries(settings, hooks_home, shipped)
+        if dry_run:
+            print(f"would remove {dropped} devkit hook entr{'y' if dropped == 1 else 'ies'} from {settings_path}")
+            return 0
+        write_settings(settings_path, settings)
+        print(f"✓ settings.json — {dropped} devkit hook entries removed; other keys left unchanged")
+        return 0
+
     merge(settings, graph, hooks_home, shipped)
     count = sum(len(v) for v in settings["hooks"].values())
 
@@ -143,12 +191,7 @@ def main():
         print(f"would {window_note}")
         return 0
 
-    os.makedirs(claude_dir, exist_ok=True)
-    tmp = settings_path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(settings, f, indent=2)
-        f.write("\n")
-    os.replace(tmp, settings_path)
+    write_settings(settings_path, settings)
     print(f"✓ settings.json — {count} hook entries wired; {window_note}")
     return 0
 

@@ -380,5 +380,58 @@ rc=$?
 check "install: the installer runs without a retired-file step" "install exited $rc, or devkit/retired exists, or retired-2x.sha256 is under the home" $?
 rm -rf "$H" "$WORK"
 
+# claude_adapter_preserves_v4_behaviour — the core entry point drives the same v4 install: the Claude
+# adapter runs install-global.sh, so settings wiring and the staged devkit must hold through it too.
+H="$(newhome)"; WORK="$(newhome)"
+( cd "$WORK" && python3 -I "$PLUGIN/scripts/harness_install.py" --harness claude --home "$H" ) >/dev/null 2>&1
+rc=$?
+[ "$rc" = 0 ] && [ "$(hook_count "$H/.claude/settings.json" destructive-guard.sh)" = "1" ] \
+    && [ -x "$H/.claude/devkit/scripts/drive.py" ] && [ -f "$H/.claude/skills/security-audit/SKILL.md" ]
+check "claude_adapter_preserves_v4_behaviour" "harness_install.py --harness claude exited $rc, or left settings.json unwired, or did not stage the v4 devkit tree" $?
+rm -rf "$H" "$WORK"
+
+# claude_include_line_managed — exactly one devkit include line; a stale devkit/CLAUDE.md line is
+# replaced in place, and the user's own lines are kept in their order.
+H="$(newhome)"; WORK="$(newhome)"; mkdir -p "$H/.claude"
+printf '# my rules\n@~/.claude/devkit/CLAUDE.md\nkeep this line\n' > "$H/.claude/CLAUDE.md"
+( cd "$WORK" && HOME="$H" bash "$PLUGIN/scripts/install-global.sh" ) >/dev/null 2>&1
+rc=$?
+C="$H/.claude/CLAUDE.md"
+[ "$rc" = 0 ] && [ "$(grep -cxF '@~/.claude/devkit/STANDARDS.md' "$C")" = "1" ] \
+    && [ "$(grep -c '@~/.claude/devkit/CLAUDE.md' "$C")" = "0" ] \
+    && [ "$(sed -n 1p "$C")" = "# my rules" ] && [ "$(sed -n 3p "$C")" = "keep this line" ]
+check "claude_include_line_managed" "install exited $rc, or CLAUDE.md lacks exactly one @~/.claude/devkit/STANDARDS.md, or dropped the stale line's neighbours" $?
+rm -rf "$H" "$WORK"
+
+# claude_uninstall_removes_settings_entries — harness_install.py --uninstall claude drives the Claude adapter's
+# uninstall hook: every devkit hook entry leaves settings.json, the foreign hook and the model key stay, and the
+# @include line leaves CLAUDE.md while the user's other lines stay in order.
+H="$(newhome)"; WORK="$(newhome)"; mkdir -p "$H/.claude"
+cat > "$H/.claude/settings.json" <<'JSON'
+{"model": "opus", "hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": "bash ~/.claude/rtk/activate.sh"}]}]}}
+JSON
+printf '# my rules\nkeep this line\n' > "$H/.claude/CLAUDE.md"
+( cd "$WORK" && python3 -I "$PLUGIN/scripts/harness_install.py" --harness claude --home "$H" ) >/dev/null 2>&1
+irc=$?
+wired="$(hook_count "$H/.claude/settings.json" destructive-guard.sh)"
+( cd "$WORK" && python3 -I "$PLUGIN/scripts/harness_install.py" --uninstall claude --home "$H" ) >/dev/null 2>&1
+rc=$?
+python3 -c '
+import json, sys
+home = sys.argv[2]
+d = json.load(open(sys.argv[1]))
+assert d.get("model") == "opus", "model lost"
+commands = [h.get("command", "") for event in d.get("hooks", {}).values() for e in event for h in e.get("hooks", [])]
+assert any("rtk/activate.sh" in c for c in commands), "foreign hook lost"
+assert not any(home + "/.claude/hooks/" in c for c in commands), "devkit entry left"
+' "$H/.claude/settings.json" "$H" 2>/dev/null
+py=$?
+C="$H/.claude/CLAUDE.md"
+inc="$(grep -c '^@~/.claude/devkit/STANDARDS.md$' "$C" 2>/dev/null)"
+[ "$irc" = 0 ] && [ "$wired" = "1" ] && [ "$rc" = 0 ] && [ "$py" = 0 ] && [ "$inc" = "0" ] \
+    && [ "$(grep -cxF '# my rules' "$C")" = "1" ] && [ "$(grep -cxF 'keep this line' "$C")" = "1" ]
+check "claude_uninstall_removes_settings_entries" "install exited $irc (wired=$wired), uninstall exited $rc, or settings.json lost a foreign key/hook or kept a devkit entry, or CLAUDE.md kept the include line or lost a user line" $?
+rm -rf "$H" "$WORK"
+
 echo "install tests: $pass passed, exit=$fail"
 exit $fail
