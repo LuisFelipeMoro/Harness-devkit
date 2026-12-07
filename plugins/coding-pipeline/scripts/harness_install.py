@@ -1,14 +1,19 @@
 #!/usr/bin/env python3
-"""Harness install core, part 1: registry loading, key parsing, install state, and --check.
+"""Harness install core: registry loading, key parsing, install state, plan/apply/uninstall, and --check.
 
 load_registry() reads one harness.json per directory under harnesses/ and validates every field
 before any caller can use it, because a registry key becomes a path segment. parse_keys() turns the
 raw --harness values into registry keys. read_state()/write_state() own the install-state file,
-which records a sha256 per owned file. check() compares those hashes against the home and never
-writes. Planning, apply and uninstall arrive in part 2. Stdlib only.
+which records a sha256 per owned file. plan_install() asks the harness adapter for its files and
+adds deletes for files a previous commit shipped. apply() validates every path under the home before
+the first write, then writes, deletes or keeps each file by its recorded hash. uninstall() removes
+only what the state records, releasing shared files another harness still references. check() reads
+state and compares hashes; it never writes. Stdlib only.
 
 CLI:
-  harness_install.py --check [--home DIR]   report recorded installs and modified files; never writes
+  harness_install.py --harness KEYS [--src DIR] [--home DIR] [--dry-run] [--force] [--dsh-profile NAME]
+  harness_install.py --uninstall KEYS [--home DIR] [--force]
+  harness_install.py --check [--home DIR]    report recorded installs and modified files; never writes
 """
 from __future__ import annotations
 
@@ -16,18 +21,24 @@ import argparse
 import contextlib
 import dataclasses
 import hashlib
+import importlib.util
 import json
 import os
 import re
+import subprocess
 import sys
 import tempfile
+from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 from typing import TypeVar, cast
 
 T = TypeVar("T")
 
 KEY_RE = re.compile(r"[a-z][a-z0-9-]{0,31}")
+PROFILE_RE = re.compile(r"[A-Za-z0-9_-]{1,64}")
+SHA_RE = re.compile(r"[0-9a-f]{40}")
 DETECT_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 SHAPES = frozenset({"settings", "hooks-json", "plugin", "bridge", "none"})
 BOOTSTRAP_KINDS = frozenset({"include-line", "managed-block", "plugin", "print"})
@@ -39,6 +50,10 @@ SPEC_FIELDS = frozenset({
 })
 STATE_SCHEMA = 1
 STATE_RELPATH = PurePosixPath(".local/state/harness-devkit/install-state.json")
+DEVKIT_HOME = ".agents/harness-devkit"
+DEVKIT_SCRIPTS = ("estimate-run.py", "harness-metrics.py", "headless.py", "drive.py",
+                  "tasks_state.py", "symbol-index.py")
+REPO_ROOT = Path(__file__).resolve().parents[3]
 
 
 @dataclass(frozen=True)
@@ -80,6 +95,8 @@ class HarnessSpec:
 class FileRecord:
     sha256: str
     ownership: str
+    begin: str | None = None   # partial only: the managed block starts at the line holding this marker
+    end: str | None = None     # partial only: the managed block ends at the line holding this marker
 
 
 @dataclass(frozen=True)
@@ -101,6 +118,7 @@ class HarnessStatus:
     commit: str
     modified: tuple[str, ...]
     missing: tuple[str, ...]
+    up_to_date: bool | None = None   # None when the source commit is unknown
 
 
 class StateCorruptError(ValueError):
@@ -108,6 +126,45 @@ class StateCorruptError(ValueError):
 
     def __init__(self, path: Path) -> None:
         super().__init__(f"state file unreadable: {path}")
+
+
+class HomeEscapeError(ValueError):
+    """A write path resolves outside the target home; the harness is refused before any write."""
+
+
+@dataclass(frozen=True)
+class FileOp:
+    """One planned filesystem action. action: write | delete | release (drop this harness's claim, touch no disk)."""
+    action: str
+    rel: str                       # home-relative path; the key in the state file
+    target: Path                   # home / rel; resolved and checked against home before any write
+    data: bytes = b""              # write only: whole content, or the managed block for partial ownership
+    ownership: str = "whole"
+    mode: int = 0o644
+    begin: str | None = None
+    end: str | None = None
+    recorded: FileRecord | None = None   # what the state last recorded for this path (this harness or another)
+
+
+@dataclass(frozen=True)
+class InstallOptions:
+    force: bool = False
+    dry_run: bool = False
+    dsh_profile: str | None = None
+
+
+@dataclass
+class ApplyReport:
+    written: list[str] = field(default_factory=list)
+    unchanged: list[str] = field(default_factory=list)
+    deleted: list[str] = field(default_factory=list)
+    released: list[str] = field(default_factory=list)   # still referenced by another harness
+    kept: list[str] = field(default_factory=list)       # user-modified; "rel: reason"
+    records: dict[str, FileRecord] = field(default_factory=dict)   # what this harness still owns afterwards
+
+    @property
+    def changed(self) -> bool:
+        return bool(self.written or self.deleted or self.released)
 
 
 # ── validation helpers ───────────────────────────────────────────────────────
@@ -266,8 +323,14 @@ def parse_keys(raw: list[str], registry: dict[str, HarnessSpec]) -> list[str]:
 
 # ── install state ────────────────────────────────────────────────────────────
 
-def state_path(home: Path) -> Path:
-    return home / STATE_RELPATH
+def state_path(home: Path | None) -> Path:
+    """An explicit home keeps its state under that home (test isolation). Without one, the state follows
+    $XDG_STATE_HOME when it is an absolute path, else ~/.local/state."""
+    if home is not None:
+        return home / STATE_RELPATH
+    xdg = os.environ.get("XDG_STATE_HOME", "")
+    base = Path(xdg) if xdg and Path(xdg).is_absolute() else Path.home() / ".local" / "state"
+    return base / "harness-devkit" / "install-state.json"
 
 
 def _state_from_json(raw: object) -> InstallState:
@@ -288,9 +351,14 @@ def _state_from_json(raw: object) -> InstallState:
             frec = _obj(frec_raw, rel)
             sha = frec.get("sha256")
             ownership = frec.get("ownership")
+            begin, end = frec.get("begin"), frec.get("end")
             if not isinstance(sha, str) or ownership not in OWNERSHIP:
                 raise ValueError("file record")
-            files[rel] = FileRecord(sha256=sha, ownership=cast(str, ownership))
+            if ownership == "partial" and not (isinstance(begin, str) and isinstance(end, str)):
+                raise ValueError("partial record without markers")
+            if ownership != "partial" and (begin is not None or end is not None):
+                raise ValueError("markers on a whole or shared record")
+            files[rel] = FileRecord(sha256=sha, ownership=cast(str, ownership), begin=begin, end=end)
         commit = rec.get("commit")
         installed_at = rec.get("installed_at")
         if not isinstance(commit, str) or not isinstance(installed_at, str):
@@ -332,12 +400,53 @@ def write_state(path: Path, state: InstallState) -> None:
 
 # ── check ────────────────────────────────────────────────────────────────────
 
-def _sha256(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+def _digest(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
 
 
-def check(home: Path, state: InstallState) -> list[HarnessStatus]:
-    """Compare every recorded file's sha256 with the home. Read-only: nothing is written."""
+def block_span(text: str, begin: str, end: str) -> tuple[int, int] | None:
+    """Character span of a managed block, whole lines from the begin marker through the end marker.
+    None when there is no begin marker. A begin marker without its end marker raises: the file is
+    half-owned, and nothing may act on it."""
+    start = text.find(begin)
+    if start < 0:
+        return None
+    stop = text.find(end, start + len(begin))
+    if stop < 0:
+        raise ValueError(f"managed block {begin!r} has no end marker {end!r}")
+    line_start = text.rfind("\n", 0, start) + 1
+    newline = text.find("\n", stop + len(end))
+    line_stop = len(text) if newline < 0 else newline + 1
+    return line_start, line_stop
+
+
+def _owned_digest(target: Path, rec: FileRecord) -> str | None:
+    """sha256 of what the record owns: the whole file, or only the managed block for partial ownership.
+    None when the file or the owned block is absent."""
+    if not target.is_file():
+        return None
+    data = target.read_bytes()
+    if rec.ownership != "partial":
+        return _digest(data)
+    text = data.decode("utf-8")
+    span = block_span(text, cast(str, rec.begin), cast(str, rec.end))
+    return None if span is None else _digest(text[span[0]:span[1]].encode("utf-8"))
+
+
+def source_commit(src: Path) -> str | None:
+    """HEAD of the source checkout, or None when it cannot be read. Argument array only (SEC-1)."""
+    try:
+        done = subprocess.run(["git", "-C", str(src), "rev-parse", "HEAD"],
+                              capture_output=True, text=True, timeout=10, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    out = done.stdout.strip()
+    return out if done.returncode == 0 and SHA_RE.fullmatch(out) else None
+
+
+def check(home: Path, state: InstallState, source: str | None = None) -> list[HarnessStatus]:
+    """Compare every recorded file's sha256 with the home, and each install's commit with the source.
+    Read-only: nothing is written. A None source leaves up_to_date unknown (None)."""
     home_real = home.resolve()
     statuses: list[HarnessStatus] = []
     for key in sorted(state.harnesses):
@@ -353,44 +462,416 @@ def check(home: Path, state: InstallState) -> list[HarnessStatus]:
             if not target.resolve().is_relative_to(home_real):
                 modified.append(rel)
                 continue
-            if _sha256(target) != record.files[rel].sha256:
+            try:
+                digest = _owned_digest(target, record.files[rel])
+            except (OSError, ValueError):
+                digest = None   # unreadable or unparseable block: not verifiable, so reported as modified
+            if digest != record.files[rel].sha256:
                 modified.append(rel)
-        statuses.append(HarnessStatus(key=key, commit=record.commit,
-                                      modified=tuple(modified), missing=tuple(missing)))
+        up_to_date = None if source is None else record.commit == source
+        statuses.append(HarnessStatus(key=key, commit=record.commit, modified=tuple(modified),
+                                      missing=tuple(missing), up_to_date=up_to_date))
     return statuses
+
+
+# ── source files ─────────────────────────────────────────────────────────────
+
+def _files(root: Path, pattern: str) -> list[Path]:
+    return sorted(p for p in root.glob(pattern) if p.is_file()) if root.is_dir() else []
+
+
+def _read_op(rel: str, source: Path, home: Path, ownership: str) -> FileOp:
+    if not source.is_file():
+        raise ValueError(f"source file missing: {source}")
+    return FileOp(action="write", rel=rel, target=home / rel, data=source.read_bytes(),
+                  ownership=ownership, mode=source.stat().st_mode & 0o777)
+
+
+def copy_skills(spec: HarnessSpec, src: Path, home: Path) -> list[FileOp]:
+    """Every plugin skill's SKILL.md and references/*.md, under the harness's skills_dir."""
+    ownership = "shared" if spec.shared_skills else "whole"
+    ops: list[FileOp] = []
+    names: set[str] = set()
+    for skill_md in sorted((src / "plugins").glob("*/skills/*/SKILL.md")):
+        skill = skill_md.parent
+        if skill.name in names:
+            raise ValueError(f"duplicate skill name {skill.name!r}")
+        names.add(skill.name)
+        base = f"{spec.skills_dir}/{skill.name}"
+        ops.append(_read_op(f"{base}/SKILL.md", skill_md, home, ownership))
+        for ref in _files(skill / "references", "*.md"):
+            ops.append(_read_op(f"{base}/references/{ref.name}", ref, home, ownership))
+    return ops
+
+
+def copy_devkit_home(src: Path, home: Path) -> list[FileOp]:
+    """AC21: the shared tree non-Claude harnesses stage under ~/.agents/harness-devkit/, every op shared.
+    The per-harness harnesses/<key>/tools.md comes from tools_md_op()."""
+    plugins = src / "plugins"
+    core = plugins / "coding-pipeline"
+    pairs: list[tuple[str, Path]] = [("STANDARDS.md", core / "STANDARDS.md")]
+    for refdir in sorted(plugins.glob("*/references")):
+        for ref in sorted(refdir.rglob("*.md")):
+            pairs.append((f"references/{ref.relative_to(refdir).as_posix()}", ref))
+    for agents in sorted(plugins.glob("*/agents")):
+        pairs += [(f"agents/{p.name}", p) for p in _files(agents, "*.md")]
+    for hooks in sorted(plugins.glob("*/hooks")):
+        pairs += [(f"hooks/{p.name}", p) for p in _files(hooks, "*.sh")]
+    pairs += [(f"git-hooks/{p.name}", p) for p in _files(core / "git-hooks", "*")]
+    pairs += [(f"scripts/verify/{p.name}", p) for p in _files(core / "scripts" / "verify", "*.sh")]
+    pairs += [(f"scripts/verify/{p.name}", p) for p in _files(core / "scripts" / "verify", "*.py")]
+    pairs += [(f"scripts/{name}", core / "scripts" / name) for name in DEVKIT_SCRIPTS]
+    rels = [rel for rel, _ in pairs]
+    if len(set(rels)) != len(rels):
+        raise ValueError("devkit home: two sources map to one path")
+    return [_read_op(f"{DEVKIT_HOME}/{rel}", path, home, "shared") for rel, path in pairs]
+
+
+def tools_md_op(src: Path, home: Path, key: str) -> FileOp:
+    """The harness's own tool mapping, staged into the devkit home (AC21)."""
+    source = src / "plugins" / "coding-pipeline" / "harnesses" / key / "tools.md"
+    return _read_op(f"{DEVKIT_HOME}/harnesses/{key}/tools.md", source, home, "shared")
+
+
+# ── plan / apply / uninstall ─────────────────────────────────────────────────
+
+def _load_adapter(key: str, src: Path) -> Callable[..., list[FileOp]]:
+    """Load harnesses/<key>/adapter.py and return its adapter_<key>(spec, src, home, opts) function.
+    Adapters import this module by name, so the running copy is registered under that name."""
+    ident = key.replace("-", "_")
+    path = src / "plugins" / "coding-pipeline" / "harnesses" / key / "adapter.py"
+    if not path.is_file():
+        raise ValueError(f"{key}: adapter missing at {path}")
+    scripts_dir = str(Path(__file__).resolve().parent)
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+    sys.modules.setdefault("harness_install", sys.modules[__name__])
+    module_spec = importlib.util.spec_from_file_location(f"harness_adapter_{ident}", path)
+    if module_spec is None or module_spec.loader is None:
+        raise ValueError(f"{key}: cannot load adapter {path}")
+    module = importlib.util.module_from_spec(module_spec)
+    module_spec.loader.exec_module(module)
+    adapter = getattr(module, f"adapter_{ident}", None)
+    if not callable(adapter):
+        raise ValueError(f"{path}: no adapter_{ident} function")
+    return cast(Callable[..., list[FileOp]], adapter)
+
+
+def _claimed_elsewhere(state: InstallState, key: str, rel: str) -> bool:
+    return any(rel in record.files for other, record in state.harnesses.items() if other != key)
+
+
+def plan_install(key: str, spec: HarnessSpec, src: Path, home: Path, state: InstallState,
+                 opts: InstallOptions) -> list[FileOp]:
+    """The adapter's writes for this key, plus a delete (or release, when another harness still references
+    it) for every file the previous install of this key shipped and this commit no longer does."""
+    ops = list(_load_adapter(key, src)(spec, src, home, opts))
+    if len({op.rel for op in ops}) != len(ops):
+        raise ValueError(f"{key}: adapter planned two operations on one path")
+    own = state.harnesses[key].files if key in state.harnesses else {}
+    planned: list[FileOp] = []
+    for op in ops:
+        recorded = own.get(op.rel)
+        if recorded is None:
+            recorded = next((r.files[op.rel] for r in state.harnesses.values() if op.rel in r.files), None)
+        planned.append(dataclasses.replace(op, recorded=recorded))
+    wanted = {op.rel for op in ops}
+    for rel, rec in sorted(own.items()):
+        if rel in wanted:
+            continue
+        action = "release" if _claimed_elsewhere(state, key, rel) else "delete"
+        planned.append(FileOp(action=action, rel=rel, target=home / rel, ownership=rec.ownership,
+                              begin=rec.begin, end=rec.end, recorded=rec))
+    return planned
+
+
+def uninstall_ops(key: str, home: Path, state: InstallState) -> list[FileOp]:
+    """Delete every file the state records for this key, except files another harness still references."""
+    record = state.harnesses.get(key)
+    if record is None:
+        return []
+    return [FileOp(action="release" if _claimed_elsewhere(state, key, rel) else "delete", rel=rel,
+                   target=home / rel, ownership=rec.ownership, begin=rec.begin, end=rec.end, recorded=rec)
+            for rel, rec in sorted(record.files.items())]
+
+
+def _write_bytes(target: Path, data: bytes, mode: int) -> None:
+    """Atomic write: a sibling temp file, then os.replace, so a reader sees the old or the new content."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=target.parent, prefix=target.name + ".", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.chmod(tmp, mode)
+        os.replace(tmp, target)
+    except BaseException:
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(tmp)
+        raise
+
+
+def _prune(path: Path, home: Path) -> None:
+    """Remove now-empty parent directories, never the home itself and never anything outside it."""
+    parent = path.parent
+    while home in parent.parents:
+        try:
+            parent.rmdir()
+        except OSError:
+            return
+        parent = parent.parent
+
+
+def _decide_write(op: FileOp, current: bytes | None, opts: InstallOptions) -> tuple[str, bytes | None, FileRecord | None, str]:
+    if op.ownership == "partial":
+        block = op.data if op.data.endswith(b"\n") else op.data + b"\n"
+        text = (current or b"").decode("utf-8")
+        span = block_span(text, cast(str, op.begin), cast(str, op.end))
+        owned_now = None if span is None else _digest(text[span[0]:span[1]].encode("utf-8"))
+        # A partial file is shared with the user, so an absent block is inserted, not treated as an edit.
+        modified = op.recorded is not None and owned_now != op.recorded.sha256
+        block_text = block.decode("utf-8")
+        if span is None:
+            separator = "" if (not text or text.endswith("\n")) else "\n"
+            payload = (text + separator + block_text).encode("utf-8")
+        else:
+            payload = (text[:span[0]] + block_text + text[span[1]:]).encode("utf-8")
+        record = FileRecord(sha256=_digest(block), ownership="partial", begin=op.begin, end=op.end)
+    else:
+        payload = op.data
+        owned_now = None if current is None else _digest(current)
+        modified = current is not None and (op.recorded is None or owned_now != op.recorded.sha256)
+        record = FileRecord(sha256=_digest(payload), ownership=op.ownership)
+    if current is not None and payload == current:
+        return "unchanged", None, record, ""
+    if modified and not opts.force:
+        return "kept", None, op.recorded, "modified since install (use --force to replace)"
+    return "write", payload, record, ""
+
+
+def _decide_delete(op: FileOp, current: bytes | None, opts: InstallOptions) -> tuple[str, bytes | None, FileRecord | None, str]:
+    if current is None:
+        return "gone", None, None, ""
+    if op.ownership == "partial":
+        text = current.decode("utf-8")
+        span = block_span(text, cast(str, op.begin), cast(str, op.end))
+        owned_now = None if span is None else _digest(text[span[0]:span[1]].encode("utf-8"))
+        modified = op.recorded is not None and owned_now != op.recorded.sha256
+        if modified and not opts.force:
+            return "kept", None, op.recorded, "managed block modified since install (use --force to remove)"
+        if span is None:
+            return "gone", None, None, ""
+        remainder = text[:span[0]] + text[span[1]:]
+        if not remainder.strip():
+            return "remove", None, None, ""
+        return "strip", remainder.encode("utf-8"), None, ""
+    modified = op.recorded is None or _digest(current) != op.recorded.sha256
+    if modified and not opts.force:
+        return "kept", None, op.recorded, "modified since install (use --force to remove)"
+    return "remove", None, None, ""
+
+
+def apply(ops: list[FileOp], home: Path, opts: InstallOptions) -> ApplyReport:
+    """Validate every path under the home first, decide every op, then perform them. A refused path or an
+    unparseable managed block raises before any write, so one harness never lands half-applied."""
+    home_real = home.resolve()
+    for op in ops:
+        resolved = op.target.resolve()
+        if resolved == home_real or not resolved.is_relative_to(home_real):
+            raise HomeEscapeError(f"refusing {op.rel}: resolves to {resolved}, outside {home_real}")
+    decided: list[tuple[FileOp, str, bytes | None, FileRecord | None, str]] = []
+    for op in ops:
+        if op.action == "release":
+            decided.append((op, "released", None, None, ""))
+            continue
+        current = op.target.read_bytes() if op.target.is_file() else None
+        decide = _decide_delete if op.action == "delete" else _decide_write
+        outcome, payload, record, note = decide(op, current, opts)
+        decided.append((op, outcome, payload, record, note))
+
+    report = ApplyReport()
+    for op, outcome, payload, record, note in decided:
+        if record is not None:
+            report.records[op.rel] = record
+        if outcome == "unchanged":
+            report.unchanged.append(op.rel)
+        elif outcome == "kept":
+            report.kept.append(f"{op.rel}: {note}")
+        elif outcome == "released":
+            report.released.append(op.rel)
+        elif outcome == "gone":
+            continue
+        elif outcome == "write":
+            if not opts.dry_run:
+                _write_bytes(op.target, cast(bytes, payload), op.mode)
+            report.written.append(op.rel)
+        else:   # remove | strip
+            if not opts.dry_run:
+                if outcome == "strip":
+                    _write_bytes(op.target, cast(bytes, payload), op.mode)
+                else:
+                    os.unlink(op.target)
+                    _prune(op.target, home_real)
+            report.deleted.append(op.rel)
+    return report
+
+
+def uninstall(key: str, home: Path, state: InstallState, force: bool) -> ApplyReport:
+    """Remove what the state records for this key. Modified files are kept unless force; shared files
+    another harness references are released, not deleted."""
+    return apply(uninstall_ops(key, home, state), home, InstallOptions(force=force))
+
+
+def with_harness(state: InstallState, key: str, records: dict[str, FileRecord], commit: str,
+                 installed_at: str) -> InstallState:
+    """The state with this key's record replaced; an empty record removes the key."""
+    harnesses = {k: v for k, v in state.harnesses.items() if k != key}
+    if records:
+        harnesses[key] = HarnessRecord(commit=commit, installed_at=installed_at,
+                                       files=dict(sorted(records.items())))
+    return InstallState(harnesses=dict(sorted(harnesses.items())))
 
 
 # ── CLI ──────────────────────────────────────────────────────────────────────
 
-def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="harness_install.py", description=__doc__.splitlines()[0])
-    parser.add_argument("--check", action="store_true", required=True,
-                        help="report recorded installs and modified files; never writes")
-    parser.add_argument("--home", type=Path, default=Path.home(), help="target home (default: $HOME)")
-    args = parser.parse_args(argv)
-    if ".." in args.home.parts:
-        parser.error("--home must not contain a '..' segment")
-    home = args.home.resolve()
+def _print_install(key: str, report: ApplyReport, commit: str) -> None:
+    if not report.changed and not report.kept:
+        print(f"{key}: up to date at {commit[:12]}")
+    else:
+        print(f"{key}: {commit[:12]} — {len(report.written)} written, {len(report.unchanged)} unchanged, "
+              f"{len(report.deleted)} removed")
+    for line in report.kept:
+        print(f"  kept: {line}")
+    for rel in report.released:
+        print(f"  kept (used by another harness): {rel}")
 
+
+def _run_check(home: Path, state_file: Path, source: str | None) -> int:
     try:
-        state = read_state(state_path(home))
-        statuses = check(home, state)
+        statuses = check(home, read_state(state_file), source)
     except (OSError, ValueError) as exc:
         print(f"check failed: {exc}", file=sys.stderr)
         return 1
-
     if not statuses:
         print("no harness installs recorded")
-        return 0
     for status in statuses:
         print(f"{status.key}  commit {status.commit}")
+        if status.up_to_date is None:
+            print("  source commit unknown: up to date / stale cannot be stated")
+        elif status.up_to_date:
+            print("  up to date")
+        else:
+            print(f"  stale: source is {source}")
         for rel in status.modified:
             print(f"  modified: {rel}")
         for rel in status.missing:
             print(f"  missing: {rel}")
         if not status.modified and not status.missing:
             print("  all recorded files match their sha256")
-    return 0
+    return 0 if source is not None else 1
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="harness_install.py", description=__doc__.splitlines()[0])
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--check", action="store_true",
+                      help="report recorded installs and modified files; never writes")
+    mode.add_argument("--harness", action="append", metavar="KEYS",
+                      help="install into these harnesses (comma list or repeated flag)")
+    mode.add_argument("--uninstall", action="append", metavar="KEYS",
+                      help="remove what these harnesses own (comma list or repeated flag)")
+    parser.add_argument("--home", type=Path, default=None,
+                        help="target home; without it the state follows $XDG_STATE_HOME (default: $HOME)")
+    parser.add_argument("--src", type=Path, default=REPO_ROOT, help="source checkout (default: this repo)")
+    parser.add_argument("--dry-run", action="store_true", help="report what would change; write nothing")
+    parser.add_argument("--force", action="store_true", help="replace user-modified files; rebuild a corrupt state")
+    parser.add_argument("--dsh-profile", default=None, help="DeepSeek profile name ([A-Za-z0-9_-]{1,64})")
+    args = parser.parse_args(argv)
+    if args.home is not None and ".." in args.home.parts:
+        parser.error("--home must not contain a '..' segment")
+    if args.dsh_profile is not None and not PROFILE_RE.fullmatch(args.dsh_profile):
+        parser.error("--dsh-profile must match [A-Za-z0-9_-]{1,64}")
+    home = (args.home or Path.home()).resolve()
+    state_file = state_path(None if args.home is None else home)
+    src = args.src.resolve()
+
+    if args.check:
+        return _run_check(home, state_file, source_commit(src))
+
+    try:
+        registry = load_registry(src / "plugins" / "coding-pipeline" / "harnesses")
+    except ValueError as exc:
+        print(f"harness registry: {exc}", file=sys.stderr)
+        return 1
+    try:
+        keys = parse_keys(args.harness or args.uninstall, registry)
+    except ValueError as exc:
+        print(f"harness keys: {exc}", file=sys.stderr)
+        return 2
+
+    try:
+        state = read_state(state_file)
+        rebuilt = False
+    except StateCorruptError as exc:
+        if args.uninstall or not args.force:
+            print(f"{exc}; rerun with --force to rebuild it (installs only)", file=sys.stderr)
+            return 1
+        state, rebuilt = InstallState(), True
+
+    commit = source_commit(src)
+    if commit is None:
+        print(f"cannot read the source commit of {src}; is --src a git checkout?", file=sys.stderr)
+        return 1
+    opts = InstallOptions(force=args.force, dry_run=args.dry_run, dsh_profile=args.dsh_profile)
+    now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    original = state
+    failures = 0
+
+    if args.uninstall:
+        for key in keys:
+            if key not in state.harnesses:
+                print(f"{key}: not installed")
+                continue
+            record = state.harnesses[key]
+            try:
+                report = uninstall(key, home, state, args.force)
+            except (OSError, ValueError) as exc:
+                print(f"{key}: aborted — {exc}", file=sys.stderr)
+                failures += 1
+                continue
+            state = with_harness(state, key, report.records, record.commit, record.installed_at)
+            print(f"{key}: {len(report.deleted)} removed, {len(report.released)} released")
+            for line in report.kept:
+                print(f"  kept: {line}")
+            for rel in report.released:
+                print(f"  kept (used by another harness): {rel}")
+    else:
+        for key in keys:
+            spec = registry[key]
+            try:
+                ops = plan_install(key, spec, src, home, state, opts)
+                report = apply(ops, home, opts)
+            except (OSError, ValueError) as exc:
+                print(f"{key}: aborted — {exc}", file=sys.stderr)
+                failures += 1
+                continue
+            current = state.harnesses.get(key)
+            same = current is not None and current.commit == commit and not report.changed
+            installed_at = current.installed_at if same and current is not None else now
+            state = with_harness(state, key, report.records, commit, installed_at)
+            _print_install(key, report, commit)
+            bootstrap = spec.bootstrap
+            if bootstrap.kind == "print":
+                print(f"  reference from your harness instructions: {home / bootstrap.target}")
+
+    if not args.dry_run and (state != original or rebuilt):
+        try:
+            write_state(state_file, state)
+        except OSError as exc:
+            print(f"state not written: {exc}", file=sys.stderr)
+            return 1
+    return 1 if failures else 0
 
 
 if __name__ == "__main__":

@@ -113,5 +113,189 @@ report=$?
 check "check_reports_and_never_writes" "exit=$rc, tree changed under --check, or report lacks the harness/commit/modified lines: $out" $?
 rm -rf "$H"
 
+# ── install core, part 2 (generic adapter) ───────────────────────────────────
+
+mtime_digest() {   # sha256 over every path and mtime_ns under a directory
+    python3 -I - "$1" <<'PY'
+import hashlib, os, sys
+root = sys.argv[1]
+digest = hashlib.sha256()
+for dirpath, _dirs, files in sorted(os.walk(root)):
+    for name in sorted(files):
+        path = os.path.join(dirpath, name)
+        digest.update(os.path.relpath(path, root).encode())
+        digest.update(str(os.stat(path).st_mtime_ns).encode())
+print(digest.hexdigest())
+PY
+}
+
+# state_records_sha256 — every file written under .agents is recorded in state with its sha256, and nothing else is.
+H="$(newhome)"
+python3 -I "$HI" --harness generic --home "$H" >/dev/null 2>&1
+rc=$?
+python3 -I - "$H" <<'PY'
+import hashlib, json, os, sys
+home = sys.argv[1]
+state = json.load(open(os.path.join(home, ".local", "state", "harness-devkit", "install-state.json")))
+files = state["harnesses"]["generic"]["files"]
+on_disk = {}
+for dirpath, _dirs, names in os.walk(os.path.join(home, ".agents")):
+    for name in names:
+        path = os.path.join(dirpath, name)
+        with open(path, "rb") as handle:
+            on_disk[os.path.relpath(path, home)] = hashlib.sha256(handle.read()).hexdigest()
+ok = bool(files) and set(files) == set(on_disk) and all(files[r]["sha256"] == on_disk[r] for r in files)
+sys.exit(0 if ok else 1)
+PY
+s=$?
+if [ "$rc" = 0 ] && [ "$s" = 0 ]; then r=0; else r=1; fi
+check "state_records_sha256" "install exit=$rc; state files differ from the written tree (paths or sha256)" $r
+rm -rf "$H"
+
+# rerun_same_commit_writes_nothing — a second install at the same commit reports up to date and touches no file.
+H="$(newhome)"
+python3 -I "$HI" --harness generic --home "$H" >/dev/null 2>&1
+before="$(mtime_digest "$H")"
+out="$(python3 -I "$HI" --harness generic --home "$H" 2>&1)"
+rc=$?
+after="$(mtime_digest "$H")"
+printf '%s\n' "$out" | grep -q '^generic: up to date'
+report=$?
+if [ "$rc" = 0 ] && [ "$before" = "$after" ] && [ "$report" = 0 ]; then r=0; else r=1; fi
+check "rerun_same_commit_writes_nothing" "exit=$rc, mtimes changed on rerun, or no 'up to date' line: $out" $r
+rm -rf "$H"
+
+# update_deletes_dropped_files — a later commit without one skill removes that skill's dir and keeps the rest.
+S="$(newhome)"
+cp -R "$REPO/plugins" "$S/"
+git -C "$S" init -q
+git -C "$S" add -A
+git -C "$S" -c user.name=test -c user.email=test@test commit -qm one
+H="$(newhome)"
+python3 -I "$HI" --harness generic --home "$H" --src "$S" >/dev/null 2>&1
+dropped="$(python3 -I - "$S" <<'PY'
+import shutil, sys
+from pathlib import Path
+victims = sorted(p for p in Path(sys.argv[1], "plugins").glob("*/skills/*") if p.is_dir())
+shutil.rmtree(victims[0])
+print(victims[0].name)
+PY
+)"
+git -C "$S" add -A
+git -C "$S" -c user.name=test -c user.email=test@test commit -qm two
+python3 -I "$HI" --harness generic --home "$H" --src "$S" >/dev/null 2>&1
+rc=$?
+python3 -I - "$H" "$dropped" <<'PY'
+import glob, os, sys
+home, dropped = sys.argv[1], sys.argv[2]
+skills = os.path.join(home, ".agents", "skills")
+gone = not os.path.exists(os.path.join(skills, dropped))
+survivors = glob.glob(os.path.join(skills, "*", "SKILL.md"))
+sys.exit(0 if gone and survivors else 1)
+PY
+s=$?
+if [ "$rc" = 0 ] && [ "$s" = 0 ]; then r=0; else r=1; fi
+check "update_deletes_dropped_files" "rerun exit=$rc; dropped skill dir still present, or other skills missing" $r
+rm -rf "$H" "$S"
+
+# uninstall_last_ref_removes_shared — the sole reference removes the devkit skills and home; a foreign skill stays.
+H="$(newhome)"
+python3 -I "$HI" --harness generic --home "$H" >/dev/null 2>&1
+mkdir -p "$H/.agents/skills/mine"
+printf '# mine\n' > "$H/.agents/skills/mine/SKILL.md"
+python3 -I "$HI" --uninstall generic --home "$H" >/dev/null 2>&1
+rc=$?
+python3 -I - "$H" <<'PY'
+import glob, json, os, sys
+home = sys.argv[1]
+skills = os.path.join(home, ".agents", "skills")
+mine = os.path.join(skills, "mine", "SKILL.md")
+devkit_gone = not os.path.exists(os.path.join(home, ".agents", "harness-devkit"))
+foreign_ok = os.path.isfile(mine) and open(mine, encoding="utf-8").read() == "# mine\n"
+others = [p for p in glob.glob(os.path.join(skills, "*", "SKILL.md")) if os.path.dirname(p) != os.path.dirname(mine)]
+state = json.load(open(os.path.join(home, ".local", "state", "harness-devkit", "install-state.json")))
+sys.exit(0 if devkit_gone and foreign_ok and not others and "generic" not in state["harnesses"] else 1)
+PY
+s=$?
+if [ "$rc" = 0 ] && [ "$s" = 0 ]; then r=0; else r=1; fi
+check "uninstall_last_ref_removes_shared" "uninstall exit=$rc; devkit files left, foreign skill touched, or state still records generic" $r
+rm -rf "$H"
+
+# uninstall_keeps_modified_without_force — a user-edited owned file survives uninstall with a warning; --force removes it.
+H="$(newhome)"
+python3 -I "$HI" --harness generic --home "$H" >/dev/null 2>&1
+rel="$(python3 -I - "$H" <<'PY'
+import glob, os, sys
+home = sys.argv[1]
+first = sorted(glob.glob(os.path.join(home, ".agents", "skills", "*", "SKILL.md")))[0]
+with open(first, "a", encoding="utf-8") as handle:
+    handle.write("user edit\n")
+print(os.path.relpath(first, home))
+PY
+)"
+out="$(python3 -I "$HI" --uninstall generic --home "$H" 2>&1)"
+rc=$?
+kept_text=0
+printf '%s\n' "$out" | grep -q "kept: $rel" && kept_text=1
+kept_file=0
+grep -q 'user edit' "$H/$rel" 2>/dev/null && kept_file=1
+python3 -I "$HI" --uninstall generic --home "$H" --force >/dev/null 2>&1
+forced=$?
+if [ "$rc" = 0 ] && [ "$kept_text" = 1 ] && [ "$kept_file" = 1 ] && [ "$forced" = 0 ] && [ ! -e "$H/$rel" ]; then r=0; else r=1; fi
+check "uninstall_keeps_modified_without_force" "uninstall exit=$rc, warning or kept file missing, or --force did not remove $rel: $out" $r
+rm -rf "$H"
+
+# home_symlink_escape_refused — .agents symlinked outside the home: the install is refused and the outside dir is untouched.
+O="$(newhome)"
+T="$(newhome)"
+ln -s "$O" "$T/.agents"
+before="$(tree_hash "$O")"
+python3 -I "$HI" --harness generic --home "$T" >/dev/null 2>&1
+rc=$?
+after="$(tree_hash "$O")"
+if [ "$rc" = 1 ] && [ "$before" = "$after" ]; then r=0; else r=1; fi
+check "home_symlink_escape_refused" "exit=$rc (want 1), or the outside dir changed" $r
+rm -rf "$O" "$T"
+
+# generic_skills_only — generic writes skills and the devkit home under .agents, nothing else; it prints the STANDARDS.md path.
+H="$(newhome)"
+out="$(python3 -I "$HI" --harness generic --home "$H" 2>&1)"
+rc=$?
+python3 -I - "$H" "$out" <<'PY'
+import os, sys
+home, out = sys.argv[1], sys.argv[2]
+top = set(os.listdir(home))
+agents = os.path.join(home, ".agents")
+under = [os.path.relpath(os.path.join(d, n), agents) for d, _s, names in os.walk(agents) for n in names]
+only_skills_and_home = all(p.startswith(("skills/", "harness-devkit/")) for p in under)
+standards = os.path.join(os.path.realpath(home), ".agents", "harness-devkit", "STANDARDS.md")
+printed = any(line.strip().endswith(standards) for line in out.splitlines())
+has_skill = any(p.startswith("skills/") and p.endswith("SKILL.md") for p in under)
+sys.exit(0 if top <= {".agents", ".local"} and only_skills_and_home and printed and has_skill
+         and os.path.isfile(standards) else 1)
+PY
+s=$?
+if [ "$rc" = 0 ] && [ "$s" = 0 ]; then r=0; else r=1; fi
+check "generic_skills_only" "exit=$rc; wrote outside skills/devkit home, or no absolute STANDARDS.md path printed: $out" $r
+rm -rf "$H"
+
+# state_corrupt_exits_1 — a corrupt state file stops the install before any write; --force rebuilds it.
+H="$(newhome)"
+mkdir -p "$H/.local/state/harness-devkit"
+printf '{' > "$H/.local/state/harness-devkit/install-state.json"
+out="$(python3 -I "$HI" --harness generic --home "$H" 2>&1)"
+rc=$?
+named=0
+printf '%s\n' "$out" | grep -q 'install-state.json' && named=1
+untouched=0
+[ ! -e "$H/.agents" ] && untouched=1
+python3 -I "$HI" --harness generic --home "$H" --force >/dev/null 2>&1
+forced=$?
+rebuilt=0
+python3 -I -c 'import json,sys; json.load(open(sys.argv[1]))' "$H/.local/state/harness-devkit/install-state.json" 2>/dev/null && [ -d "$H/.agents/skills" ] && rebuilt=1
+if [ "$rc" = 1 ] && [ "$named" = 1 ] && [ "$untouched" = 1 ] && [ "$forced" = 0 ] && [ "$rebuilt" = 1 ]; then r=0; else r=1; fi
+check "state_corrupt_exits_1" "exit=$rc (want 1), path not named, a write happened, or --force did not rebuild: $out" $r
+rm -rf "$H"
+
 echo "harness install tests: $pass passed, exit=$fail"
 exit $fail
