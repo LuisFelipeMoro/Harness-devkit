@@ -1208,6 +1208,10 @@ ap_expect "apply_patch_add_file_secret_blocked" secret-write-guard.sh \
 ap_expect "apply_patch_update_file_path" tasks-state-guard.sh \
     "$(ap_json '*** Begin Patch\n*** Update File: docs/plans/x/tasks.json\n@@\n-a\n+b\n*** End Patch')" 2 "BLOCKED"
 
+# sl1_apply_patch_leading_blank — leading blank lines before "*** Begin Patch" do not hide its paths.
+ap_expect "sl1_apply_patch_leading_blank" tasks-state-guard.sh \
+    "$(ap_json '\n*** Begin Patch\n*** Update File: docs/plans/x/tasks.json\n@@\n-a\n+b\n*** End Patch')" 2 "BLOCKED"
+
 # A secret added by an Update File patch is blocked. A secret that only appears on a removed
 # (-) line is not new content, so the same patch with the secret on a removed line passes.
 ap_expect "apply_patch_update_content_lines" secret-write-guard.sh \

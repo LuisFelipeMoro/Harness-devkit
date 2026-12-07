@@ -56,8 +56,38 @@ function matches(matcher, ocToolName, toolMap = DEFAULT_TOOL_MAP) {
   return matcher.split("|").includes(toClaudeName(ocToolName, toolMap));
 }
 
+// OUTPUT_CAP_BYTES — buffered hook output per stream. The head is kept; the rest is dropped so a
+// chatty hook cannot grow the plugin's heap without limit.
+const OUTPUT_CAP_BYTES = 64 * 1024;
+
+// capped — collects chunks up to OUTPUT_CAP_BYTES and reports the buffered head as text.
+function capped() {
+  const chunks = [];
+  let size = 0;
+  return {
+    collect(chunk) {
+      if (size >= OUTPUT_CAP_BYTES) return;
+      const take = chunk.subarray(0, OUTPUT_CAP_BYTES - size);
+      chunks.push(take);
+      size += take.length;
+    },
+    text: () => Buffer.concat(chunks).toString("utf8"),
+  };
+}
+
+// killGroup — SIGKILL the child's process group (the child is detached, so its pid is the group id).
+// A group already gone is not an error: the child exited on its own.
+function killGroup(child) {
+  try {
+    process.kill(-child.pid, "SIGKILL");
+  } catch {
+    try { child.kill("SIGKILL"); } catch { /* already exited */ }
+  }
+}
+
 // defaultSpawn — runs argv with the payload on stdin; resolves {code, stdout, stderr}
-// and rejects on spawn failure or timeout.
+// and rejects on spawn failure or timeout. The child leads its own process group so a
+// timeout kills the hook's background children too, not only bash.
 function defaultSpawn(argv, { stdin, env, timeoutMs }) {
   return new Promise((resolve, reject) => {
     let timer;
@@ -68,19 +98,17 @@ function defaultSpawn(argv, { stdin, env, timeoutMs }) {
       clearTimeout(timer);
       settle(value);
     };
-    const child = nodeSpawn(argv[0], argv.slice(1), { env, stdio: ["pipe", "pipe", "pipe"] });
-    let stdout = "";
-    let stderr = "";
-    child.stdout.setEncoding("utf8");
-    child.stderr.setEncoding("utf8");
-    child.stdout.on("data", (chunk) => { stdout += chunk; });
-    child.stderr.on("data", (chunk) => { stderr += chunk; });
+    const child = nodeSpawn(argv[0], argv.slice(1), { env, stdio: ["pipe", "pipe", "pipe"], detached: true });
+    const out = capped();
+    const err = capped();
+    child.stdout.on("data", (chunk) => out.collect(chunk));
+    child.stderr.on("data", (chunk) => err.collect(chunk));
     timer = setTimeout(() => {
-      child.kill("SIGKILL");
+      killGroup(child);
       finish(reject, new Error(`hook timed out after ${timeoutMs}ms`));
     }, timeoutMs);
-    child.on("error", (err) => finish(reject, err));
-    child.on("close", (code) => finish(resolve, { code, stdout, stderr }));
+    child.on("error", (e) => finish(reject, e));
+    child.on("close", (code) => finish(resolve, { code, stdout: out.text(), stderr: err.text() }));
     // A script that exits before reading stdin raises EPIPE here; its exit code decides, so the error is not fatal.
     child.stdin.on("error", () => {});
     child.stdin.end(stdin);

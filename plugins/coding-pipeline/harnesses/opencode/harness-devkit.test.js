@@ -4,7 +4,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -233,4 +233,39 @@ test("opencode exports only plugins", () => {
   const functionExports = Object.keys(module).filter((name) => typeof module[name] === "function");
   assert.deepEqual(functionExports, ["HarnessDevkitPlugin"]);
   assert.equal(Object.isFrozen(module.internals), true, "internals must be frozen");
+});
+
+// sl1_timeout_kills_group — a hook that backgrounds a child and sleeps past the timeout must not
+// leave the child alive: the timeout kills the whole process group, not only bash.
+test("sl1_timeout_kills_group: timed-out hook leaves no live grandchild", async (t) => {
+  const { dir, configPath } = fixture(t, { hooks: bashGuard });
+  const pidFile = join(dir, "child.pid");
+  const script = join(dir, "hooks", "destructive-guard.sh");
+  writeFileSync(script, `sleep 60 &\necho $! > "${pidFile}"\nsleep 60\n`);
+  const { captured, ctx } = fakeCtx();
+  const warnings = [];
+  await plugin.setup(ctx, { configPath, timeoutMs: 2000, warn: (message) => warnings.push(message) });
+  await captured.tool["execute.before"]({ tool: "bash", args: { command: "ls" }, sessionID: "s1" });
+  assert.equal(warnings.length, 1, "a timed-out guard must fail open with exactly one warning");
+  assert.ok(warnings[0].includes("destructive-guard.sh"), `warning does not name the script: ${warnings[0]}`);
+  assert.ok(warnings[0].includes("failing open"), `warning does not state fail-open: ${warnings[0]}`);
+  const pid = Number(readFileSync(pidFile, "utf8").trim());
+  assert.ok(Number.isInteger(pid) && pid > 0, "hook must record its background child pid");
+  t.after(() => { try { process.kill(pid, "SIGKILL"); } catch {} });
+  const deadline = Date.now() + 3000;
+  let alive = true;
+  while (alive && Date.now() < deadline) {
+    try { process.kill(pid, 0); await new Promise((r) => setTimeout(r, 50)); } catch { alive = false; }
+  }
+  assert.equal(alive, false, `background child ${pid} survived the timeout`);
+});
+
+// sl1_output_capped — buffered hook output is capped at 64 KiB and keeps its head.
+test("sl1_output_capped: hook stdout is capped and keeps the head", async (t) => {
+  const { dir } = fixture(t);
+  const script = join(dir, "hooks", "chatty.sh");
+  writeFileSync(script, "printf 'HEAD'\nhead -c 300000 /dev/zero | tr '\\0' 'x'\n");
+  const result = await runHook(script, {}, { pluginRoot: dir });
+  assert.ok(result.stdout.length <= 64 * 1024, `stdout not capped: ${result.stdout.length} chars`);
+  assert.ok(result.stdout.startsWith("HEAD"), "the head of the output must be kept");
 });

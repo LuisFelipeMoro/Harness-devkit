@@ -32,6 +32,7 @@ import math
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -189,24 +190,40 @@ def _stage_env(tmp_dir: str) -> dict[str, str]:
     return env
 
 
+def _kill_group(proc: subprocess.Popen[str]) -> None:
+    """SIGKILL the stage's process group: the CLI and every child it backgrounded. Gone already is fine."""
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except OSError:
+        pass
+
+
 def _subprocess_runner(
     argv: list[str], cwd: str, *, timeout_s: int, env: dict[str, str], stdin_text: str | None = None
 ) -> tuple[int, str, str]:
-    proc = subprocess.run(
+    # start_new_session: the CLI leads its own process group, so a timeout reaches its children
+    # too. subprocess.run would kill only the direct child and leave grandchildren running.
+    proc = subprocess.Popen(
         argv,
         cwd=cwd,
         env=env,
         # a stage never reads the terminal: stdin is the prompt when a CLI takes it there, else empty
         stdin=subprocess.DEVNULL if stdin_text is None else subprocess.PIPE,
-        input=stdin_text,
-        capture_output=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
         text=True,
         encoding="utf-8",
         errors="replace",
-        timeout=timeout_s,
-        check=False,
+        start_new_session=True,
     )
-    return proc.returncode, proc.stdout, proc.stderr
+    try:
+        stdout, stderr = proc.communicate(input=stdin_text, timeout=timeout_s)
+    except subprocess.TimeoutExpired:
+        _kill_group(proc)
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            proc.communicate(timeout=5)  # reap the leader; the pipes close once the group is gone
+        raise
+    return proc.returncode, stdout, stderr
 
 
 class HarnessCLI(Protocol):

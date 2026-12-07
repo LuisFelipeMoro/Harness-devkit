@@ -528,3 +528,33 @@ PY
 ); rc=$?
 check "runner_unparseable_output_error" 0 "$rc" "$out" "status=error subtype=unparsable output"
 
+# ── sl1: a timed-out CLI takes its background children down with it ──
+# The fake CLI backgrounds a sleeper and records its pid; the timeout must kill the sleeper too.
+out=$(hl_py <<'PY'
+import os, signal, subprocess, tempfile, time
+import headless
+d = tempfile.mkdtemp()
+script = os.path.join(d, "fake_cli.sh")
+with open(script, "w") as f:
+    f.write('sleep 60 &\necho $! > "' + d + '/child.pid"\nsleep 60\n')
+try:
+    headless._subprocess_runner(["bash", script], d, timeout_s=3, env=dict(os.environ))
+    state = "no-timeout"
+except subprocess.TimeoutExpired:
+    state = "timeout"
+pid = int(open(os.path.join(d, "child.pid")).read().strip())
+dead, deadline = False, time.time() + 5
+while time.time() < deadline:
+    try:
+        os.kill(pid, 0)
+        time.sleep(0.05)
+    except ProcessLookupError:
+        dead = True
+        break
+if not dead:
+    os.kill(pid, signal.SIGKILL)
+print(f"state={state} child={'dead' if dead else 'alive'}")
+PY
+); rc=$?
+check "sl1_timeout_kills_group" 0 "$rc" "$out" "state=timeout child=dead"
+

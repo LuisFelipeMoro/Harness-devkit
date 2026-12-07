@@ -59,7 +59,7 @@ def patch_view(d):
     paths, added = [], []
     if not isinstance(text, str):
         return paths, added
-    lines = text.split("\n")
+    lines = text.lstrip().split("\n")  # leading blank lines are not part of the patch
     if lines[0].strip() != "*** Begin Patch":
         return paths, added
     in_add = False
