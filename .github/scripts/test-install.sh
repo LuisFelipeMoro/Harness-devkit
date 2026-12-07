@@ -249,10 +249,10 @@ rc=$?
 check "check_mode_no_mutation" "--check exited $rc or created $H/.claude" $?
 
 # records_version_state — this is what makes the next run cheap
-out="$( cd "$WORK" && bash "$REPO/install.sh" --yes --no-deps --home "$H" 2>&1 )"
-state="$H/.claude/devkit/install-state.json"
+out="$( cd "$WORK" && bash "$REPO/install.sh" --harness claude --yes --no-deps --home "$H" 2>&1 )"
+state="$H/.local/state/harness-devkit/install-state.json"
 repo_sha="$(git -C "$REPO" rev-parse HEAD)"
-[ -f "$state" ] && [ "$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["commit"])' "$state")" = "$repo_sha" ]
+[ -f "$state" ] && [ "$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["harnesses"]["claude"]["commit"])' "$state")" = "$repo_sha" ]
 check "records_version_state" "state file missing or holds the wrong commit" $?
 
 # the install must also have produced a live, wired settings.json
@@ -311,7 +311,7 @@ check "install: the read guard is registered once" "flat install run twice does 
 rm -rf "$RGI" "$RGIW"
 
 # detects_up_to_date — second run recognises the commit it already installed
-out2="$( cd "$WORK" && bash "$REPO/install.sh" --yes --no-deps --home "$H" 2>&1 )"
+out2="$( cd "$WORK" && bash "$REPO/install.sh" --harness claude --yes --no-deps --home "$H" 2>&1 )"
 printf '%s' "$out2" | grep -q "up to date"
 check "detects_up_to_date" "second run did not report an up-to-date install" $?
 
@@ -432,6 +432,78 @@ inc="$(grep -c '^@~/.claude/devkit/STANDARDS.md$' "$C" 2>/dev/null)"
     && [ "$(grep -cxF '# my rules' "$C")" = "1" ] && [ "$(grep -cxF 'keep this line' "$C")" = "1" ]
 check "claude_uninstall_removes_settings_entries" "install exited $irc (wired=$wired), uninstall exited $rc, or settings.json lost a foreign key/hook or kept a devkit entry, or CLAUDE.md kept the include line or lost a user line" $?
 rm -rf "$H" "$WORK"
+
+# ── install.sh harness flags: validation and detection (T3a) ─────────────────
+# shadow_path <dir> <name>...: a bin dir with a symlink to every executable on PATH except the named ones,
+# so a row can hide a harness CLI or jscpd that is installed on the machine running the suite.
+shadow_path() {
+    local dir="$1" d f n x skip
+    shift
+    mkdir -p "$dir"
+    for d in $(printf '%s' "$PATH" | tr ':' ' '); do
+        [ -d "$d" ] || continue
+        for f in "$d"/*; do
+            [ -f "$f" ] && [ -x "$f" ] || continue
+            n="${f##*/}"
+            skip=0
+            for x in "$@"; do [ "$n" = "$x" ] && skip=1; done
+            [ "$skip" = 1 ] && continue
+            [ -e "$dir/$n" ] || ln -s "$f" "$dir/$n"
+        done
+    done
+}
+SHADOW_ROOT="$(newhome)"
+SHADOW="$SHADOW_ROOT/bin"
+shadow_path "$SHADOW" claude codex opencode dsh jscpd npm npx brew apt-get dnf yum pacman zypper apk sudo
+
+# parse_keys_unknown_exits_2 — a typo must not half-install: exit 2, the valid keys are named, nothing is written
+H="$(newhome)"; WORK="$(newhome)"
+out="$( cd "$WORK" && bash "$REPO/install.sh" --harness claud --home "$H" 2>&1 )"; rc=$?
+[ "$rc" = 2 ] && printf '%s' "$out" | grep -q 'valid keys: .*claude' && [ -z "$(ls -A "$H")" ]
+check "parse_keys_unknown_exits_2" "exit=$rc, no valid-keys listing, or the home was written: $out" $?
+rm -rf "$H" "$WORK"
+
+# harness_and_all_conflict — --harness and --all name two different intents; exit 2 before any write
+H="$(newhome)"; WORK="$(newhome)"
+out="$( cd "$WORK" && bash "$REPO/install.sh" --harness claude --all --home "$H" 2>&1 )"; rc=$?
+[ "$rc" = 2 ] && printf '%s' "$out" | grep -q 'use one of' && [ -z "$(ls -A "$H")" ]
+check "harness_and_all_conflict" "exit=$rc, no 'use one of' message, or the home was written: $out" $?
+rm -rf "$H" "$WORK"
+
+# none_detected_exits_2 — with no harness CLI on PATH and no flag, the default is nothing to install: exit 2 naming --harness
+H="$(newhome)"; WORK="$(newhome)"
+out="$( cd "$WORK" && PATH="$SHADOW" "$BASH" "$REPO/install.sh" --yes --home "$H" 2>&1 )"; rc=$?
+[ "$rc" = 2 ] && printf '%s' "$out" | grep -q -- '--harness' && [ -z "$(ls -A "$H")" ]
+check "none_detected_exits_2" "exit=$rc, no '--harness' hint, or the home was written: $out" $?
+rm -rf "$H" "$WORK"
+
+# dsh_profile_rejects_traversal — a profile name is a path segment; ../x must not reach the filesystem
+H="$(newhome)"; WORK="$(newhome)"
+out="$( cd "$WORK" && bash "$REPO/install.sh" --harness generic --dsh-profile ../x --home "$H" 2>&1 )"; rc=$?
+[ "$rc" = 2 ] && [ -z "$(ls -A "$H")" ]
+check "dsh_profile_rejects_traversal" "exit=$rc or the home was written: $out" $?
+rm -rf "$H" "$WORK"
+
+# home_dotdot_rejected — a --home carrying a '..' segment is refused before any write
+H="$(newhome)"; WORK="$(newhome)"
+out="$( cd "$WORK" && bash "$REPO/install.sh" --harness generic --home "$H/../$(basename "$H")" 2>&1 )"; rc=$?
+[ "$rc" = 2 ] && [ -z "$(ls -A "$H")" ]
+check "home_dotdot_rejected" "exit=$rc or the home was written: $out" $?
+rm -rf "$H" "$WORK"
+
+# jscpd_installed_for_any_harness — the duplication gate is a gate on every harness, so jscpd is installed for generic too
+H="$(newhome)"; WORK="$(newhome)"; FAKE="$(newhome)"; NPM_LOG="$FAKE/npm.log"
+cat > "$FAKE/npm" <<SH
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "$NPM_LOG"
+SH
+chmod +x "$FAKE/npm"
+( cd "$WORK" && PATH="$FAKE:$SHADOW" "$BASH" "$REPO/install.sh" --harness generic --yes --home "$H" ) >/dev/null 2>&1; rc=$?
+[ "$rc" = 0 ] && grep -qx 'install -g jscpd' "$NPM_LOG" 2>/dev/null
+check "jscpd_installed_for_any_harness" "exit=$rc, or fake npm was not called with 'install -g jscpd' (log: $(cat "$NPM_LOG" 2>/dev/null))" $?
+rm -rf "$H" "$WORK" "$FAKE"
+
+rm -rf "$SHADOW_ROOT"
 
 echo "install tests: $pass passed, exit=$fail"
 exit $fail
