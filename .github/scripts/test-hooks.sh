@@ -245,7 +245,7 @@ rm -rf "$TS"
 # checks read the payload cwd, so the live repo's in_progress T6 row must not leak in.
 dg_test_repo() { mkdir -p "$1" && git -C "$1" init -q; }
 dg_test_payload() { printf '{"session_id":"%s","cwd":"%s"}' "$1" "$2"; }
-dg_test_fresh() { rm -rf "${TMPDIR:-/tmp}/claude-devkit/$1"; }
+dg_test_fresh() { rm -rf "${TMPDIR:-/tmp}/harness-devkit/$1"; }
 dg_test_row() { printf '{"id":"%s","status":"%s","evidence":"","head":"abc1234","updated":"2026-11-22T00:00:00Z"}' "$1" "$2"; }
 dg_test_plan() { printf '{"schema":1,"plan":"docs/plans/demo/plan.md","slug":"demo","rows":[%s]}' "$1"; }
 dg_test_tasks() { mkdir -p "$1/docs/plans/demo" && printf '%s' "$2" > "$1/docs/plans/demo/tasks.json"; }
@@ -256,7 +256,7 @@ dg_check() {    # dg_check <name> <yes|no: needle expected in the last output> <
 }
 DG="$(mktemp -d "${TMPDIR:-/tmp}/devkit-dg.XXXXXX")"
 DGC="$DG/clean"; dg_test_repo "$DGC"
-SESS="${TMPDIR:-/tmp}/claude-devkit/citest"
+SESS="${TMPDIR:-/tmp}/harness-devkit/citest"
 rm -rf "$SESS"
 printf '%s' '{"session_id":"citest","tool_input":{"file_path":"/r/a.go","content":"x"}}' | bash "$HOOKS/session-tracker.sh" >/dev/null 2>&1
 expect_out "gate warns"       delivery-gate.sh "$(dg_test_payload citest "$DGC")" 0 yes
@@ -267,10 +267,10 @@ expect_out "gate satisfied"   delivery-gate.sh "$(dg_test_payload citest "$DGC")
 rm -rf "$SESS"
 
 # a docs-only session must never be gated
-rm -rf "${TMPDIR:-/tmp}/claude-devkit/citest2"
+rm -rf "${TMPDIR:-/tmp}/harness-devkit/citest2"
 printf '%s' '{"session_id":"citest2","tool_input":{"file_path":"/r/README.md","content":"x"}}' | bash "$HOOKS/session-tracker.sh" >/dev/null 2>&1
 expect_out "docs only"        delivery-gate.sh "$(dg_test_payload citest2 "$DGC")" 0 no
-rm -rf "${TMPDIR:-/tmp}/claude-devkit/citest2"
+rm -rf "${TMPDIR:-/tmp}/harness-devkit/citest2"
 
 # ── delivery-gate: clean state — break markers and in_progress rows (AC8, SEC-1, SEC-5, NFR-2) ──
 # Each row owns its session id and its fixture repo, so no row reads another's state.
@@ -386,7 +386,7 @@ pin_next_hook() {   # pin_next_hook <dir> — the bootstrap's next: for the one 
 i=0
 for tok in '—' '-' 'none' ''; do
     i=$((i + 1)); d="$PIN/t$i"; plan="$d/docs/plans/pin/plan.md"
-    mkdir -p "$d/docs/plans/pin" "$d/tmp/claude-devkit"
+    mkdir -p "$d/docs/plans/pin" "$d/tmp/harness-devkit"
     printf '%s\n' '# Pin' '' \
         '| ID | Task | Files | Test rows | Language | Tier | Depends on |' \
         '|---|---|---|---|---|---|---|' \
@@ -409,12 +409,12 @@ done
 rm -rf "$PIN"
 if [ "$pin_rc" = 0 ]; then pass=$((pass + 1)); else fail=1; fi
 
-rm -rf "$DG" "${TMPDIR:-/tmp}"/claude-devkit/dg* "${TMPDIR:-/tmp}"/claude-devkit/citest2 2>/dev/null
+rm -rf "$DG" "${TMPDIR:-/tmp}"/harness-devkit/dg* "${TMPDIR:-/tmp}"/harness-devkit/citest2 2>/dev/null
 
 # ── context-budget: the sensor behind the 80% ceiling ───────────────────────
 # Both thresholds are asserted against a synthetic transcript, so the case fails
 # if the parser, the arithmetic, or the fire-once latch breaks.
-CTX="${TMPDIR:-/tmp}/claude-devkit-ctxtest"
+CTX="${TMPDIR:-/tmp}/harness-devkit-ctxtest"
 rm -rf "$CTX"; mkdir -p "$CTX"
 mk_transcript() {   # mk_transcript <used-tokens>
     printf '{"type":"assistant","message":{"usage":{"input_tokens":2,"cache_read_input_tokens":%s,"cache_creation_input_tokens":0}}}\n' "$1" > "$CTX/t.jsonl"
@@ -425,7 +425,7 @@ ctx_msg() {         # ctx_msg <session> -> stdout of the hook
 }
 expect_ctx() {      # expect_ctx <name> <session> <substring|NONE>
     local name="$1" sess="$2" want="$3" out
-    rm -rf "${TMPDIR:-/tmp}/claude-devkit/$sess"
+    rm -rf "${TMPDIR:-/tmp}/harness-devkit/$sess"
     out=$(ctx_msg "$sess")
     if [ "$want" = "NONE" ]; then
         [ -z "$out" ] && pass=$((pass + 1)) || { echo "FAIL: $name — expected silence, got: $out"; fail=1; }
@@ -438,7 +438,7 @@ mk_transcript 30000;  expect_ctx "ctx quiet under warn"  ctxa NONE
 mk_transcript 65000;  expect_ctx "ctx warns at 60%"      ctxb "65% of the window"
 mk_transcript 85000;  expect_ctx "ctx ceiling at 80%"    ctxc "CEILING"
 # fires once per session, not on every tool call
-rm -rf "${TMPDIR:-/tmp}/claude-devkit/ctxd"; mk_transcript 85000
+rm -rf "${TMPDIR:-/tmp}/harness-devkit/ctxd"; mk_transcript 85000
 ctx_msg ctxd >/dev/null
 out=$(ctx_msg ctxd)
 [ -z "$out" ] && pass=$((pass + 1)) || { echo "FAIL: ctx ceiling repeats — got: $out"; fail=1; }
@@ -452,7 +452,7 @@ expect_ctx "ctx counts the last turn's output" ctxg "62% of the window"
 # Past 200k the window cannot be 200k: 300k used must read as 30% of 1M, not a
 # 150% CEILING that would fire from the first tool call of every long session.
 printf '{"type":"assistant","message":{"model":"claude-x","usage":{"input_tokens":0,"cache_read_input_tokens":300000,"cache_creation_input_tokens":0}}}\n' > "$CTX/t.jsonl"
-rm -rf "${TMPDIR:-/tmp}/claude-devkit/ctxh"
+rm -rf "${TMPDIR:-/tmp}/harness-devkit/ctxh"
 # Hermetic: a temp HOME and a fixture repo, so no real settings file can set the window.
 mkdir -p "$CTX/home" "$CTX/repo/.git"
 out=$(printf '{"session_id":"ctxh","transcript_path":"%s","cwd":"%s"}' "$CTX/t.jsonl" "$CTX/repo" \
@@ -474,7 +474,7 @@ expect "ctx disabled by id" context-budget.sh '{"session_id":"ctxf"}' 0 DEVKIT_D
 # must print, which differs between the candidate windows (300k → 83%, 1M → 25%, 200k → 30%).
 win_run() {   # win_run <session> <model> <used-tokens> <user-settings|-> [env...] -> stdout, exit = hook exit
     local sess="$1" model="$2" used="$3" user_settings="$4"; shift 4
-    rm -rf "$CTX/home" "${TMPDIR:-/tmp}/claude-devkit/$sess"
+    rm -rf "$CTX/home" "${TMPDIR:-/tmp}/harness-devkit/$sess"
     mkdir -p "$CTX/home/.claude" "$CTX/repo/.git"
     if [ "$user_settings" != "-" ]; then printf '%s\n' "$user_settings" > "$CTX/home/.claude/settings.json"; fi
     printf '{"type":"assistant","message":{"model":"%s","usage":{"input_tokens":0,"cache_read_input_tokens":%s,"cache_creation_input_tokens":0}}}\n' "$model" "$used" > "$CTX/w.jsonl"
@@ -505,13 +505,13 @@ expect_win "context-budget: compact window below 100000 is ignored" we NONE \
     "claude-x" 60000 '{"autoCompactWindow": 50000}'
 expect_win "context-budget: malformed settings.json falls back to inference" wf "85% of the window" \
     "claude-x[1m]" 850000 '{'
-rm -rf "$CTX" "${TMPDIR:-/tmp}/claude-devkit/ctx"* "${TMPDIR:-/tmp}"/claude-devkit/w[a-f]
+rm -rf "$CTX" "${TMPDIR:-/tmp}/harness-devkit/ctx"* "${TMPDIR:-/tmp}"/harness-devkit/w[a-f]
 
 # ── context-budget: the stride skips the transcript read between measurements (AC19) ──
 # Each case measures a quiet transcript first, which records its size, then grows it
 # and asserts whether the next call re-reads it. Growth is appended in exact byte
 # counts, so the stride boundary is what decides, not the fill.
-SD="${TMPDIR:-/tmp}/claude-devkit-stride"
+SD="${TMPDIR:-/tmp}/harness-devkit-stride"
 rm -rf "$SD"; mkdir -p "$SD"
 stride_run() {      # stride_run <session> [env...] -> stdout of the hook
     local sess="$1"; shift
@@ -528,14 +528,14 @@ grow_turn() {       # grow_turn <tokens> <bytes> -> appends one assistant turn o
 }
 # quiet baseline at 30% fill: records the measured size, warns nothing
 printf '{"type":"assistant","message":{"usage":{"input_tokens":2,"cache_read_input_tokens":30000,"cache_creation_input_tokens":0}}}\n' > "$SD/t.jsonl"
-rm -rf "${TMPDIR:-/tmp}/claude-devkit/strs"
+rm -rf "${TMPDIR:-/tmp}/harness-devkit/strs"
 stride_run strs >/dev/null
 grow_turn 85000 100
 out=$(stride_run strs)
 if [ -z "$out" ]; then pass=$((pass + 1)); else echo "FAIL: context-budget: small growth skips the read — got: $out"; fail=1; fi
 
 printf '{"type":"assistant","message":{"usage":{"input_tokens":2,"cache_read_input_tokens":30000,"cache_creation_input_tokens":0}}}\n' > "$SD/t.jsonl"
-rm -rf "${TMPDIR:-/tmp}/claude-devkit/strg"
+rm -rf "${TMPDIR:-/tmp}/harness-devkit/strg"
 stride_run strg >/dev/null
 grow_turn 85000 20000
 out=$(stride_run strg)
@@ -543,13 +543,13 @@ case "$out" in *"CEILING"*) pass=$((pass + 1)) ;;
     *) echo "FAIL: context-budget: growth past stride measures — expected CEILING, got: $out"; fail=1 ;; esac
 
 printf '{"type":"assistant","message":{"usage":{"input_tokens":2,"cache_read_input_tokens":30000,"cache_creation_input_tokens":0}}}\n' > "$SD/t.jsonl"
-rm -rf "${TMPDIR:-/tmp}/claude-devkit/strx"
+rm -rf "${TMPDIR:-/tmp}/harness-devkit/strx"
 stride_run strx DEVKIT_CONTEXT_STRIDE=abc >/dev/null
 grow_turn 85000 100
 out=$(stride_run strx DEVKIT_CONTEXT_STRIDE=abc)
 case "$out" in *"CEILING"*) pass=$((pass + 1)) ;;
     *) echo "FAIL: context-budget: invalid stride measures every call — expected CEILING, got: $out"; fail=1 ;; esac
-rm -rf "$SD" "${TMPDIR:-/tmp}/claude-devkit/strs" "${TMPDIR:-/tmp}/claude-devkit/strg" "${TMPDIR:-/tmp}/claude-devkit/strx"
+rm -rf "$SD" "${TMPDIR:-/tmp}/harness-devkit/strs" "${TMPDIR:-/tmp}/harness-devkit/strg" "${TMPDIR:-/tmp}/harness-devkit/strx"
 
 # ── precompact-snapshot + session-bootstrap: compaction with nobody watching ──
 # The loop that replaces "human opens a fresh session": snapshot before the
@@ -559,7 +559,7 @@ PC="$(mktemp -d "${TMPDIR:-/tmp}/devkit-pc.XXXXXX")"
 ( cd "$PC" && git init -q . && git config user.email t@t && git config user.name t \
   && git config commit.gpgsign false && echo a > a.txt && echo p > PROGRESS.md \
   && git add -A && git commit -qm "feat: first slice" && echo b > dirty.txt )
-pc_state="${TMPDIR:-/tmp}/claude-devkit/pcs"; rm -rf "$pc_state"; mkdir -p "$pc_state"
+pc_state="${TMPDIR:-/tmp}/harness-devkit/pcs"; rm -rf "$pc_state"; mkdir -p "$pc_state"
 sleep 1; : > "$pc_state/ctx-ceiling"; : > "$pc_state/ctx-warn"
 payload=$(printf '{"session_id":"pcs","cwd":"%s","hook_event_name":"PreCompact","trigger":"auto"}' "$PC")
 printf '%s' "$payload" | bash "$ABS_HOOKS/precompact-snapshot.sh" >/dev/null 2>&1; rc=$?
@@ -582,7 +582,7 @@ printf '{"session_id":"pcx","cwd":"/nonexistent-dir"}' | ( cd / && bash "$ABS_HO
 # Another session in the same directory compacting must not receive this one's state.
 out=$(printf '{"session_id":"pc-other","source":"compact","cwd":"%s"}' "$PC" | ( cd "$PC" && bash "$ABS_HOOKS/session-bootstrap.sh" ) 2>&1)
 case "$out" in *"pre-compaction snapshot"*) echo "FAIL: bootstrap handed another session's snapshot across"; fail=1 ;; *) pass=$((pass + 1)) ;; esac
-rm -rf "${TMPDIR:-/tmp}/claude-devkit/pc-other"
+rm -rf "${TMPDIR:-/tmp}/harness-devkit/pc-other"
 
 # A startup is not a resume: another session's snapshot must not leak in.
 out=$(printf '{"session_id":"pcs","source":"startup","cwd":"%s"}' "$PC" | ( cd "$PC" && bash "$ABS_HOOKS/session-bootstrap.sh" ) 2>&1)
@@ -593,7 +593,7 @@ case "$out" in *"pre-compaction snapshot"*"Do not ask the human"*)
     [ ! -f "$snap" ] && [ ! -f "$pc_state/ctx-ceiling" ] && [ ! -f "$pc_state/ctx-warn" ] \
         && pass=$((pass + 1)) || { echo "FAIL: bootstrap on compact left snapshot or latches behind"; fail=1; } ;;
     *) echo "FAIL: bootstrap on compact did not re-inject the snapshot — got: $out"; fail=1 ;; esac
-rm -rf "$PC" "$pc_state" "${TMPDIR:-/tmp}/claude-devkit/pcx"
+rm -rf "$PC" "$pc_state" "${TMPDIR:-/tmp}/harness-devkit/pcx"
 
 # ── session-bootstrap: SessionStart output stays within 9,500 characters ─────
 # Claude Code cuts SessionStart output at 10,000 characters. Every case measures
@@ -602,7 +602,7 @@ rm -rf "$PC" "$pc_state" "${TMPDIR:-/tmp}/claude-devkit/pcx"
 bs_check() { if [ "$2" = 0 ]; then pass=$((pass + 1)); else echo "FAIL: $1"; fail=1; fi; }
 BS="$(mktemp -d "${TMPDIR:-/tmp}/devkit-bs.XXXXXX")"
 # bs_dir <name> — a fresh project dir with a private TMPDIR, so the state dir is isolated
-bs_dir() { local d="$BS/$1"; rm -rf "$d"; mkdir -p "$d/tmp/claude-devkit/bs"; printf '%s' "$d"; }
+bs_dir() { local d="$BS/$1"; rm -rf "$d"; mkdir -p "$d/tmp/harness-devkit/bs"; printf '%s' "$d"; }
 # bs_run <dir> <source> — runs the hook inside <dir>; stdout lands in <dir>/out
 bs_run() {
     printf '{"session_id":"bs","source":"%s","cwd":"%s"}' "$2" "$1" \
@@ -642,13 +642,13 @@ bs_check "bootstrap: trims oldest entries" $?
 # snapshot whole after trim: a 2,000-char snapshot is kept whole, after PROGRESS, before the resume line
 d=$(bs_dir snapwhole); bs_entries 30 600 > "$d/PROGRESS.md"
 python3 -I -c 'import sys; sys.stdout.write("SNAP-START\n" + "s" * (2000 - len("SNAP-START\n") - len("SNAP-END\n")) + "SNAP-END\n")' > "$d/snap.expected"
-cp "$d/snap.expected" "$d/tmp/claude-devkit/bs/precompact.md"
+cp "$d/snap.expected" "$d/tmp/harness-devkit/bs/precompact.md"
 bs_run "$d" compact; bs_snap_ok "$d/out" "$d/snap.expected"
 bs_check "bootstrap: snapshot whole after trim" $?
 
 # oversized snapshot cut last: a 10,000-char snapshot alone breaks the cap, so PROGRESS goes and the snapshot is cut
 d=$(bs_dir oversize); printf '# Progress\n' > "$d/PROGRESS.md"; bs_entries 2 600 >> "$d/PROGRESS.md"
-python3 -I -c 'import sys; sys.stdout.write("".join("SNAPLINE %04d " % i + "z" * 85 + "\n" for i in range(100)))' > "$d/tmp/claude-devkit/bs/precompact.md"
+python3 -I -c 'import sys; sys.stdout.write("".join("SNAPLINE %04d " % i + "z" * 85 + "\n" for i in range(100)))' > "$d/tmp/harness-devkit/bs/precompact.md"
 bs_run "$d" compact
 [ "$(bs_len "$d/out")" -le 9500 ] && tail -n 1 "$d/out" | grep -q 'Do not ask the human to restart.' \
     && grep -qF "(snapshot truncated — see git status)" "$d/out" \
@@ -857,8 +857,8 @@ for i in range(1, 61):
     out.append("- Lessons: E%02d-lesson\n" % i)
     out.append("x" * 280 + "\n")
 sys.stdout.write("".join(out))' > "$d/PROGRESS.md"
-mkdir -p "$d/tmp/claude-devkit/bs"
-python3 -I -c 'import sys; sys.stdout.write("SNAP\n" + "s" * 3000 + "\n")' > "$d/tmp/claude-devkit/bs/precompact.md"
+mkdir -p "$d/tmp/harness-devkit/bs"
+python3 -I -c 'import sys; sys.stdout.write("SNAP\n" + "s" * 3000 + "\n")' > "$d/tmp/harness-devkit/bs/precompact.md"
 bs_run "$d" compact
 [ "$(bs_len "$d/out")" -le 9500 ] && [ "$(grep -cE '^\[p[0-9]\] ' "$d/out")" = 5 ] \
     && grep -qF '=== PROGRESS.md' "$d/out" && ! grep -qF 'could not be sized' "$d/out" \
@@ -896,7 +896,7 @@ bs_check "bootstrap: at most 5 plans, newest first" $?
 rm -rf "$BS"
 
 # ── dispatch-budget: counts subagents, warns once, never blocks ──────────────
-rm -rf "${TMPDIR:-/tmp}/claude-devkit/dsp"
+rm -rf "${TMPDIR:-/tmp}/harness-devkit/dsp"
 dsp() { printf '%s' '{"session_id":"dsp"}' | env DEVKIT_DISPATCH_BUDGET=3 bash "$HOOKS/dispatch-budget.sh" 2>&1; }
 for _ in 1 2 3; do dsp >/dev/null; done
 out=$(dsp)
@@ -905,12 +905,12 @@ case "$out" in *"dispatch-budget:"*) pass=$((pass + 1)) ;;
 out=$(dsp)
 [ -z "$out" ] && pass=$((pass + 1)) || { echo "FAIL: dispatch-budget repeated — got: $out"; fail=1; }
 expect "dispatch never blocks" dispatch-budget.sh '{"session_id":"dsp"}' 0 DEVKIT_DISPATCH_BUDGET=1
-rm -rf "${TMPDIR:-/tmp}/claude-devkit/dsp"
+rm -rf "${TMPDIR:-/tmp}/harness-devkit/dsp"
 
 # dispatch-budget: default budget is 20 — quiet through the 20th, warns on the 21st.
 # DEVKIT_DISPATCH_BUDGET is unset on purpose: this asserts the shipped default, so an
 # inherited override must not be able to pass it.
-rm -rf "${TMPDIR:-/tmp}/claude-devkit/dspd20"
+rm -rf "${TMPDIR:-/tmp}/harness-devkit/dspd20"
 d20() { printf '%s' '{"session_id":"dspd20"}' | env -u DEVKIT_DISPATCH_BUDGET bash "$HOOKS/dispatch-budget.sh" 2>&1; }
 d20_early=$(for _ in $(seq 1 20); do d20; done)
 d20_late=$(d20)
@@ -921,7 +921,7 @@ else
     echo "FAIL: dispatch-budget: default 20 — warned before the 21st: [$d20_early] · 21st: [$d20_late]"
     fail=1
 fi
-rm -rf "${TMPDIR:-/tmp}/claude-devkit/dspd20"
+rm -rf "${TMPDIR:-/tmp}/harness-devkit/dspd20"
 
 # dispatch-budget: the four files that state the budget all say 20, and none keeps the old 14.
 # A missing file fails the positive grep, so the negative check never passes on an absent doc.
@@ -950,7 +950,7 @@ import json
 print(json.dumps({'session_id': '$2', 'tool_input': {'prompt': $1}}))
 "
 }
-rm -rf "${TMPDIR:-/tmp}/claude-devkit/dspp1" "${TMPDIR:-/tmp}/claude-devkit/dspp2" "${TMPDIR:-/tmp}/claude-devkit/dspp3"
+rm -rf "${TMPDIR:-/tmp}/harness-devkit/dspp1" "${TMPDIR:-/tmp}/harness-devkit/dspp2" "${TMPDIR:-/tmp}/harness-devkit/dspp3"
 
 out=$(prompt_payload "'a' * 7000" dspp1 | bash "$HOOKS/dispatch-budget.sh" 2>&1)
 case "$out" in *split*) pass=$((pass + 1)) ;;
@@ -965,7 +965,7 @@ normal="'x' * 480 + ' see src/a.go and src/b.go'"
 out=$(prompt_payload "$normal" dspp3 | bash "$HOOKS/dispatch-budget.sh" 2>&1)
 case "$out" in *split*) echo "FAIL: dispatch-budget: normal prompt is silent — got: $out"; fail=1 ;;
     *) pass=$((pass + 1)) ;; esac
-rm -rf "${TMPDIR:-/tmp}/claude-devkit/dspp1" "${TMPDIR:-/tmp}/claude-devkit/dspp2" "${TMPDIR:-/tmp}/claude-devkit/dspp3"
+rm -rf "${TMPDIR:-/tmp}/harness-devkit/dspp1" "${TMPDIR:-/tmp}/harness-devkit/dspp2" "${TMPDIR:-/tmp}/harness-devkit/dspp3"
 
 # ── gate-filter + session-tracker: failures reach context, the full log stays on disk ──
 # A rewritten command is run for real against a fake `go` on PATH, so the assertions judge
@@ -1026,7 +1026,7 @@ print(shlex.split(c.split('} > ', 1)[1].split(' 2>&1;', 1)[0])[0])" "$1" 2>/dev/
 }
 
 # tracker: records gate after regex move — gates recorded word-bounded, tsconfig reads not
-TRK="${TMPDIR:-/tmp}/claude-devkit/trk1"; rm -rf "$TRK"
+TRK="${TMPDIR:-/tmp}/harness-devkit/trk1"; rm -rf "$TRK"
 for c in 'go test ./...' 'npx tsc --noEmit' 'cat tsconfig.json'; do
     python3 -c 'import json,sys; print(json.dumps({"session_id": "trk1", "tool_input": {"command": sys.argv[1]}}))' "$c" \
         | bash "$HOOKS/session-tracker.sh" >/dev/null 2>&1
@@ -1138,7 +1138,7 @@ expected = ("{ go test ./... ; } > " + q + " 2>&1; rc=$?; "
     'echo "[gate-filter] exit $rc · full output: ' + q + '"; '
     "(exit $rc)")
 assert c == expected, c
-assert "/claude-devkit/gf15/gate-" in path, path
+assert "/harness-devkit/gf15/gate-" in path, path
 PY
 gf_check "gate-filter: added surface is the listed set" $?
 
@@ -1146,7 +1146,7 @@ gf_check "gate-filter: added surface is the listed set" $?
 QP="$GF/with space's"; mkdir -p "$QP"
 out=$(gf_run gf16 'go test ./...' "TMPDIR=$QP"); cmd=$(gf_cmd "$out"); log=$(gf_log "$out")
 ( cd "$GF/cwd" && GO_STUB_FAIL=no PATH="$GF/bin:$NORTK" bash -c "$cmd" ) >/dev/null 2>&1
-[ -n "$log" ] && [ -f "$log" ] && case "$log" in "$QP/claude-devkit/gf16/gate-"*) ;; *) false ;; esac \
+[ -n "$log" ] && [ -f "$log" ] && case "$log" in "$QP/harness-devkit/gf16/gate-"*) ;; *) false ;; esac \
     && [ -z "$(ls -A "$GF/cwd")" ]
 gf_check "gate-filter: quoted path" $?
 
@@ -1164,7 +1164,7 @@ want=$( . "$HOOKS/hook-lib.sh"; devkit_state_dir "$gf_pl" )
 got=$(gf_log "$out")
 [ -n "$want" ] && case "$got" in "$want"/gate-*) true ;; *) false ;; esac
 gf_check "gate-filter: log under devkit_state_dir" $?
-rm -rf "${TMPDIR:-/tmp}/claude-devkit/gfxyz"
+rm -rf "${TMPDIR:-/tmp}/harness-devkit/gfxyz"
 
 # gate-filter: state dir failure runs unfiltered — an unwritable TMPDIR (a path under a
 # regular file): the command must still run, unfiltered: silent, exit 0
@@ -1174,7 +1174,16 @@ printf '%s' '{"session_id":"gf18","tool_input":{"command":"go test ./..."}}' \
 [ "$rc18" = 0 ] && [ ! -s "$GF/o18" ]
 gf_check "gate-filter: state dir failure runs unfiltered" $?
 
-rm -rf "$GF" "${TMPDIR:-/tmp}"/claude-devkit/gf* 2>/dev/null
+rm -rf "$GF" "${TMPDIR:-/tmp}"/harness-devkit/gf* 2>/dev/null
+
+# tmp_dir_renamed: hook state lands under ${TMPDIR}/harness-devkit/<session>, never under the
+# old name — a hook that still writes the old directory fails this check. The hook runs with
+# an isolated TMPDIR so the check reads only what this run wrote.
+TDR="$(mktemp -d "${TMPDIR:-/tmp}/devkit-tdr.XXXXXX")"
+printf '%s' '{"session_id":"tdr1","tool_input":{"file_path":"/r/a.go","content":"x"}}' \
+    | env TMPDIR="$TDR" bash "$HOOKS/session-tracker.sh" >/dev/null 2>&1
+if [ -d "$TDR/harness-devkit/tdr1" ] && [ ! -e "$TDR/claude-devkit" ]; then pass=$((pass + 1)); else echo "FAIL: tmp_dir_renamed — state dir not under harness-devkit/ (or old claude-devkit/ written)"; fail=1; fi
+rm -rf "$TDR"
 
 echo "hook tests: $pass passed, exit=$fail"
 exit $fail

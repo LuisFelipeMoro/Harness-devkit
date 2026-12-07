@@ -66,7 +66,7 @@ devkit_state_dir() {
     [ -n "$sid" ] || sid="nosession"
     # Session ids come from the harness; keep only path-safe characters.
     sid="$(printf '%s' "$sid" | tr -cd 'A-Za-z0-9_-')"
-    local dir="${TMPDIR:-/tmp}/claude-devkit/${sid:-nosession}"
+    local dir="${TMPDIR:-/tmp}/harness-devkit/${sid:-nosession}"
     mkdir -p "$dir" 2>/dev/null || return 1
     # Snapshots hold branch names, file paths and commit subjects; TMPDIR is not
     # per-user on every system.

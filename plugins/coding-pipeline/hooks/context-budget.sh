@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # PostToolUse — the sensor behind the 80% context ceiling.
 #
-# CLAUDE.md states the ceiling in three places and enforced it in none: the model
+# STANDARDS.md states the ceiling in three places and enforced it in none: the model
 # was asked to report its own context fill, which is the one thing it cannot
 # measure. This reads the number from the session transcript, where the harness
 # already records it, and injects the instruction the ceiling asks for.

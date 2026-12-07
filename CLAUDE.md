@@ -1,6 +1,6 @@
-# claude-devkit — Project Memory
+# harness-devkit — Project Memory
 
-This repository **is** the claude-devkit. The engineering standards live in exactly one file —
+This repository **is** the harness-devkit. The engineering standards live in exactly one file —
 [`plugins/coding-pipeline/STANDARDS.md`](plugins/coding-pipeline/STANDARDS.md) — which is what
 `scripts/install-global.sh` ships to `~/.claude/devkit/STANDARDS.md`.
 

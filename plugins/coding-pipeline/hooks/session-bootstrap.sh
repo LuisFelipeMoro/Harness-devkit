@@ -341,6 +341,6 @@ if [ -n "$resume" ]; then
 fi
 
 # Prune session-tracker scratch dirs older than a day so /tmp does not accumulate.
-find "${TMPDIR:-/tmp}/claude-devkit" -mindepth 1 -maxdepth 1 -type d -mtime +1 -exec rm -rf {} + 2>/dev/null || true
+find "${TMPDIR:-/tmp}/harness-devkit" -mindepth 1 -maxdepth 1 -type d -mtime +1 -exec rm -rf {} + 2>/dev/null || true
 
 exit 0

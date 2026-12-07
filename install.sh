@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# claude-devkit — machine bootstrap.
+# harness-devkit — machine bootstrap.
 #
 # One entry point that takes a bare machine to a configured setup for each coding
 # harness you select (Claude Code, OpenCode, Codex, DeepSeek, generic): detect the
@@ -30,7 +30,7 @@
 set -euo pipefail
 
 DEVKIT_REPO="${DEVKIT_REPO:-https://github.com/LuisFelipeMoro/Harness-devkit.git}"
-DEVKIT_HOME="${DEVKIT_HOME:-$HOME/.local/share/claude-devkit}"
+DEVKIT_HOME="${DEVKIT_HOME:-$HOME/.local/share/harness-devkit}"
 TARGET_HOME="${TARGET_HOME:-$HOME}"
 PLUGIN_NAME="coding-pipeline"
 
@@ -617,7 +617,7 @@ OS="$(detect_os)"
 ARCH="$(detect_arch)"
 [ "$OS" = "unsupported" ] && die "unsupported OS: $(uname -s). This installer covers macOS, Linux, and WSL."
 
-step "claude-devkit installer"
+step "harness-devkit installer"
 say "  os: $OS/$ARCH$([ "$OS" != macos ] && printf ' (%s)' "$(detect_distro)")   package manager: $(detect_pkg_manager)"
 say "  target home: $TARGET_HOME"
 

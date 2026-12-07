@@ -1,6 +1,6 @@
-# claude-devkit — Agent Instructions
+# harness-devkit — Agent Instructions
 
-This repo is the claude-devkit — a multi-plugin skill/agent library originally built for
+This repo is the harness-devkit — a multi-plugin skill/agent library originally built for
 Claude Code. If you are Codex CLI, or another harness reading this file, working in this
 repo: the canonical engineering standards live in a single place to avoid drift —
 
