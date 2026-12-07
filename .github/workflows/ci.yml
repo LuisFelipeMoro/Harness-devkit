@@ -102,3 +102,15 @@ jobs:
         # The settings merge edits a file holding the operator's permissions and
         # model config; a bad merge destroys work that is not recoverable from git.
         run: bash .github/scripts/test-install.sh
+
+  opencode:
+    name: opencode — plugin bridge tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: opencode plugin behaviour tests
+        # node:test with no npm deps. Node 22 takes test files, not a directory, as arguments.
+        run: node --test 'plugins/coding-pipeline/harnesses/opencode/*.test.js'
