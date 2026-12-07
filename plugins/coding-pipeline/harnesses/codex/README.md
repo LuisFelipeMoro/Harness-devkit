@@ -10,7 +10,7 @@ someone reading a skill under Codex knows what to do when it says "spawn a subag
 - **SKILL.md format**: `name:`/`description:` frontmatter (plus `disable-model-invocation: true`, ignored by Codex) + markdown body, optional
   `references/*.md` — this is exactly Codex's own Skills convention. Every skill in this
   devkit is directly usable once placed under `.agents/skills/<name>/` (see
-  `scripts/install-codex.sh`).
+  `scripts/harness_install.py --harness codex`).
 - **Single-agent skills** — no subagent dispatch, just a playbook the calling agent
   follows directly: `security-audit`, `deps`, `map`,
   `database-migration`, `observability`, `performance-profiling`, `release-management`,
@@ -24,27 +24,26 @@ someone reading a skill under Codex knows what to do when it says "spawn a subag
 
 | Claude Code primitive | Codex CLI equivalent | Notes |
 |---|---|---|
-| `Agent` tool, `subagent_type: coding-pipeline:<name>` | Codex custom subagent (`~/.codex/agents/<name>.toml` or `<repo>/.codex/agents/<name>.toml`) | Codex has a real per-file declarative subagent schema (`name`/`description`/`developer_instructions`/`model`/`model_reasoning_effort`, GA'd 2026-03) — see `scripts/generate-codex-agents.sh`, which generates one `<name>.toml` per agent from `agents/*.md`, with `developer_instructions` set to that agent's full body. No longer an approximation. |
+| `Agent` tool, `subagent_type: coding-pipeline:<name>` | Codex custom subagent (`~/.codex/agents/<name>.toml` or `<repo>/.codex/agents/<name>.toml`) | Codex has a real per-file declarative subagent schema (`name`/`description`/`developer_instructions`/`model`/`model_reasoning_effort`, GA'd 2026-03) — see the Codex adapter (`harnesses/codex/adapter.py`), which generates one `<name>.toml` per agent from `agents/*.md`, with `developer_instructions` set to that agent's full body. No longer an approximation. |
 | Agent frontmatter `tools: Bash, Read, Grep, Glob` | No direct equivalent | Codex subagent files don't currently support per-agent tool allowlists the same way. Treat as informational (the persona's intended scope), not an enforced restriction. |
-| Agent frontmatter `model: haiku/sonnet/opus` | Per-agent `model_reasoning_effort` in the generated `.toml` (`opus`→`high`, `sonnet`→`medium`, `haiku`→`low`); `model` itself is left commented out to inherit the session's `agents.default_subagent_model` | Map by role, not by literal model name: architecture design → highest reasoning effort; planning/review/validation → mid-tier; read-only/exploration and code-writing → lowest. `generate-codex-agents.sh` does this mapping automatically from each agent's frontmatter — no manual translation needed. |
+| Agent frontmatter `model: haiku/sonnet/opus` | Per-agent `model_reasoning_effort` in the generated `.toml` (`opus`→`high`, `sonnet`→`medium`, `haiku`→`low`); `model` itself is left commented out to inherit the session's `agents.default_subagent_model` | Map by role, not by literal model name: architecture design → highest reasoning effort; planning/review/validation → mid-tier; read-only/exploration and code-writing → lowest. the Codex adapter does this mapping automatically from each agent's frontmatter — no manual translation needed. |
 | `TaskCreate` / `TaskUpdate` (task tracking) | No built-in equivalent | Use a plain markdown checklist in the working file/PR description instead. |
 | `SendMessage` (resume a paused subagent) | Not applicable | Codex subagent threads don't expose this cross-thread resume primitive; keep orchestration within a single thread instead. |
 
-## Codex subagent generation (`scripts/generate-codex-agents.sh`)
+## Codex install (`scripts/harness_install.py --harness codex`)
 
 ```bash
-bash plugins/coding-pipeline/scripts/generate-codex-agents.sh              # -> ~/.codex/agents/*.toml
-CODEX_HOME=/tmp/.codex-test bash .../generate-codex-agents.sh      # custom target, for testing
+python3 plugins/coding-pipeline/scripts/harness_install.py --harness codex           # -> ~/.codex/
+python3 plugins/coding-pipeline/scripts/harness_install.py --harness codex --home /tmp/codex-test  # custom home, for testing
 ```
 
-Writes one `<name>.toml` per agent (12 files — `coder.md` is core-only and never
-dispatched bare, so its body is merged into both `coder-backend.toml` and
-`coder-frontend.toml`, matching how the Claude pipelines pair it with exactly one tier
-overlay). Each file's `model_reasoning_effort` is derived from that agent's `model:`
-frontmatter via the mapping above. Additive only — does not touch `~/.codex/config.toml`;
-prints a recommended `[agents]` block (`enabled`, `max_concurrent_threads_per_session`,
-`default_subagent_model`, `default_subagent_reasoning_effort`) for you to review and merge
-into your own config by hand, since that's a shared file this script shouldn't overwrite.
+Writes one `<name>.toml` per agent (12 files — `coder.md` is core-only and never dispatched
+bare, so its body is merged into both `coder-backend.toml` and `coder-frontend.toml`). Each
+file's `model_reasoning_effort` comes from that agent's `model:` frontmatter via the mapping
+above. It writes `~/.codex/hooks.json` as a merge: devkit-owned groups are replaced, your own
+groups are kept, and uninstall removes only the devkit groups (the file is deleted only when
+nothing else remains). `~/.codex/AGENTS.md` gets one managed block; text outside it is left
+alone. It never touches `~/.codex/config.toml`.
 
 Schema verified against `developers.openai.com/codex/subagents` (2026-08). Codex's
 multi-agent feature GA'd 2026-03 and is still evolving — if `codex` rejects a generated

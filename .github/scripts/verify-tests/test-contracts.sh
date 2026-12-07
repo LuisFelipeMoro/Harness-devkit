@@ -1228,7 +1228,7 @@ check "repo settings no longer exclude the nested STANDARDS.md" 0 "$rc"
 # ── standards rename (T5, AC15): every path reference names STANDARDS.md and the wiring still resolves ──
 test_standards_renamed_refs_resolve() {  # no shipped file names the old path, the file exists, estimate-run's always-on guide is STANDARDS.md, and validate-wiring passes
     local hits
-    hits=$(grep -rIlE 'coding-pipeline/CLAUDE[.]md|devkit/CLAUDE[.]md' "$ROOT/plugins" "$ROOT/.claude/settings.json" "$ROOT/README.md" "$ROOT/AGENTS.md" "$ROOT/CLAUDE.md" | grep -v '/generate-codex-agents[.]sh$')
+    hits=$(grep -rIlE 'coding-pipeline/CLAUDE[.]md|devkit/CLAUDE[.]md' "$ROOT/plugins" "$ROOT/.claude/settings.json" "$ROOT/README.md" "$ROOT/AGENTS.md" "$ROOT/CLAUDE.md")
     [ -z "$hits" ] || { echo "old standards path still referenced: $hits"; return 1; }
     [ -f "$ROOT/plugins/coding-pipeline/STANDARDS.md" ] || return 1
     grep -qF 'ALWAYS_ON = {"STANDARDS.md (every session)": [("coding-pipeline", "STANDARDS.md")]}' "$ROOT/plugins/coding-pipeline/scripts/estimate-run.py" || return 1

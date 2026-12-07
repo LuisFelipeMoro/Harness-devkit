@@ -41,8 +41,8 @@ A plugin cannot ship a `CLAUDE.md` or write `.git/hooks/`. Copy the standards wi
 `cp plugins/coding-pipeline/STANDARDS.md ~/.claude/devkit/STANDARDS.md`, add an `@~/.claude/devkit/STANDARDS.md`
 line to `~/.claude/CLAUDE.md`, and install the git hooks per repo with `bash ~/.claude/git-hooks/install.sh`.
 
-**Codex CLI:** `bash plugins/coding-pipeline/scripts/install-codex.sh` places every skill in
-`~/.agents/skills/`. See `plugins/coding-pipeline/codex/harness-adapter.md` for what is validated.
+**Codex CLI:** `python3 plugins/coding-pipeline/scripts/harness_install.py --harness codex` places every skill in
+`~/.agents/skills/`, agents in `~/.codex/agents/`, hooks in `~/.codex/hooks.json` and the standards in a managed block of `~/.codex/AGENTS.md`. See `plugins/coding-pipeline/harnesses/codex/README.md` for what is validated.
 
 ## Your first run (5 minutes)
 

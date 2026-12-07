@@ -24,13 +24,12 @@ Two conventions there are easy to get wrong and worth calling out up front:
 - **Skills** (`plugins/*/skills/*/SKILL.md`) use only `name:`/`description:` (plus `disable-model-invocation: true`, which Codex ignores) frontmatter —
   this is the same shape Codex's own Skills convention expects, so they are directly usable
   once placed under a `.agents/skills/` directory Codex scans (repo, user, or system level).
-  See `plugins/coding-pipeline/scripts/install-codex.sh` to install them for Codex.
+  See `python3 plugins/coding-pipeline/scripts/harness_install.py --harness codex` to install them for Codex.
 - **Agents** (`plugins/coding-pipeline/agents/*.md`) are Claude Code Task-tool subagent definitions
   (`tools:`/`model:` frontmatter, dispatched by name from skills). Codex has its
-  own declarative subagent format (`~/.codex/agents/<name>.toml`) — run
-  `plugins/coding-pipeline/scripts/generate-codex-agents.sh` to generate one per agent, with
-  reasoning effort mapped from the Claude `model:` tier. See
-  `plugins/coding-pipeline/codex/harness-adapter.md` for the current mapping and known gaps
+  own declarative subagent format (`~/.codex/agents/<name>.toml`), which the Codex install writes
+  per agent, with reasoning effort mapped from the Claude `model:` tier. See
+  `plugins/coding-pipeline/harnesses/codex/README.md` for the current mapping and known gaps
   (pipeline *sequencing* is not yet validated in a live Codex session).
 - **Git hooks** (`plugins/coding-pipeline/git-hooks/`) are plain POSIX shell and work under any
   harness or none at all — install via `bash plugins/coding-pipeline/scripts/install-git-hooks.sh`.

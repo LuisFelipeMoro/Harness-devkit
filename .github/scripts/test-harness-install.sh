@@ -297,5 +297,132 @@ if [ "$rc" = 1 ] && [ "$named" = 1 ] && [ "$untouched" = 1 ] && [ "$forced" = 0 
 check "state_corrupt_exits_1" "exit=$rc (want 1), path not named, a write happened, or --force did not rebuild: $out" $r
 rm -rf "$H"
 
+# ── codex (AC7) ──────────────────────────────────────────────────────────────
+
+# One install shared by the read-only codex rows below; each row names what it proves.
+CX="$(newhome)"
+cx_out="$(python3 -I "$HI" --harness codex --home "$CX" 2>&1)"
+cx_rc=$?
+
+# codex_agents_toml_generated — qa.toml parses as TOML, carries the qa body, and its effort follows model: sonnet.
+python3 -I - "$CX/.codex/agents/qa.toml" "$PLUGIN/agents/qa.md" <<'PY'
+import sys, tomllib
+from pathlib import Path
+with open(sys.argv[1], "rb") as handle:
+    data = tomllib.load(handle)
+body = Path(sys.argv[2]).read_text(encoding="utf-8").split("---", 2)[2]
+first = next(line.strip() for line in body.splitlines() if line.strip())
+ok = data.get("model_reasoning_effort") == "medium" and first in data.get("developer_instructions", "")
+sys.exit(0 if ok else 1)
+PY
+s=$?
+if [ "$cx_rc" = 0 ] && [ "$s" = 0 ]; then r=0; else r=1; fi
+check "codex_agents_toml_generated" "install exit=$cx_rc or qa.toml not TOML / wrong effort / body missing: $cx_out" $r
+
+# codex_hooks_json_mapped — PreToolUse matchers use Codex names only, and no unsupported event is written.
+python3 -I - "$CX/.codex/hooks.json" <<'PY'
+import json, sys
+hooks = json.load(open(sys.argv[1], encoding="utf-8"))["hooks"]
+names = {t for groups in hooks.values() for g in groups for t in g.get("matcher", "").split("|") if t}
+ok = ("PreCompact" not in hooks and "PreToolUse" in hooks
+      and any(g.get("matcher") == "Bash" for g in hooks["PreToolUse"])
+      and "apply_patch" in names and names <= {"Bash", "apply_patch"})
+sys.exit(0 if ok else 1)
+PY
+s=$?
+if [ "$cx_rc" = 0 ] && [ "$s" = 0 ]; then r=0; else r=1; fi
+check "codex_hooks_json_mapped" "hooks.json names unmapped, unsupported event written, or no Bash/apply_patch matcher" $r
+
+# codex_pretooluse_stderr_wrap — PreToolUse commands end with " 1>&2"; SessionStart does not.
+python3 -I - "$CX/.codex/hooks.json" <<'PY'
+import json, sys
+hooks = json.load(open(sys.argv[1], encoding="utf-8"))["hooks"]
+ok = "PreToolUse" in hooks and "SessionStart" in hooks
+for event, groups in hooks.items():
+    for group in groups:
+        for hook in group["hooks"]:
+            wrapped = hook["command"].endswith(" 1>&2")
+            ok = ok and wrapped == (event == "PreToolUse")
+sys.exit(0 if ok else 1)
+PY
+s=$?
+if [ "$cx_rc" = 0 ] && [ "$s" = 0 ]; then r=0; else r=1; fi
+check "codex_pretooluse_stderr_wrap" "a PreToolUse command lacks ' 1>&2', or a SessionStart command has it" $r
+
+# codex_hook_commands_static — every generated command is a fixed string, the script path only (SEC-1).
+python3 -I - "$CX/.codex/hooks.json" <<'PY'
+import json, re, sys
+pattern = re.compile(r"^CLAUDE_PLUGIN_ROOT=\S+ bash \S+/hooks/[a-z-]+\.sh( 1>&2)?$")
+hooks = json.load(open(sys.argv[1], encoding="utf-8"))["hooks"]
+commands = [h["command"] for groups in hooks.values() for g in groups for h in g["hooks"]]
+sys.exit(0 if commands and all(pattern.fullmatch(c) for c in commands) else 1)
+PY
+s=$?
+if [ "$cx_rc" = 0 ] && [ "$s" = 0 ]; then r=0; else r=1; fi
+check "codex_hook_commands_static" "a generated hook command is not the static CLAUDE_PLUGIN_ROOT form" $r
+
+# codex_trust_notice_printed — the install tells the user that Codex needs /hooks trust before hooks run.
+case "$cx_out" in *"/hooks"*trust*) r=0 ;; *) r=1 ;; esac
+check "codex_trust_notice_printed" "install output lacks the /hooks trust notice: $cx_out" $r
+
+# bridge_reports_unsupported_capability — gate-filter uses updatedInput, which Codex cannot carry: reported, not silent.
+case "$cx_out" in *"gate-filter: updatedInput unsupported (no-op)"*) r=0 ;; *) r=1 ;; esac
+check "bridge_reports_unsupported_capability" "install output does not report gate-filter updatedInput as a no-op" $r
+rm -rf "$CX"
+
+# codex_agents_md_block — user text outside the managed block survives; one block holds STANDARDS and the codex tools.
+CX="$(newhome)"
+mkdir -p "$CX/.codex"
+printf 'my own notes\n' > "$CX/.codex/AGENTS.md"
+python3 -I "$HI" --harness codex --home "$CX" >/dev/null 2>&1
+rc=$?
+python3 -I - "$CX/.codex/AGENTS.md" "$PLUGIN/STANDARDS.md" "$HARNESSES/codex/tools.md" <<'PY'
+import sys
+text = open(sys.argv[1], encoding="utf-8").read()
+standards = open(sys.argv[2], encoding="utf-8").read()
+tools = open(sys.argv[3], encoding="utf-8").read()
+head = next(line for line in standards.splitlines() if line.startswith("# "))
+table = next(line for line in tools.splitlines() if line.startswith("| Action"))
+ok = (text.startswith("my own notes\n") and text.count("<!-- harness-devkit:begin -->") == 1
+      and text.count("<!-- harness-devkit:end -->") == 1 and head in text and table in text)
+sys.exit(0 if ok else 1)
+PY
+s=$?
+if [ "$rc" = 0 ] && [ "$s" = 0 ]; then r=0; else r=1; fi
+check "codex_agents_md_block" "user text lost, block count wrong, or STANDARDS/tools missing from the block (exit=$rc)" $r
+rm -rf "$CX"
+
+# managed_block_unterminated_aborts — a begin marker with no end marker aborts codex: file unchanged, exit 1.
+CX="$(newhome)"
+mkdir -p "$CX/.codex"
+printf 'my notes\n<!-- harness-devkit:begin -->\nold block\n' > "$CX/.codex/AGENTS.md"
+cp "$CX/.codex/AGENTS.md" "$CX/before.txt"
+python3 -I "$HI" --harness codex --home "$CX" >/dev/null 2>&1
+rc=$?
+if [ "$rc" = 1 ] && cmp -s "$CX/before.txt" "$CX/.codex/AGENTS.md"; then r=0; else r=1; fi
+check "managed_block_unterminated_aborts" "exit=$rc (want 1) or AGENTS.md changed" $r
+rm -rf "$CX"
+
+# codex_uninstall_keeps_user_hooks — uninstall strips only devkit groups; a file left with only devkit groups is deleted.
+CX="$(newhome)"
+mkdir -p "$CX/.codex"
+printf '%s\n' '{"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "echo user-guard"}]}]}}' > "$CX/.codex/hooks.json"
+python3 -I "$HI" --harness codex --home "$CX" >/dev/null 2>&1
+python3 -I "$HI" --uninstall codex --home "$CX" >/dev/null 2>&1
+python3 -I - "$CX/.codex/hooks.json" <<'PY'
+import json, sys
+hooks = json.load(open(sys.argv[1], encoding="utf-8"))["hooks"]
+commands = [h["command"] for groups in hooks.values() for g in groups for h in g["hooks"]]
+sys.exit(0 if commands == ["echo user-guard"] else 1)
+PY
+kept=$?
+CX2="$(newhome)"
+python3 -I "$HI" --harness codex --home "$CX2" >/dev/null 2>&1
+python3 -I "$HI" --uninstall codex --home "$CX2" >/dev/null 2>&1
+if [ -e "$CX2/.codex/hooks.json" ]; then gone=1; else gone=0; fi
+if [ "$kept" = 0 ] && [ "$gone" = 0 ]; then r=0; else r=1; fi
+check "codex_uninstall_keeps_user_hooks" "user hook lost, devkit hook left after uninstall, or devkit-only hooks.json not deleted" $r
+rm -rf "$CX" "$CX2"
+
 echo "harness install tests: $pass passed, exit=$fail"
 exit $fail

@@ -1,0 +1,33 @@
+{
+  "key": "codex",
+  "name": "Codex CLI",
+  "order": 2,
+  "detect": "codex",
+  "skills_dir": ".agents/skills",
+  "shared_skills": true,
+  "hooks": {
+    "shape": "hooks-json",
+    "unsupported": ["PreCompact"],
+    "unsupported_capabilities": ["updatedInput"]
+  },
+  "tool_names": {
+    "Bash": "Bash",
+    "Edit": "apply_patch",
+    "Write": "apply_patch",
+    "MultiEdit": "apply_patch"
+  },
+  "model_tiers": {
+    "haiku": "low",
+    "sonnet": "medium",
+    "opus": "high"
+  },
+  "headless": "codex",
+  "install": {
+    "npm": "@openai/codex",
+    "brew": "codex"
+  },
+  "bootstrap": {
+    "kind": "managed-block",
+    "target": ".codex/AGENTS.md"
+  }
+}

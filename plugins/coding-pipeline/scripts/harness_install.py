@@ -43,7 +43,10 @@ DETECT_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 SHAPES = frozenset({"settings", "hooks-json", "plugin", "bridge", "none"})
 BOOTSTRAP_KINDS = frozenset({"include-line", "managed-block", "plugin", "print"})
 TIERS = frozenset({"haiku", "sonnet", "opus"})
-OWNERSHIP = frozenset({"whole", "partial", "shared"})
+OWNERSHIP = frozenset({"whole", "partial", "shared", "json-entries"})
+# json-entries: a JSON file shared with the user (hooks.json). A hook group is devkit-owned when one of its
+# commands runs a script under the devkit home's hooks/ dir (mirrors wire-claude-settings.py is_ours).
+DEVKIT_HOOK_CMD = re.compile(r"/\.agents/harness-devkit/hooks/[A-Za-z0-9._-]+\.sh\b")
 SPEC_FIELDS = frozenset({
     "key", "name", "order", "detect", "skills_dir", "shared_skills", "hooks",
     "tool_names", "model_tiers", "headless", "install", "bootstrap",
@@ -420,12 +423,79 @@ def block_span(text: str, begin: str, end: str) -> tuple[int, int] | None:
     return line_start, line_stop
 
 
+def _entries_doc(data: bytes, where: str) -> dict[str, object]:
+    """Parse a json-entries file. Anything but a JSON object is refused: nothing may act on a half-read file."""
+    try:
+        raw = json.loads(data.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ValueError(f"{where}: not valid JSON ({exc})") from exc
+    if not isinstance(raw, dict):
+        raise ValueError(f"{where}: not a JSON object")
+    return raw
+
+
+def _hooks_obj(doc: dict[str, object], where: str) -> dict[str, object]:
+    hooks = doc.get("hooks", {})
+    if not isinstance(hooks, dict):
+        raise ValueError(f"{where}: 'hooks' is not a JSON object")
+    return hooks
+
+
+def _event_groups(doc: dict[str, object], event: str, where: str) -> list[object]:
+    groups = _hooks_obj(doc, where).get(event, [])
+    if not isinstance(groups, list):
+        raise ValueError(f"{where}: hooks.{event} is not a list")
+    return groups
+
+
+def _group_owned(group: object) -> bool:
+    if not isinstance(group, dict) or not isinstance(group.get("hooks"), list):
+        return False
+    return any(isinstance(h, dict) and DEVKIT_HOOK_CMD.search(str(h.get("command", ""))) is not None
+               for h in group["hooks"])
+
+
+def _owned_entries_digest(doc: dict[str, object], where: str) -> str:
+    """sha256 over the devkit-owned groups only: user edits to their own hooks never count as modification."""
+    owned = [[event, group] for event in sorted(_hooks_obj(doc, where))
+             for group in _event_groups(doc, event, where) if _group_owned(group)]
+    return _digest(json.dumps(owned, sort_keys=True, separators=(",", ":")).encode("utf-8"))
+
+
+def _merge_entries(current: dict[str, object], devkit: dict[str, object], where: str) -> dict[str, object]:
+    """Install: the devkit's groups replace the owned groups per event; the user's groups and keys stay."""
+    hooks = dict(_hooks_obj(current, where))
+    incoming = _hooks_obj(devkit, where)
+    for event in sorted(set(hooks) | set(incoming)):
+        kept = [g for g in _event_groups(current, event, where) if not _group_owned(g)]
+        groups = kept + list(cast(list[object], incoming.get(event, [])))
+        if groups:
+            hooks[event] = groups
+        else:
+            hooks.pop(event, None)
+    return {**current, "hooks": hooks}
+
+
+def _strip_entries(current: dict[str, object], where: str) -> dict[str, object]:
+    """Uninstall: only the devkit-owned groups go; every other key and group is kept as the user wrote it."""
+    if "hooks" not in current:
+        return dict(current)
+    hooks: dict[str, object] = {}
+    for event in sorted(_hooks_obj(current, where)):
+        kept = [g for g in _event_groups(current, event, where) if not _group_owned(g)]
+        if kept:
+            hooks[event] = kept
+    return {**current, "hooks": hooks}
+
+
 def _owned_digest(target: Path, rec: FileRecord) -> str | None:
     """sha256 of what the record owns: the whole file, or only the managed block for partial ownership.
     None when the file or the owned block is absent."""
     if not target.is_file():
         return None
     data = target.read_bytes()
+    if rec.ownership == "json-entries":
+        return _owned_entries_digest(_entries_doc(data, str(target)), str(target))
     if rec.ownership != "partial":
         return _digest(data)
     text = data.decode("utf-8")
@@ -623,7 +693,37 @@ def _prune(path: Path, home: Path) -> None:
         parent = parent.parent
 
 
+def _decide_entries_write(op: FileOp, current: bytes | None, opts: InstallOptions) -> tuple[str, bytes | None, FileRecord | None, str]:
+    """op.data is the devkit's own groups as a JSON object; they merge beside the user's groups and keys."""
+    where = str(op.target)
+    devkit = _entries_doc(op.data, where)
+    base = _entries_doc(current, where) if current is not None else {}
+    owned_now = None if current is None else _owned_entries_digest(base, where)
+    modified = op.recorded is not None and owned_now is not None and owned_now != op.recorded.sha256
+    payload = (json.dumps(_merge_entries(base, devkit, where), indent=2) + "\n").encode("utf-8")
+    record = FileRecord(sha256=_owned_entries_digest(devkit, where), ownership="json-entries")
+    if current is not None and payload == current:
+        return "unchanged", None, record, ""
+    if modified and not opts.force:
+        return "kept", None, op.recorded, "devkit hooks modified since install (use --force to replace)"
+    return "write", payload, record, ""
+
+
+def _decide_entries_delete(op: FileOp, current: bytes, opts: InstallOptions) -> tuple[str, bytes | None, FileRecord | None, str]:
+    where = str(op.target)
+    base = _entries_doc(current, where)
+    modified = op.recorded is None or _owned_entries_digest(base, where) != op.recorded.sha256
+    if modified and not opts.force:
+        return "kept", None, op.recorded, "devkit hooks modified since install (use --force to remove)"
+    stripped = _strip_entries(base, where)
+    if set(stripped) <= {"hooks"} and not stripped.get("hooks"):
+        return "remove", None, None, ""
+    return "strip", (json.dumps(stripped, indent=2) + "\n").encode("utf-8"), None, ""
+
+
 def _decide_write(op: FileOp, current: bytes | None, opts: InstallOptions) -> tuple[str, bytes | None, FileRecord | None, str]:
+    if op.ownership == "json-entries":
+        return _decide_entries_write(op, current, opts)
     if op.ownership == "partial":
         block = op.data if op.data.endswith(b"\n") else op.data + b"\n"
         text = (current or b"").decode("utf-8")
@@ -653,6 +753,8 @@ def _decide_write(op: FileOp, current: bytes | None, opts: InstallOptions) -> tu
 def _decide_delete(op: FileOp, current: bytes | None, opts: InstallOptions) -> tuple[str, bytes | None, FileRecord | None, str]:
     if current is None:
         return "gone", None, None, ""
+    if op.ownership == "json-entries":
+        return _decide_entries_delete(op, current, opts)
     if op.ownership == "partial":
         text = current.decode("utf-8")
         span = block_span(text, cast(str, op.begin), cast(str, op.end))
