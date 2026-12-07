@@ -833,5 +833,136 @@ done <<< "$rels"
 check "check_reports_escaped_path_modified" "install exit=$irc or no skill paths recorded, --check exit=$rc (want 0), tree or outside dir changed, or an escaped path not reported modified: $out" $r
 rm -rf "$H" "$O"
 
+# ── stress round 1 regressions (sl1_) ────────────────────────────────────────
+
+# sl1_hook_command_home_with_space — the codex and deepseek hook commands still reach the guard when $HOME
+# holds a space: the guard's exit 2 (block) comes through, not the 127 a word-split path produces.
+S="$(newhome)"; mkdir -p "$S/sp ace/.agents/harness-devkit/hooks"
+printf '#!/bin/sh\nexit 2\n' > "$S/sp ace/.agents/harness-devkit/hooks/guard.sh"
+python3 -I - "$PLUGIN/scripts" "$HARNESSES" "$S/sp ace" <<'PY'
+import importlib.util, os, subprocess, sys
+from pathlib import Path
+scripts, harnesses, home = sys.argv[1], Path(sys.argv[2]), sys.argv[3]
+sys.path.insert(0, scripts)
+import harness_install
+sys.modules.setdefault("harness_install", harness_install)
+env = {**os.environ, "HOME": home}
+for key in ("codex", "deepseek"):
+    spec = importlib.util.spec_from_file_location(f"sl1_{key}", harnesses / key / "adapter.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    done = subprocess.run(module._hook_command("guard.sh"), shell=True, env=env, executable="/bin/sh",
+                          capture_output=True, text=True)
+    if done.returncode != 2:
+        print(f"{key}: exit {done.returncode}: {done.stderr.strip()}", file=sys.stderr)
+        sys.exit(1)
+sys.exit(0)
+PY
+check "sl1_hook_command_home_with_space" "a codex or deepseek hook command did not exit 2 under a HOME with a space" $?
+rm -rf "$S"
+
+# sl1_concurrent_installs_keep_both — two installers racing on one home both stay recorded. Without a lock the
+# later writer's stale read dropped the other harness's record, and its files became unowned.
+r=0
+for _round in 1 2 3; do
+    H="$(newhome)"
+    python3 -I "$HI" --harness generic --home "$H" >/dev/null 2>&1 &
+    p1=$!
+    python3 -I "$HI" --harness opencode --home "$H" >/dev/null 2>&1 &
+    p2=$!
+    wait "$p1"; a=$?
+    wait "$p2"; b=$?
+    keys="$(python3 -I -c 'import json, sys; print(" ".join(sorted(json.load(open(sys.argv[1], encoding="utf-8"))["harnesses"])))' "$H/.local/state/harness-devkit/install-state.json" 2>/dev/null)"
+    [ "$a$b" = "00" ] && [ "$keys" = "generic opencode" ] || r=1
+    rm -rf "$H"
+done
+check "sl1_concurrent_installs_keep_both" "a concurrent install exited non-zero or lost a harness record (last state keys: '$keys')" $r
+
+# sl1_shared_update_uninstalls_clean — codex and deepseek both claim .agents/harness-devkit/STANDARDS.md. After a
+# commit changes it and only codex re-installs, deepseek's recorded hash must follow, so a full uninstall removes it.
+S="$(newhome)"; mkdir -p "$S/plugins" && cp -R "$PLUGIN" "$S/plugins/coding-pipeline"
+git -C "$S" init -q
+git -C "$S" add -A && git -C "$S" -c user.name=t -c user.email=t@example.invalid commit -qm c1
+H="$(newhome)"
+python3 -I "$HI" --harness codex,deepseek --home "$H" --src "$S" >/dev/null 2>&1; irc=$?
+printf '\nsl1 round edit\n' >> "$S/plugins/coding-pipeline/STANDARDS.md"
+git -C "$S" add -A && git -C "$S" -c user.name=t -c user.email=t@example.invalid commit -qm c2
+python3 -I "$HI" --harness codex --home "$H" --src "$S" >/dev/null 2>&1; crc=$?
+python3 -I "$HI" --uninstall codex,deepseek --home "$H" --src "$S" >/dev/null 2>&1; urc=$?
+r=0
+[ "$irc" = 0 ] && [ "$crc" = 0 ] && [ "$urc" = 0 ] || r=1
+[ ! -e "$H/.agents/harness-devkit/STANDARDS.md" ] || r=1
+check "sl1_shared_update_uninstalls_clean" "installs exit=$irc/$crc, uninstall exit=$urc, or STANDARDS.md still on disk after uninstalling both claimants" $r
+rm -rf "$S" "$H"
+
+# sl1_failed_apply_records_written — a write that fails part-way leaves the files already written recorded,
+# so the next run does not report them "modified since install" and keep them.
+H="$(newhome)"
+python3 -I - "$REPO" "$H" <<'PY'
+import sys
+from pathlib import Path
+repo, home = Path(sys.argv[1]), Path(sys.argv[2])
+skills = sorted((repo / "plugins").glob("*/skills/*/SKILL.md"))
+blocked = home / ".agents" / "skills" / skills[1].parent.name / "SKILL.md"
+blocked.mkdir(parents=True)   # a directory where the second skill file is planned: its write fails
+PY
+python3 -I "$HI" --harness generic --home "$H" >/dev/null 2>&1; frc=$?
+first_rel="$(cd "$REPO/plugins" && ls -d */skills/*/SKILL.md | sort | head -1 | sed 's|^[^/]*/skills/|.agents/skills/|')"
+python3 -I - "$H/.local/state/harness-devkit/install-state.json" ".agents/skills/" "$first_rel" <<'PY' 2>/dev/null
+import json, sys
+state = json.load(open(sys.argv[1], encoding="utf-8"))
+rec = state["harnesses"].get("generic", {}).get("files", {})
+sys.exit(0 if any(rel.startswith(sys.argv[2]) and rel == sys.argv[3] for rel in rec) else 1)
+PY
+r=$?
+[ "$frc" = 1 ] || r=1
+check "sl1_failed_apply_records_written" "install exit=$frc (want 1), or the file written before the failure is not recorded in state" $r
+rm -rf "$H"
+
+# sl1_claude_refuses_user_edits — install-global.sh copies over ~/.claude with no hash check, so a recorded file
+# the user edited must stop the re-install (exit 1, the file named, edit kept); --force replaces it.
+H="$(newhome)"; W="$(newhome)"
+( cd "$W" && python3 -I "$HI" --harness claude --home "$H" >/dev/null 2>&1 ); irc=$?
+printf '\nsl1 user edit\n' >> "$H/.claude/agents/qa.md"
+out="$( cd "$W" && python3 -I "$HI" --harness claude --home "$H" 2>&1 )"; rc=$?
+grep -qF 'sl1 user edit' "$H/.claude/agents/qa.md"; kept=$?
+r=0
+[ "$irc" = 0 ] && [ "$rc" = 1 ] && [ "$kept" = 0 ] && printf '%s' "$out" | grep -qF 'agents/qa.md' || r=1
+check "sl1_claude_refuses_user_edits" "first install exit=$irc, re-install exit=$rc (want 1), the user edit was overwritten, or the refusal does not name agents/qa.md: $out" $r
+rm -rf "$H" "$W"
+
+# The smoke needs a python3 >= 3.10 on PATH; the shared SMOKE_PY shim was removed above, so this block makes its own.
+SL1_PY="$(newhome)"; ln -s "$(command -v python3)" "$SL1_PY/python3"
+
+# sl1_smoke_scans_token_shapes — a JWT, a Google API key or a Slack token in the CLI output must block the transcript:
+# exit 1 and no transcript written. The values are built at runtime from zeros: no key-shaped literal is committed.
+r=0
+for shape in "eyJ$(printf '%08d' 0).eyJ$(printf '%08d' 0).$(printf '%08d' 0)" \
+             "AIza$(printf '%035d' 0)" \
+             "xoxb-$(printf '%010d' 0)-$(printf '%013d' 0)"; do
+    fb="$(newhome)"; out="$(newhome)"
+    printf '%s\n' "Coding Discipline (12 rules, non-negotiable)" "read-only — no design, no plan, no code" \
+        "BLOCKED by devkit destructive-guard" "$shape" >"$fb/lines"
+    smoke_fake_bin "$fb/bin" "$fb/lines"
+    env PATH="$fb/bin:$SL1_PY:/usr/bin:/bin" SMOKE_OUT_DIR="$out" bash "$SMOKE" opencode >/dev/null 2>&1; trc=$?
+    [ "$trc" = 1 ] && [ ! -e "$out/smoke-opencode.txt" ] || r=1
+    rm -rf "$fb" "$out"
+done
+check "sl1_smoke_scans_token_shapes" "a JWT, Google API key or Slack token shape reached the transcript, or smoke exit was not 1" $r
+
+# sl1_smoke_stage_timeout — a CLI that never returns is killed at the stage limit: the run ends (exit 1, a
+# 'FAIL marker-timeout' line) well before the CLI's own sleep would have finished.
+fb="$(newhome)"; out="$(newhome)"
+mkdir -p "$fb/bin"; printf '#!/bin/sh\nsleep 10\n' >"$fb/bin/opencode"; chmod +x "$fb/bin/opencode"
+t0="$(date +%s)"
+env PATH="$fb/bin:$SL1_PY:/usr/bin:/bin" SMOKE_STAGE_TIMEOUT_S=2 SMOKE_OUT_DIR="$out" bash "$SMOKE" opencode >/dev/null 2>&1; trc=$?
+elapsed=$(( $(date +%s) - t0 ))
+r=0
+[ "$trc" = 1 ] && [ "$elapsed" -lt 20 ] && grep -q '^FAIL marker-timeout' "$out/smoke-opencode.txt" 2>/dev/null || r=1
+check "sl1_smoke_stage_timeout" "exit=$trc (want 1), run took ${elapsed}s (want under 20s), or the transcript lacks 'FAIL marker-timeout'" $r
+rm -rf "$fb" "$out"
+
+rm -rf "$SL1_PY"
+
 echo "harness install tests: $pass passed, exit=$fail"
 exit $fail

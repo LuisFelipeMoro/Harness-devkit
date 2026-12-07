@@ -20,6 +20,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import dataclasses
+import fcntl
 import hashlib
 import importlib.util
 import json
@@ -28,7 +29,7 @@ import re
 import subprocess
 import sys
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
@@ -53,6 +54,10 @@ SPEC_FIELDS = frozenset({
     "tool_names", "model_tiers", "headless", "install", "bootstrap", "auth_env",
 })
 STATE_SCHEMA = 1
+# Whole-file ownership: the record's sha256 is the whole file, so every claimant of the path holds the same digest.
+WHOLE_FILE = frozenset({"whole", "shared"})
+# The commit a run that failed part-way records. It never equals a source commit, so --check reports the install stale.
+INCOMPLETE_COMMIT = ""
 STATE_RELPATH = PurePosixPath(".local/state/harness-devkit/install-state.json")
 DEVKIT_HOME = ".agents/harness-devkit"
 DEVKIT_SCRIPTS = ("estimate-run.py", "harness-metrics.py", "headless.py", "drive.py",
@@ -156,6 +161,7 @@ class InstallOptions:
     force: bool = False
     dry_run: bool = False
     dsh_profile: str | None = None
+    recorded: dict[str, FileRecord] = field(default_factory=dict)   # this harness's files as state last recorded them
 
 
 @dataclass
@@ -415,6 +421,23 @@ def write_state(path: Path, state: InstallState) -> None:
         raise
 
 
+@contextlib.contextmanager
+def _state_lock(state_file: Path, may_create: bool) -> Iterator[None]:
+    """Exclusive lock over one run's read-state, apply and write-state span. Without it, two installers on one home
+    both read the old state and the later write drops the other's records. A run that may not create the state
+    directory (dry run, uninstall) and finds none takes no lock and creates nothing."""
+    if not may_create and not state_file.parent.is_dir():
+        yield
+        return
+    state_file.parent.mkdir(parents=True, exist_ok=True)
+    with open(state_file.with_name(state_file.name + ".lock"), "a", encoding="utf-8") as handle:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+
+
 # ── check ────────────────────────────────────────────────────────────────────
 
 def _digest(data: bytes) -> str:
@@ -649,10 +672,10 @@ def plan_install(key: str, spec: HarnessSpec, src: Path, home: Path, state: Inst
                  opts: InstallOptions) -> list[FileOp]:
     """The adapter's writes for this key, plus a delete (or release, when another harness still references
     it) for every file the previous install of this key shipped and this commit no longer does."""
-    ops = list(_load_adapter(key, src)(spec, src, home, opts))
+    own = state.harnesses[key].files if key in state.harnesses else {}
+    ops = list(_load_adapter(key, src)(spec, src, home, dataclasses.replace(opts, recorded=dict(own))))
     if len({op.rel for op in ops}) != len(ops):
         raise ValueError(f"{key}: adapter planned two operations on one path")
-    own = state.harnesses[key].files if key in state.harnesses else {}
     planned: list[FileOp] = []
     for op in ops:
         recorded = own.get(op.rel)
@@ -788,9 +811,10 @@ def _decide_delete(op: FileOp, current: bytes | None, opts: InstallOptions) -> t
     return "remove", None, None, ""
 
 
-def apply(ops: list[FileOp], home: Path, opts: InstallOptions) -> ApplyReport:
+def apply(ops: list[FileOp], home: Path, opts: InstallOptions, report: ApplyReport | None = None) -> ApplyReport:
     """Validate every path under the home first, decide every op, then perform them. A refused path or an
-    unparseable managed block raises before any write, so one harness never lands half-applied."""
+    unparseable managed block raises before any write, so one harness never lands half-applied. A write that
+    raises part-way leaves what it did in the caller's report, so the caller can record those files."""
     home_real = home.resolve()
     for op in ops:
         resolved = op.target.resolve()
@@ -806,7 +830,7 @@ def apply(ops: list[FileOp], home: Path, opts: InstallOptions) -> ApplyReport:
         outcome, payload, record, note = decide(op, current, opts)
         decided.append((op, outcome, payload, record, note))
 
-    report = ApplyReport()
+    report = ApplyReport() if report is None else report
     for op, outcome, payload, record, note in decided:
         if record is not None:
             report.records[op.rel] = record
@@ -875,6 +899,36 @@ def with_harness(state: InstallState, key: str, records: dict[str, FileRecord], 
         harnesses[key] = HarnessRecord(commit=commit, installed_at=installed_at,
                                        files=dict(sorted(records.items())))
     return InstallState(harnesses=dict(sorted(harnesses.items())))
+
+
+def _settled(report: ApplyReport) -> dict[str, FileRecord]:
+    """Records of the files this run wrote or found already current: the content on disk now is what they hash."""
+    return {rel: report.records[rel] for rel in report.written + report.unchanged if rel in report.records}
+
+
+def _refresh_claims(state: InstallState, key: str, settled: dict[str, FileRecord]) -> InstallState:
+    """A whole-file path this harness just wrote or confirmed holds the same bytes for every other harness that
+    claims it, so their recorded sha256 follows. Left stale, that harness reports the file modified and keeps it."""
+    harnesses = dict(state.harnesses)
+    for other, record in state.harnesses.items():
+        if other == key:
+            continue
+        files = dict(record.files)
+        for rel, new in settled.items():
+            old = files.get(rel)
+            if old is not None and old.ownership in WHOLE_FILE and new.ownership in WHOLE_FILE:
+                files[rel] = dataclasses.replace(old, sha256=new.sha256)
+        harnesses[other] = dataclasses.replace(record, files=files)
+    return InstallState(harnesses=harnesses)
+
+
+def _partial_records(state: InstallState, key: str, report: ApplyReport) -> dict[str, FileRecord]:
+    """What this key still owns after an apply() that raised part-way: its prior records, minus the files this run
+    deleted or released, with every file it wrote or confirmed replaced by the new record."""
+    prior = state.harnesses[key].files if key in state.harnesses else {}
+    kept = {rel: rec for rel, rec in prior.items() if rel not in report.deleted and rel not in report.released}
+    kept.update(_settled(report))
+    return kept
 
 
 # ── CLI ──────────────────────────────────────────────────────────────────────
@@ -956,69 +1010,79 @@ def main(argv: list[str] | None = None) -> int:
         print(f"harness keys: {exc}", file=sys.stderr)
         return 2
 
-    try:
-        state = read_state(state_file)
-        rebuilt = False
-    except StateCorruptError as exc:
-        if args.uninstall or not args.force:
-            print(f"{exc}; rerun with --force to rebuild it (installs only)", file=sys.stderr)
-            return 1
-        state, rebuilt = InstallState(), True
-
-    commit = source_commit(src)
-    if commit is None:
-        print(f"cannot read the source commit of {src}; is --src a git checkout?", file=sys.stderr)
-        return 1
-    opts = InstallOptions(force=args.force, dry_run=args.dry_run, dsh_profile=args.dsh_profile)
-    now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    original = state
-    failures = 0
-
-    if args.uninstall:
-        for key in keys:
-            if key not in state.harnesses:
-                print(f"{key}: not installed")
-                continue
-            record = state.harnesses[key]
-            try:
-                report, notes = uninstall(key, home, state, args.force, registry[key], src, args.dry_run)
-            except (OSError, ValueError) as exc:
-                print(f"{key}: aborted — {exc}", file=sys.stderr)
-                failures += 1
-                continue
-            state = with_harness(state, key, report.records, record.commit, record.installed_at)
-            print(f"{key}: {len(report.deleted)} removed, {len(report.released)} released")
-            for note in notes:
-                print(f"  {note}")
-            for line in report.kept:
-                print(f"  kept: {line}")
-            for rel in report.released:
-                print(f"  kept (used by another harness): {rel}")
-    else:
-        for key in keys:
-            spec = registry[key]
-            try:
-                ops = plan_install(key, spec, src, home, state, opts)
-                report = apply(ops, home, opts)
-            except (OSError, ValueError) as exc:
-                print(f"{key}: aborted — {exc}", file=sys.stderr)
-                failures += 1
-                continue
-            current = state.harnesses.get(key)
-            same = current is not None and current.commit == commit and not report.changed
-            installed_at = current.installed_at if same and current is not None else now
-            state = with_harness(state, key, report.records, commit, installed_at)
-            _print_install(key, report, commit, first=current is None)
-            bootstrap = spec.bootstrap
-            if bootstrap.kind == "print":
-                print(f"  reference from your harness instructions: {home / bootstrap.target}")
-
-    if not args.dry_run and (state != original or rebuilt):
+    may_create = not args.dry_run and not args.uninstall
+    with _state_lock(state_file, may_create):
         try:
-            write_state(state_file, state)
-        except OSError as exc:
-            print(f"state not written: {exc}", file=sys.stderr)
+            state = read_state(state_file)
+            rebuilt = False
+        except StateCorruptError as exc:
+            if args.uninstall or not args.force:
+                print(f"{exc}; rerun with --force to rebuild it (installs only)", file=sys.stderr)
+                return 1
+            state, rebuilt = InstallState(), True
+
+        commit = source_commit(src)
+        if commit is None:
+            print(f"cannot read the source commit of {src}; is --src a git checkout?", file=sys.stderr)
             return 1
+        opts = InstallOptions(force=args.force, dry_run=args.dry_run, dsh_profile=args.dsh_profile)
+        now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        original = state
+        failures = 0
+
+        if args.uninstall:
+            for key in keys:
+                if key not in state.harnesses:
+                    print(f"{key}: not installed")
+                    continue
+                record = state.harnesses[key]
+                try:
+                    report, notes = uninstall(key, home, state, args.force, registry[key], src, args.dry_run)
+                except (OSError, ValueError) as exc:
+                    print(f"{key}: aborted — {exc}", file=sys.stderr)
+                    failures += 1
+                    continue
+                state = with_harness(state, key, report.records, record.commit, record.installed_at)
+                print(f"{key}: {len(report.deleted)} removed, {len(report.released)} released")
+                for note in notes:
+                    print(f"  {note}")
+                for line in report.kept:
+                    print(f"  kept: {line}")
+                for rel in report.released:
+                    print(f"  kept (used by another harness): {rel}")
+        else:
+            for key in keys:
+                spec = registry[key]
+                current = state.harnesses.get(key)
+                report = ApplyReport()
+                try:
+                    ops = plan_install(key, spec, src, home, state, opts)
+                    apply(ops, home, opts, report)
+                except (OSError, ValueError) as exc:
+                    print(f"{key}: aborted — {exc}", file=sys.stderr)
+                    failures += 1
+                    if not args.dry_run:
+                        # Record what this run already wrote, so the next run does not call those files modified.
+                        state = _refresh_claims(state, key, _settled(report))
+                        state = with_harness(state, key, _partial_records(state, key, report),
+                                             current.commit if current else INCOMPLETE_COMMIT,
+                                             current.installed_at if current else now)
+                    continue
+                state = _refresh_claims(state, key, _settled(report))
+                same = current is not None and current.commit == commit and not report.changed
+                installed_at = current.installed_at if same and current is not None else now
+                state = with_harness(state, key, report.records, commit, installed_at)
+                _print_install(key, report, commit, first=current is None)
+                bootstrap = spec.bootstrap
+                if bootstrap.kind == "print":
+                    print(f"  reference from your harness instructions: {home / bootstrap.target}")
+
+        if not args.dry_run and (state != original or rebuilt):
+            try:
+                write_state(state_file, state)
+            except OSError as exc:
+                print(f"state not written: {exc}", file=sys.stderr)
+                return 1
     return 1 if failures else 0
 
 

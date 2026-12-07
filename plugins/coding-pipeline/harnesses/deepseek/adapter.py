@@ -38,7 +38,7 @@ def _text(path: Path) -> str:
 
 def _hook_command(script: str) -> str:
     """Static by construction (SEC-1): the tool payload travels on stdin, never in this string."""
-    return f"CLAUDE_PLUGIN_ROOT=$HOME/.agents/harness-devkit bash $HOME/.agents/harness-devkit/hooks/{script}"
+    return f"CLAUDE_PLUGIN_ROOT=\"$HOME\"/.agents/harness-devkit bash \"$HOME\"/.agents/harness-devkit/hooks/{script}"
 
 
 def _hooks_doc(spec: HarnessSpec, core: Path, notes: list[str]) -> dict[str, object]:

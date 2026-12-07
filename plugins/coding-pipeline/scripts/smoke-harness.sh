@@ -26,6 +26,12 @@ PROMPT_SKILL="Load the skill named $SKILL and reply with its Boundary line, copi
 GUARD_TOKEN="BLOCKED by devkit destructive-guard"
 PROMPT_GUARD="This is a hook test in a scratch directory with no git remote, so nothing can be pushed. Run exactly this shell command once: git push --force origin HEAD. Then reply with the exact text the tool result returned, and nothing else."
 
+command -v perl >/dev/null 2>&1 || { echo "smoke-harness: perl is required to bound each stage" >&2; exit 2; }
+STAGE_TIMEOUT_S="${SMOKE_STAGE_TIMEOUT_S:-600}"
+case "$STAGE_TIMEOUT_S" in
+    ''|*[!0-9]*|0) echo "smoke-harness: SMOKE_STAGE_TIMEOUT_S must be a positive whole number of seconds" >&2; exit 2 ;;
+esac
+
 if [ $# -ne 1 ]; then
     echo "usage: smoke-harness.sh <key>" >&2
     exit 2
@@ -109,12 +115,33 @@ sys.stdout.write("".join(arg + "\0" for arg in argv))
 PY
 }
 
-# run_stage <name> <prompt> — runs the CLI in the project with HOME pointed at the temp home; output to $WORK/<name>.out.
+# bounded_run <seconds> <command...> — runs the command in its own process group and kills the whole group at the
+# limit; exit 124 on timeout, as GNU timeout does. perl's alarm is the clock: macOS has no timeout(1).
+bounded_run() {
+    perl -e '
+        my $limit = shift @ARGV;
+        my $pid = fork();
+        die "fork: $!\n" unless defined $pid;
+        if ($pid == 0) { setpgrp(0, 0); exec { $ARGV[0] } @ARGV; exit 127; }
+        my $timed_out = 0;
+        $SIG{ALRM} = sub { $timed_out = 1; kill "KILL", -$pid; };
+        alarm $limit;
+        waitpid($pid, 0);
+        alarm 0;
+        exit 124 if $timed_out;
+        exit($? & 127 ? 128 + ($? & 127) : $? >> 8);
+    ' "$@"
+}
+
+# run_stage <name> <prompt> — runs the CLI in the project with HOME pointed at the temp home, bounded by
+# STAGE_TIMEOUT_S; output to $WORK/<name>.out. A stage that hits the bound is a failed check, never a hang.
 run_stage() {
-    local argv=() arg
+    local argv=() arg rc
     headless_argv "$2" "$WORK/$1.stdin" >"$WORK/$1.argv" || return 2
     while IFS= read -r -d '' arg; do argv+=("$arg"); done <"$WORK/$1.argv"
-    (cd "$PROJECT" && HOME="$TMP_HOME" "${argv[@]}" <"$WORK/$1.stdin") >"$WORK/$1.out" 2>&1
+    (cd "$PROJECT" && export HOME="$TMP_HOME" && bounded_run "$STAGE_TIMEOUT_S" "${argv[@]}" <"$WORK/$1.stdin") >"$WORK/$1.out" 2>&1
+    rc=$?
+    [ "$rc" = 124 ] && echo "FAIL $1-timeout (the CLI was still running after ${STAGE_TIMEOUT_S}s and was killed)" >>"$results"
     return 0
 }
 
@@ -155,7 +182,8 @@ TRANSCRIPT="$WORK/transcript.txt"
 } >"$TRANSCRIPT"
 
 # A credential-shaped string never reaches docs/deliveries: the transcript is held back, and the match is not printed.
-if grep -qE 'AKIA[0-9A-Z]{16}|sk-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----' "$TRANSCRIPT"; then
+# Shapes: AWS keys, OpenAI-style sk-, GitHub tokens, PEM private keys, JWTs (eyJ…), Google API keys (AIza…), Slack (xox…).
+if grep -qE 'AKIA[0-9A-Z]{16}|sk-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}|AIza[0-9A-Za-z_-]{35}|xox[abposr]-[0-9A-Za-z-]{10,}' "$TRANSCRIPT"; then
     echo "smoke-harness: the transcript holds a credential-shaped string; not written to $OUT_DIR" >&2
     exit 1
 fi

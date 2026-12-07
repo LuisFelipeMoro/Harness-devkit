@@ -5,6 +5,7 @@
 # install state can later drive a per-file uninstall. settings.json and CLAUDE.md are not recorded.
 from __future__ import annotations
 
+import hashlib
 import os
 import subprocess
 import sys
@@ -32,6 +33,24 @@ def _run_install_global(src: Path, home: Path) -> None:
         raise ValueError(f"claude: install-global.sh exited {done.returncode}: {done.stderr.strip()[-400:]}")
     if WIRE_REFUSAL in done.stdout:
         raise ValueError(f"claude: {WIRE_REFUSAL}; fix it, then re-run the install")
+
+
+def _refuse_user_edits(src: Path, home: Path, opts: InstallOptions) -> None:
+    """install-global.sh copies over ~/.claude with no hash check. Refuse before it runs when a file this harness
+    recorded has changed since, unless --force; a file with no record (a pre-state install) is not judged here."""
+    if opts.force:
+        return
+    edited: list[str] = []
+    for rel, _source in _recorded_pairs(src):
+        key = f".claude/{rel}"
+        recorded = opts.recorded.get(key)
+        target = home / key
+        if recorded is None or not target.is_file():
+            continue
+        if hashlib.sha256(target.read_bytes()).hexdigest() != recorded.sha256:
+            edited.append(key)
+    if edited:
+        raise ValueError(f"claude: modified since install (use --force to replace): {', '.join(edited)}")
 
 
 def _recorded_pairs(src: Path) -> list[tuple[str, Path]]:
@@ -62,6 +81,7 @@ def _recorded_pairs(src: Path) -> list[tuple[str, Path]]:
 def adapter_claude(spec: HarnessSpec, src: Path, home: Path, opts: InstallOptions) -> list[FileOp]:
     if opts.dry_run:
         raise ValueError("claude: --dry-run is not supported; the install step writes before it can be planned")
+    _refuse_user_edits(src, home, opts)
     _run_install_global(src, home)
     ops = copy_skills(spec, src, home)
     for rel, source in _recorded_pairs(src):
