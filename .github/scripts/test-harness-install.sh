@@ -637,5 +637,23 @@ check "smoke_transcript_scanned" "exit=$sm_rc (want 1), transcript written, or t
 
 rm -rf "$SM_FB" "$SM_OUT" "$SM_FB2" "$SM_OUT2" "$SM_FB3" "$SM_OUT3" "$SMOKE_PY"
 
+# ── registry completeness ────────────────────────────────────────────────────
+
+# registry_loads_all_harnesses — the shipped registry loads with exactly the five harness keys, and their
+# orders are 1..5 in the documented order, so the installer can offer every harness it declares.
+python3 -I - "$PLUGIN/scripts" "$HARNESSES" <<'PY'
+import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import harness_install as hi
+registry = hi.load_registry(Path(sys.argv[2]))
+expected = ["claude", "opencode", "codex", "deepseek", "generic"]
+by_order = [key for key, _spec in sorted(registry.items(), key=lambda item: item[1].order)]
+orders = [registry[key].order for key in expected]
+ok = set(registry) == set(expected) and by_order == expected and orders == [1, 2, 3, 4, 5]
+sys.exit(0 if ok else 1)
+PY
+check "registry_loads_all_harnesses" "load_registry failed, keys differ from {claude,opencode,codex,deepseek,generic}, or orders are not 1..5 in that order" $?
+
 echo "harness install tests: $pass passed, exit=$fail"
 exit $fail
