@@ -40,6 +40,7 @@ KEY_RE = re.compile(r"[a-z][a-z0-9-]{0,31}")
 PROFILE_RE = re.compile(r"[A-Za-z0-9_-]{1,64}")
 SHA_RE = re.compile(r"[0-9a-f]{40}")
 DETECT_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+ENV_NAME_RE = re.compile(r"[A-Z_][A-Z0-9_]*")
 SHAPES = frozenset({"settings", "hooks-json", "plugin", "bridge", "none"})
 BOOTSTRAP_KINDS = frozenset({"include-line", "managed-block", "plugin", "print"})
 TIERS = frozenset({"haiku", "sonnet", "opus"})
@@ -49,7 +50,7 @@ OWNERSHIP = frozenset({"whole", "partial", "shared", "json-entries"})
 DEVKIT_HOOK_CMD = re.compile(r"/\.agents/harness-devkit/hooks/[A-Za-z0-9._-]+\.sh\b")
 SPEC_FIELDS = frozenset({
     "key", "name", "order", "detect", "skills_dir", "shared_skills", "hooks",
-    "tool_names", "model_tiers", "headless", "install", "bootstrap",
+    "tool_names", "model_tiers", "headless", "install", "bootstrap", "auth_env",
 })
 STATE_SCHEMA = 1
 STATE_RELPATH = PurePosixPath(".local/state/harness-devkit/install-state.json")
@@ -92,6 +93,7 @@ class HarnessSpec:
     headless: str | None
     install: Install
     bootstrap: Bootstrap
+    auth_env: tuple[str, ...] = ()   # env variables that can carry the harness's credentials (smoke preflight)
 
 
 @dataclass(frozen=True)
@@ -203,6 +205,17 @@ def _str_list(obj: dict[str, object], name: str, where: str) -> tuple[str, ...]:
     return tuple(cast(list[str], items))
 
 
+def _opt_env_names(obj: dict[str, object], name: str, where: str) -> tuple[str, ...]:
+    """An optional list of environment variable names; absent means none."""
+    if name not in obj:
+        return ()
+    items = _get(obj, name, list, where)
+    for item in items:
+        if not isinstance(item, str) or not ENV_NAME_RE.fullmatch(item):
+            raise ValueError(f"{where}: field '{name}' must list environment variable names matching ^[A-Z_][A-Z0-9_]*$")
+    return tuple(cast(list[str], items))
+
+
 def _str_map(obj: dict[str, object], name: str, where: str) -> dict[str, str]:
     mapping = _get(obj, name, dict, where)
     if not all(isinstance(v, str) for v in mapping.values()):
@@ -293,6 +306,7 @@ def _load_spec(path: Path) -> HarnessSpec:
             brew=_opt_str(install_obj, "brew", where),
         ),
         bootstrap=Bootstrap(kind=kind, target=_get(boot_obj, "target", str, where)),
+        auth_env=_opt_env_names(obj, "auth_env", where),
     )
 
 

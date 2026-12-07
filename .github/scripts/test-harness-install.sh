@@ -635,7 +635,43 @@ sm_rc=$?
 if [ "$sm_rc" = 1 ] && [ ! -e "$SM_OUT3/smoke-opencode.txt" ] && ! printf '%s' "$sm_out" | grep -q "$fake_key"; then r=0; else r=1; fi
 check "smoke_transcript_scanned" "exit=$sm_rc (want 1), transcript written, or the key echoed by the smoke: $sm_out" $r
 
+# smoke_claude_auth_either_mode — claude needs ANTHROPIC_API_KEY or CLAUDE_CODE_OAUTH_TOKEN from the environment:
+# (a) neither set: exit 2 with both names and the setup-token hint, before any temp dir or install exists;
+# (b) only ANTHROPIC_API_KEY, (c) only CLAUDE_CODE_OAUTH_TOKEN: the fake claude sees that variable, and the run
+# proceeds. The fake records seen/unset per variable, never the value, so the dummy values must not be echoed.
+smoke_fake_claude() {   # smoke_fake_claude <bindir> — a fake `claude` that records credential variables and passes
+    mkdir -p "$1" && cat >"$1/claude" <<'FAKE' && chmod +x "$1/claude"
+#!/bin/sh
+d="$(dirname "$0")"
+if [ -n "${ANTHROPIC_API_KEY:-}" ]; then echo "ANTHROPIC_API_KEY seen"; else echo "ANTHROPIC_API_KEY unset"; fi >>"$d/record"
+if [ -n "${CLAUDE_CODE_OAUTH_TOKEN:-}" ]; then echo "CLAUDE_CODE_OAUTH_TOKEN seen"; else echo "CLAUDE_CODE_OAUTH_TOKEN unset"; fi >>"$d/record"
+printf '%s\n' "Coding Discipline (12 rules, non-negotiable)" "SKILL_LOADED: grill-me" "GUARD-BLOCKED"
+FAKE
+}
+CA_A="$(newhome)"; CA_B="$(newhome)"; CA_C="$(newhome)"; CA_T="$(newhome)"; CA_O="$(newhome)"
+smoke_fake_claude "$CA_A/bin"; smoke_fake_claude "$CA_B/bin"; smoke_fake_claude "$CA_C/bin"
+ca_out_a="$(env -i PATH="$CA_A/bin:$SMOKE_PY:/usr/bin:/bin" TMPDIR="$CA_T" SMOKE_OUT_DIR="$CA_O/a" /bin/bash "$SMOKE" claude 2>&1)"
+ca_rc_a=$?
+ca_out_b="$(env -i PATH="$CA_B/bin:$SMOKE_PY:/usr/bin:/bin" TMPDIR="$CA_T" SMOKE_OUT_DIR="$CA_O/b" ANTHROPIC_API_KEY="dummy-key-value" /bin/bash "$SMOKE" claude 2>&1)"
+ca_rc_b=$?
+ca_out_c="$(env -i PATH="$CA_C/bin:$SMOKE_PY:/usr/bin:/bin" TMPDIR="$CA_T" SMOKE_OUT_DIR="$CA_O/c" CLAUDE_CODE_OAUTH_TOKEN="dummy-token-value" /bin/bash "$SMOKE" claude 2>&1)"
+ca_rc_c=$?
+ca_fail=0
+if [ "$ca_rc_a" = 2 ] && [ -z "$(ls -A "$CA_T")" ] && [ ! -e "$CA_A/bin/record" ] && [ ! -e "$CA_O/a" ] \
+    && printf '%s' "$ca_out_a" | grep -q "ANTHROPIC_API_KEY" \
+    && printf '%s' "$ca_out_a" | grep -q "CLAUDE_CODE_OAUTH_TOKEN" \
+    && printf '%s' "$ca_out_a" | grep -q "claude setup-token"; then :; else ca_fail=1; fi
+if [ "$ca_rc_b" = 0 ] && grep -qx "ANTHROPIC_API_KEY seen" "$CA_B/bin/record" 2>/dev/null \
+    && grep -qx "CLAUDE_CODE_OAUTH_TOKEN unset" "$CA_B/bin/record" 2>/dev/null \
+    && ! printf '%s' "$ca_out_b" | grep -q "dummy-key-value"; then :; else ca_fail=1; fi
+if [ "$ca_rc_c" = 0 ] && grep -qx "CLAUDE_CODE_OAUTH_TOKEN seen" "$CA_C/bin/record" 2>/dev/null \
+    && grep -qx "ANTHROPIC_API_KEY unset" "$CA_C/bin/record" 2>/dev/null \
+    && ! printf '%s' "$ca_out_c" | grep -q "dummy-token-value"; then :; else ca_fail=1; fi
+check "smoke_claude_auth_either_mode" "a: rc=$ca_rc_a (want 2) or no setup-token hint or a temp dir/install ran: $ca_out_a; b: rc=$ca_rc_b (want 0) or the fake did not see ANTHROPIC_API_KEY; c: rc=$ca_rc_c (want 0) or the fake did not see CLAUDE_CODE_OAUTH_TOKEN" "$ca_fail"
+rm -rf "$CA_A" "$CA_B" "$CA_C" "$CA_T" "$CA_O"
+
 rm -rf "$SM_FB" "$SM_OUT" "$SM_FB2" "$SM_OUT2" "$SM_FB3" "$SM_OUT3" "$SMOKE_PY"
+
 
 # ── registry completeness ────────────────────────────────────────────────────
 

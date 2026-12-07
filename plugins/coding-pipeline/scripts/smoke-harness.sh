@@ -8,7 +8,8 @@
 #
 # Exit 0 — every applicable check passed and the transcript was written.
 # Exit 1 — a check failed, or the transcript holds a credential-shaped string (nothing is written).
-# Exit 2 — could not measure: bad or unknown key, install or write failed.
+# Exit 2 — could not measure: bad or unknown key, install or write failed, or the harness needs credentials
+#          in the environment (harness.json auth_env) and none of the listed variables is set.
 # Exit 3 — the harness CLI is not on PATH; nothing was installed or downloaded.
 #
 # The script never installs a CLI and never pipes a download to a shell (SEC-4), and it never
@@ -45,10 +46,11 @@ if key not in headless.CLIS:
     sys.stderr.write(f"smoke-harness: no headless runner for '{key}'\n")
     sys.exit(2)
 spec = json.loads((Path(scripts).parent / "harnesses" / key / "harness.json").read_text(encoding="utf-8"))
-print(headless.CLIS[key].binary, spec["hooks"]["shape"], (spec.get("install") or {}).get("npm") or "-")
+print(headless.CLIS[key].binary, spec["hooks"]["shape"], (spec.get("install") or {}).get("npm") or "-",
+      " ".join(spec.get("auth_env") or []) or "-")
 PY
 )" || exit 2
-read -r BINARY HOOK_SHAPE NPM_PKG <<<"$info"
+read -r BINARY HOOK_SHAPE NPM_PKG AUTH_ENV <<<"$info"
 
 # Binary check first: a missing CLI stops the run before any temp directory or install exists.
 if ! command -v "$BINARY" >/dev/null 2>&1; then
@@ -56,6 +58,27 @@ if ! command -v "$BINARY" >/dev/null 2>&1; then
     [ "$NPM_PKG" = "-" ] || hint="$hint (npm install -g $NPM_PKG)"
     echo "smoke-harness: '$BINARY' is not on PATH; $hint. The smoke never installs it." >&2
     exit 3
+fi
+
+# Credentials preflight: any one listed variable set and non-empty is enough. Only names are printed, never values.
+if [ "$AUTH_ENV" != "-" ]; then
+    auth_ok=0
+    for var in $AUTH_ENV; do
+        [ -n "${!var:-}" ] && auth_ok=1
+    done
+    if [ "$auth_ok" = 0 ]; then
+        need=""
+        for var in $AUTH_ENV; do
+            case "$var" in
+                ANTHROPIC_API_KEY) desc="$var (API key)" ;;
+                CLAUDE_CODE_OAUTH_TOKEN) desc="$var (subscription — create one with \`claude setup-token\`)" ;;
+                *) desc="$var" ;;
+            esac
+            need="${need:+$need or }$desc"
+        done
+        echo "smoke: $KEY needs credentials in the environment: $need" >&2
+        exit 2
+    fi
 fi
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/smoke-harness.XXXXXX")" || exit 2
