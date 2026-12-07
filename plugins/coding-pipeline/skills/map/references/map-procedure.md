@@ -1,17 +1,18 @@
 # Codebase map — procedure (shared by `/map` and `/planning`)
 
-The mapper is a read-only Explore agent on `haiku`. It reports what exists; it never proposes a design.
+The mapper is a read-only `explorer` subagent at tier `fast`. It reports what exists; it never proposes a design.
 A plan drawn without this map designs against an empty repository, which is where duplicated
 components come from.
 
 ## Dispatch
 
 ```text
-Agent(subagent_type: "Explore", model: "haiku", description: "map {topic}",
+dispatch-subagent explorer fast
+  description: "map {topic}",
   prompt: "Read-only. Map the code relevant to: {topic}. Follow skills/map/references/map-procedure.md
   (sections + blast-radius rules). Start from the symbol index at docs/plans/{slug}/symbol-index.txt
   when it exists (one line per directory: top-level names; grep only to cite file:line). Return the
-  seven sections as markdown tables, every entry cited file:line, ≤ 150 rows total. No design opinions.")
+  seven sections as markdown tables, every entry cited file:line, ≤ 150 rows total. No design opinions."
 ```
 
 The symbol index is written by `/map` step 2 (`scripts/symbol-index.py`) and its path is passed in

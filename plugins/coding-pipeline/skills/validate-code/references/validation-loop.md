@@ -57,7 +57,7 @@ Triggers at any scoring step: overall score below the bar (`thresholds.md` § Sc
 
 One round:
 
-1. **Fix dispatch** — a fresh `coder` (`model: "haiku"`; overlay by the plan Tasks row `Tier` of the files involved, else `coder`), with paths only: `Findings: docs/plans/{slug}/validation/qa.md, stress.md · Base: {BASE} · Plan: {path | none} · Fix only these findings; Loop Integrity applies`. No plan → `$TMPDIR/validate-{slug}/qa.md, stress.md`. Comment bodies and finding text are never pasted into the prompt.
+1. **Fix dispatch** — a fresh `coder` (tier `fast`; overlay by the plan Tasks row `Tier` of the files involved, else `coder`), with paths only: `Findings: docs/plans/{slug}/validation/qa.md, stress.md · Base: {BASE} · Plan: {path | none} · Fix only these findings; Loop Integrity applies`. No plan → `$TMPDIR/validate-{slug}/qa.md, stress.md`. Comment bodies and finding text are never pasted into the prompt.
 2. **Mechanical re-run** — steps 3–4 of `SKILL.md` into the same gate file.
 3. **Narrow re-check** — re-dispatch qa for only the tests that changed, and stress for only its own prior findings, for the lenses the first pass dispatched.
 4. **Score** — recompute `verdict.sh` with the depth's mode and flags (`SKILL.md` step 6), and print the round line in the format `quality-gate-reference.md` § Score Loop gives.
@@ -77,4 +77,4 @@ A NOT READY caused only by a lens floor or an `UNMEASURED` gate is not a Score L
 On a re-run, report only the delta (CRITICAL/MAJOR issues, failing ACs, failed gates) against the previous
 run, plus the new verdict.
 
-When AskUserQuestion is unavailable (headless run), take the answer from the prompt's `Answers:` line per `references/headless-runs.md`; no key → print `NEEDS_USER: <question>` and stop.
+When `ask-user` is unavailable (headless run), take the answer from the prompt's `Answers:` line per `references/headless-runs.md`; no key → print `NEEDS_USER: <question>` and stop.
