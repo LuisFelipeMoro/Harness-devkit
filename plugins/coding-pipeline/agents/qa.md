@@ -232,7 +232,7 @@ See `references/quality-gate-reference.md` for complete per-language gate comman
 - Verify code annotations compile and match spec: `rtk swag init ./...` (Go) · `rtk mvn compile` (Java) · `rtk tsc --noEmit` (TS)
 
 Key gates per language (all prefixed with `rtk` — hook intercepts automatically if prefix omitted):
-- **All stacks, before the per-language gates**: `bash ~/.claude/git-hooks/dup-gate.sh --worktree` — Gate PASS = exit 0 (≤ 3% introduced by this change; exit 2 = UNENFORCED, not a pass). Duplication is language-agnostic and invisible to every gate below it: a copy-pasted block lints clean, types clean, and covers clean.
+- **All stacks, before the per-language gates**: `bash git-hooks/dup-gate.sh --worktree` — Gate PASS = exit 0 (≤ 3% introduced by this change; exit 2 = UNENFORCED, not a pass). Duplication is language-agnostic and invisible to every gate below it: a copy-pasted block lints clean, types clean, and covers clean.
 - **Go**: `rtk golangci-lint run` · `rtk go vet ./...` · `rtk go test -race ./...` · `rtk govulncheck ./...`
 - **Go advisory**: `rtk proxy go fix -diff ./...` — report `modernize: ADVISORY {n} files` or `modernize: skipped (toolchain < 1.26)`; advisory rows never cap the score.
 - **JS/TS/React**: `rtk lint` · `rtk tsc --noEmit` · `rtk prettier --check .` · `rtk next build` (Next.js) / `rtk vite build` or `rtk npm run build` (React SPA) · `rtk npm audit --audit-level=high`

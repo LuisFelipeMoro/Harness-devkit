@@ -1,4 +1,4 @@
-# Change Discipline — review rows for CLAUDE.md rules 1–3, 5, 6, 11
+# Change Discipline — review rows for STANDARDS.md rules 1–3, 5, 6, 11
 
 **Single source of truth** for the change-discipline findings. `agents/reviewer.md` and
 `/review-code` both check these rows; on conflict this

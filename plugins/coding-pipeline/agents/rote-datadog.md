@@ -106,7 +106,7 @@ operating as a subagent — the stub must exist before results are surfaced.
 
 ## Write-Guard: Surface Token to Orchestrating Agent
 
-When write-guard fires a `confirmation_required`, you are a subagent — you cannot ask the user directly. Surface the token to the orchestrating agent so it can get approval and resume you via `SendMessage`.
+When write-guard fires a `confirmation_required`, you are a subagent — you cannot ask the user directly. Surface the token to the orchestrating agent so it can get approval and resume you via **resume the subagent** (`resume-subagent`).
 
 Pause and return the token clearly — the `@@result` block from `confirmation_required` includes a `workspace` field with the exact path. Copy it verbatim, and include your own agent ID so the orchestrator can resume you correctly:
 
@@ -127,7 +127,7 @@ Spawn prompt for orchestrator to use:
    Retry the blocked call verbatim with --confirm <token> appended.
    Then continue the flow — pending write → pending save → present results."
 
-SendMessage body:
+Resume message body:
   "RESUME — DO NOT run `rote start`, DO NOT run `rote init`, DO NOT create a new workspace.
    You are resuming an existing task. Your workspace and cached responses are intact.
    Step 1: cd <workspace path from above>

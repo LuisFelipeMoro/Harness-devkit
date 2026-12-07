@@ -1,6 +1,6 @@
 # Headless runs — the answers contract
 
-Loaded only by a run where `AskUserQuestion` is unavailable (a non-interactive `claude -p` stage).
+Loaded only by a run where **ask the user** (`ask-user`) is unavailable (a non-interactive harness-CLI stage).
 An interactive run never reads this file; its questions go to the user as they always have.
 
 ## Answers line

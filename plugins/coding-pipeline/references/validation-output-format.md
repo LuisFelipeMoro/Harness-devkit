@@ -52,7 +52,7 @@ The headless sentinel (`references/headless-runs.md` § Sentinels) is the last l
 
 ## API / HTML Artifact — Tab Labels
 
-| Tab | Agent(s) | Content |
+| Tab | Persona(s) | Content |
 |-----|----------|---------|
 | QA Audit | qa | Test audit + gates + coverage |
 | Stress | stress | Stress report + score |

@@ -75,11 +75,11 @@ the rules were silenced. Any hit = FAIL (rationale + fixes:
 ## Duplication *(all stacks — language-agnostic, runs regardless of the detected stack)*
 
 **Threshold — single source of truth: ≤ 3%.** Any other file (reviewer.md, the
-pre-push hook, CLAUDE.md) restates it for local context but defers here on conflict.
+pre-push hook, STANDARDS.md) restates it for local context but defers here on conflict.
 
 | Gate | Command | Pass |
 |------|---------|------|
-| Duplication | `bash ~/.claude/git-hooks/dup-gate.sh --worktree` | ≤ 3% **introduced** — exit 0 pass · 1 block · 2 UNENFORCED. Same flags and attribution as pre-push; `--worktree` includes uncommitted work. Never run raw repo-wide `jscpd`: it counts markdown and pre-existing debt, and disagrees with the hook |
+| Duplication | `bash git-hooks/dup-gate.sh --worktree` | ≤ 3% **introduced** — exit 0 pass · 1 block · 2 UNENFORCED. Same flags and attribution as pre-push; `--worktree` includes uncommitted work. Never run raw repo-wide `jscpd`: it counts markdown and pre-existing debt, and disagrees with the hook |
 
 - **Install**: `npm i -g jscpd` (or as a devDependency — the pre-push hook also accepts `node_modules/.bin/jscpd`).
 - **Tuning belongs in a committed `.jscpd.json`**, which jscpd reads on its own: extra `ignore` globs, per-format thresholds, a `min-lines` suited to the language. Tuning by loosening the hook's flags is not tuning, it is turning the gate off for everyone.
@@ -193,7 +193,7 @@ A low score becomes a fix round, not a question. The numbers (`< 8.0` and the 3 
 
 No question goes to the human before the 3rd round has failed. An identical repeat (Loop Integrity rule 2: same findings, same score) stops the loop early.
 
-**Exhaustion.** After the 3rd round still fails, one AskUserQuestion with three options:
+**Exhaustion.** After the 3rd round still fails, one **ask the user** (`ask-user`) with three options:
 
 - *Fix the gaps yourself* — after the human's edit, one narrow re-check and a report. Still under the bar → the same question again, with no automatic rounds.
 - *Accept with known issues* — the run continues and the report lists each open finding.

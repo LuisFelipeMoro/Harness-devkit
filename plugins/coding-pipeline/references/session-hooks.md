@@ -1,6 +1,6 @@
 # Session hooks
 
-The session-level sensors. Each row is a hook in `hooks/hooks.json`: deterministic, no model in the loop. Dial them with `DEVKIT_HOOK_PROFILE` or `DEVKIT_DISABLED_HOOKS` (see `CLAUDE.md` § Harness Model).
+The session-level sensors. Each row is a hook in `hooks/hooks.json`: deterministic, no model in the loop. Dial them with `DEVKIT_HOOK_PROFILE` or `DEVKIT_DISABLED_HOOKS` (see `STANDARDS.md` § Harness Model).
 
 | Hook | Event | Id (for `DEVKIT_DISABLED_HOOKS`) | Does |
 |---|---|---|---|
