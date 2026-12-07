@@ -34,6 +34,13 @@ devkit_hook_enabled() {
 # devkit_field <json> <dotted.path> [more paths...] — first non-empty wins.
 # Reads both the current payload shape (tool_input.*) and the flat shape, so a
 # hook keeps working across harness payload revisions.
+#
+# Codex sends file edits as tool `apply_patch`, with the whole patch text in
+# tool_input.command. For that payload the write guards see the same fields as
+# on Claude: file_path/path is each touched path (newline-joined), content,
+# new_string and edits are the added (+) lines, and command is empty, so a patch
+# body is never read as a shell command. A patch that does not parse (no
+# `*** Begin Patch` first line) yields no fields, and the guards fail open.
 devkit_field() {
     local json="$1"; shift
     printf '%s' "$json" | python3 -c '
@@ -42,8 +49,51 @@ try:
     d = json.load(sys.stdin)
 except Exception:
     sys.exit(0)
+
+def patch_view(d):
+    # (paths, added) for an apply_patch payload, None for anything else.
+    if not isinstance(d, dict) or d.get("tool_name") != "apply_patch":
+        return None
+    ti = d.get("tool_input") or {}
+    text = ti.get("command") if isinstance(ti, dict) else None
+    paths, added = [], []
+    if not isinstance(text, str):
+        return paths, added
+    lines = text.split("\n")
+    if lines[0].strip() != "*** Begin Patch":
+        return paths, added
+    in_add = False
+    for line in lines[1:]:
+        if line == "*** End Patch":
+            break
+        if line.startswith("*** Add File: ") or line.startswith("*** Update File: "):
+            in_add = True
+            paths.append(line.split(": ", 1)[1].strip())
+        elif line.startswith("*** Delete File: "):
+            in_add = False
+            paths.append(line.split(": ", 1)[1].strip())
+        elif line.startswith("*** Move to: "):
+            paths.append(line.split(": ", 1)[1].strip())
+        elif in_add and line.startswith("+"):
+            added.append(line[1:])
+    return [p for p in paths if p], added
+
+pv = patch_view(d)
 ti = d.get("tool_input") or {}
+if pv is not None:
+    paths, added = pv
+    patch_fields = {
+        "file_path": "\n".join(paths), "path": "\n".join(paths),
+        "content": "\n".join(added), "new_string": "\n".join(added),
+        "edits": "\n".join(added), "command": "",
+    }
 for path in sys.argv[1:]:
+    if pv is not None and path in patch_fields:
+        cur = patch_fields[path]
+        if cur:
+            print(cur)
+            break
+        continue
     cur = d
     for part in path.split("."):
         cur = cur.get(part) if isinstance(cur, dict) else None

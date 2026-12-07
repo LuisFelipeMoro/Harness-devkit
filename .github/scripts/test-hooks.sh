@@ -1185,5 +1185,42 @@ printf '%s' '{"session_id":"tdr1","tool_input":{"file_path":"/r/a.go","content":
 if [ -d "$TDR/harness-devkit/tdr1" ] && [ ! -e "$TDR/claude-devkit" ]; then pass=$((pass + 1)); else echo "FAIL: tmp_dir_renamed — state dir not under harness-devkit/ (or old claude-devkit/ written)"; fail=1; fi
 rm -rf "$TDR"
 
+# ── apply_patch: Codex file edits reach the same write guards as Claude's (AC20) ──
+# Every fixture lives under one temp tree; the payload cwd points into it, so a relative
+# patch path resolves inside the fixture and never against the live checkout.
+# The fake key is assembled at runtime so no literal key shape sits in this file.
+AP="$(mktemp -d "${TMPDIR:-/tmp}/devkit-ap.XXXXXX")"
+mkdir -p "$AP/docs/plans/x"
+AP_KEY="AKIA$(printf '%s' 'IOSFODNN7EXAMPLE')"
+ap_json() { printf '{"cwd":"%s","tool_name":"apply_patch","tool_input":{"command":"%s"}}' "$AP" "$1"; }
+ap_expect() {     # ap_expect <name> <hook> <payload> <exit> <substring> -> exit <exit>, output names <substring>
+    local out got
+    out=$(printf '%s' "$3" | bash "$HOOKS/$2" 2>&1); got=$?
+    case "$out" in *"$5"*) : ;; *) echo "FAIL: $1 — output lacks '$5': $out"; fail=1; return ;; esac
+    if [ "$got" = "$4" ]; then pass=$((pass + 1)); else echo "FAIL: $1 — $2 returned $got, expected $4"; fail=1; fi
+}
+
+# A patch adding a file that holds a live AWS key id is blocked by the write guard.
+ap_expect "apply_patch_add_file_secret_blocked" secret-write-guard.sh \
+    "$(ap_json "*** Begin Patch\n*** Add File: a.py\n+key=\\\"$AP_KEY\\\"\n*** End Patch")" 2 "AWS access key id"
+
+# An Update File patch on docs/plans/x/tasks.json is blocked: tasks.json is tasks_state.py-only.
+ap_expect "apply_patch_update_file_path" tasks-state-guard.sh \
+    "$(ap_json '*** Begin Patch\n*** Update File: docs/plans/x/tasks.json\n@@\n-a\n+b\n*** End Patch')" 2 "BLOCKED"
+
+# A secret added by an Update File patch is blocked. A secret that only appears on a removed
+# (-) line is not new content, so the same patch with the secret on a removed line passes.
+ap_expect "apply_patch_update_content_lines" secret-write-guard.sh \
+    "$(ap_json "*** Begin Patch\n*** Update File: a.py\n@@\n-old = 1\n+token = \\\"$AP_KEY\\\"\n*** End Patch")" 2 "AWS access key id"
+got=$(printf '%s' "$(ap_json "*** Begin Patch\n*** Update File: a.py\n@@\n-token = \\\"$AP_KEY\\\"\n+token = getenv(TOKEN)\n*** End Patch")" | bash "$HOOKS/secret-write-guard.sh" >/dev/null 2>&1; echo $?)
+if [ "$got" = 0 ]; then pass=$((pass + 1)); else echo "FAIL: apply_patch_update_content_lines — a removed secret line was scanned (exit $got, want 0)"; fail=1; fi
+
+# A payload that is not a patch (no Begin Patch line, no header) fails open on every guard.
+got=$(printf '%s' "$(ap_json "not a patch $AP_KEY")" | bash "$HOOKS/secret-write-guard.sh" >/dev/null 2>&1; echo $?)
+if [ "$got" = 0 ]; then pass=$((pass + 1)); else echo "FAIL: apply_patch_garbage_fails_open — unparseable patch gave $got (want 0)"; fail=1; fi
+got=$(printf '%s' "$(ap_json '*** Begin Patch\n*** End Patch')" | bash "$HOOKS/tasks-state-guard.sh" >/dev/null 2>&1; echo $?)
+if [ "$got" = 0 ]; then pass=$((pass + 1)); else echo "FAIL: apply_patch_garbage_fails_open — header-less patch gave $got (want 0)"; fail=1; fi
+rm -rf "$AP"
+
 echo "hook tests: $pass passed, exit=$fail"
 exit $fail
