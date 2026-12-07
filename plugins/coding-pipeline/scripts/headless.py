@@ -316,7 +316,11 @@ def _from_events(stdout: str, read: EventReader, failure_events: tuple[str, ...]
 
 
 class OpenCodeCLI:
-    """`opencode run --format json`: NDJSON; result is the last text event, session the first sessionID."""
+    """`opencode run --format json`: NDJSON; result is the last text event, session the first sessionID.
+
+    Tools run under the user's OpenCode permission config: `deny` rules hold, and an unanswered `ask`
+    is bounded by the stage timeout. No approve-all flag is passed (the docs define none).
+    """
 
     key = "opencode"
     binary = "opencode"
@@ -325,11 +329,11 @@ class OpenCodeCLI:
         self, prompt: str, model: str, budget_usd: float, tmp_dir: str, allowed_tools: str,
         resume: str | None, extra_args: list[str] | None,
     ) -> list[str]:
-        # --auto stands in for allowed_tools; budget_usd is not enforced by this CLI
+        # allowed_tools and budget_usd are not passed: this CLI takes no tool list and no budget flag
         argv = ["opencode", "run", "--format", "json"]
         if resume is not None:
             argv += ["--session", resume]
-        argv += ["-m", model, "--auto"]
+        argv += ["-m", model]
         return argv + ["--", prompt]  # `--`: a prompt that starts with `-` is text, not a flag
 
     def stdin_text(self, prompt: str) -> str | None:
@@ -353,7 +357,10 @@ def _opencode_read(events: list[dict[str, Any]]) -> tuple[str | None, str, int]:
 
 
 class CodexCLI:
-    """`codex exec --json`: result is the last agent_message item, session the thread_id, turns the turn.completed count."""
+    """`codex exec --json`: result is the last agent_message item, session the thread_id, turns the turn.completed count.
+
+    `model` is the resolved reasoning effort (harness.json model_tiers), passed as a config override, never as `-m`.
+    """
 
     key = "codex"
     binary = "codex"
@@ -364,9 +371,10 @@ class CodexCLI:
     ) -> list[str]:
         # the workspace-write sandbox stands in for allowed_tools; budget_usd is not enforced by this CLI
         # `--` before the prompt: a prompt that starts with `-` is text, not a flag
+        effort = ["-c", f"model_reasoning_effort={model}"]
         if resume is not None:
-            return ["codex", "exec", "resume", resume, "--json", "-m", model, "--", prompt]
-        return ["codex", "exec", "--json", "--sandbox", "workspace-write", "-m", model, "--", prompt]
+            return ["codex", "exec", "resume", resume, "--json", *effort, "--", prompt]
+        return ["codex", "exec", "--json", "--sandbox", "workspace-write", *effort, "--", prompt]
 
     def stdin_text(self, prompt: str) -> str | None:
         return None

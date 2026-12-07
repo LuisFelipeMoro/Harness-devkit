@@ -689,3 +689,14 @@ print(f"status={r.status} subtype={r.subtype!r}")
 PY
 ); rc=$?
 check "rv2_claude_exit1_subtype_kept" 0 "$rc" "$out" "status=error subtype=''"
+
+# ── H1 (AC1, M1): OpenCode is built without an approve-all flag; the prompt stays after `--` ──
+out=$(hl_py <<'PY'
+from headless import CLIS
+fresh = CLIS["opencode"].build_argv("P", "m", 1.0, "/t", "Bash", None, None)
+resumed = CLIS["opencode"].build_argv("P", "m", 1.0, "/t", "Bash", "ses_1", None)
+ok = all("--auto" not in argv and argv[-2:] == ["--", "P"] for argv in (fresh, resumed))
+print(f"no_auto={ok}")
+PY
+); rc=$?
+check "hd_opencode_argv_no_auto" 0 "$rc" "$out" "no_auto=True"

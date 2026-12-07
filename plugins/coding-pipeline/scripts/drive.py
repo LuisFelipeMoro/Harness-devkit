@@ -35,6 +35,7 @@ import contextlib
 import errno
 import fcntl
 import fnmatch
+import json
 import math
 import os
 import re
@@ -72,6 +73,7 @@ BOOL_FLAGS = ("--confirm-push",)  # takes no value
 DEFAULT_MODEL = "sonnet"
 DEFAULT_MODE = "sequential"
 DEFAULT_HARNESS = "claude"  # the --harness key; a key of headless.CLIS
+HARNESSES_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "harnesses")  # <key>/harness.json
 USAGE = (
     "usage: drive.py --plan <docs/plans/{slug}/plan.md> [--model sonnet] [--mode sequential] "
     "[--budget-usd 8] [--resume-from code|validate|review|security|pr] [--confirm-push] "
@@ -127,10 +129,29 @@ class UsageError(Exception):
     """The arguments do not parse. Reported with the usage line, exit 2."""
 
 
+def _cli_model(harness: str, alias: str) -> str:
+    """The --model value the harness's CLI receives: the alias through its harness.json model_tiers (AC2).
+
+    claude takes the alias as written. An empty model_tiers (DeepSeek) passes nothing, since its CLI takes no
+    model. An alias the non-empty map lacks is a UsageError, raised before any stage runs.
+    """
+    if harness == DEFAULT_HARNESS:
+        return alias
+    with open(os.path.join(HARNESSES_DIR, harness, "harness.json"), encoding="utf-8") as fh:
+        tiers: dict[str, str] = json.load(fh)["model_tiers"]
+    if not tiers:
+        return ""
+    if alias not in tiers:
+        known = ", ".join(sorted(tiers))
+        raise UsageError(f"--model {alias!r} is not a tier of harness {harness!r}; known aliases: {known}")
+    return tiers[alias]
+
+
 @dataclass(frozen=True)
 class Options:
     plan: str  # absolute path to plan.md
-    model: str
+    model: str  # the --model alias as given
+    cli_model: str  # what the harness's CLI receives: the alias through model_tiers (see _cli_model)
     mode: str
     budget_usd: float
     resume_from: str | None
@@ -174,6 +195,7 @@ def parse_args(argv: list[str]) -> Options:
     harness = values.get("--harness", DEFAULT_HARNESS)
     if harness not in CLIS:  # a typo must not fall back to claude and spend a budget on it
         raise UsageError(f"--harness {harness!r} is not one of {', '.join(CLIS)}")
+    cli_model = _cli_model(harness, model)
     resume = values.get("--resume-from")
     if resume is not None and resume not in STAGES:
         raise UsageError(f"--resume-from must be one of {', '.join(STAGES)}")
@@ -185,6 +207,7 @@ def parse_args(argv: list[str]) -> Options:
     return Options(
         plan=os.path.abspath(values["--plan"]),
         model=model,
+        cli_model=cli_model,
         mode=mode,
         budget_usd=budget,
         resume_from=resume,
@@ -595,7 +618,7 @@ def run_stages(
             result = run_stage(
                 stage,
                 build_prompt(stage, opts, ctx, base),
-                opts.model,
+                opts.cli_model,
                 ctx.root,
                 budget_usd=opts.budget_usd,
                 tmp_dir=tmp_dir,

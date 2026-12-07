@@ -87,6 +87,10 @@ enforce no budget, so their stages report cost 0 and never stop on a budget. The
 timeout. The OpenCode plugin runs each PreToolUse guard under a 5-second limit; a guard that overruns fails open with
 a console warning and lets the tool call proceed, so a slow guard is a visible warning rather than a block.
 
+OpenCode headless stages pass no approve-all flag: tools run under your OpenCode permission config
+([permissions](https://opencode.ai/docs/permissions)). A `deny` rule holds in a headless run, and an `ask` that nobody
+answers waits until the stage timeout stops it.
+
 Per-harness notes: [Claude Code](plugins/coding-pipeline/harnesses/claude/tools.md) ·
 [OpenCode](plugins/coding-pipeline/harnesses/opencode/tools.md) ·
 [Codex CLI](plugins/coding-pipeline/harnesses/codex/tools.md) (install notes in [`harnesses/codex/README.md`](plugins/coding-pipeline/harnesses/codex/README.md)) ·
