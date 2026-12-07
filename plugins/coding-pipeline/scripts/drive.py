@@ -137,8 +137,12 @@ def _cli_model(harness: str, alias: str) -> str:
     """
     if harness == DEFAULT_HARNESS:
         return alias
-    with open(os.path.join(HARNESSES_DIR, harness, "harness.json"), encoding="utf-8") as fh:
-        tiers: dict[str, str] = json.load(fh)["model_tiers"]
+    path = os.path.join(HARNESSES_DIR, harness, "harness.json")
+    try:
+        with open(path, encoding="utf-8") as fh:
+            tiers: dict[str, str] = json.load(fh)["model_tiers"]
+    except (OSError, ValueError, KeyError) as exc:
+        raise UsageError(f"cannot read {path} (model_tiers): {exc}") from exc
     if not tiers:
         return ""
     if alias not in tiers:

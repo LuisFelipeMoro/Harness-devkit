@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 from harness_install import (DEVKIT_HOME, FileOp, HarnessSpec, InstallOptions, copy_devkit_home, copy_skills,
-                             read_op, tools_md_op)
+                             harness_json_op, read_op, tools_md_op)
 
 _HARNESSES = Path(__file__).resolve().parents[1]
 if str(_HARNESSES) not in sys.path:
@@ -108,6 +108,7 @@ def adapter_opencode(spec: HarnessSpec, src: Path, home: Path, opts: InstallOpti
         *copy_skills(spec, src, home),
         *copy_devkit_home(src, home),
         tools_md_op(src, home, spec.key),
+        harness_json_op(src, home, spec.key),
         *_agent_ops(spec, core, home),
         read_op(f"{PLUGIN_DIR}/{PLUGIN_FILE}", core / "harnesses" / spec.key / PLUGIN_FILE, home, "whole"),
         _config_op(spec, core, home, notes),

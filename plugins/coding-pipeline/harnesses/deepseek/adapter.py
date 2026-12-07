@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 
 from harness_install import (PROFILE_RE, FileOp, HarnessSpec, InstallOptions, copy_devkit_home, copy_skills,
-                             tools_md_op)
+                             harness_json_op, tools_md_op)
 
 _HARNESSES = Path(__file__).resolve().parents[1]
 if str(_HARNESSES) not in sys.path:
@@ -90,6 +90,7 @@ def adapter_deepseek(spec: HarnessSpec, src: Path, home: Path, opts: InstallOpti
         *copy_skills(spec, src, home),
         *copy_devkit_home(src, home),
         tools_md_op(src, home, spec.key),
+        harness_json_op(src, home, spec.key),
         _bridge_op(spec, core, home, notes),
         _profile_op(home, profile),
         _agents_md_op(core, home, spec.key),

@@ -642,6 +642,12 @@ def tools_md_op(src: Path, home: Path, key: str) -> FileOp:
     return read_op(f"{DEVKIT_HOME}/harnesses/{key}/tools.md", source, home, "shared")
 
 
+def harness_json_op(src: Path, home: Path, key: str) -> FileOp:
+    """The harness's model_tiers map, staged next to tools.md (AC5): the installed drive.py resolves --model through it."""
+    source = src / "plugins" / "coding-pipeline" / "harnesses" / key / "harness.json"
+    return read_op(f"{DEVKIT_HOME}/harnesses/{key}/harness.json", source, home, "shared")
+
+
 # ── plan / apply / uninstall ─────────────────────────────────────────────────
 
 def _adapter_path(key: str, src: Path) -> Path:

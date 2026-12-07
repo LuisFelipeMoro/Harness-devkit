@@ -748,3 +748,25 @@ PY
 ); rc=$?
 check "hd_drive_claude_argv_unchanged" 0 "$rc" "$out" "same=True model=sonnet"
 
+
+# ── H4 (AC5): a missing or unreadable harness.json is a usage error that names the file ──
+# drive.py reads harnesses/ beside its own scripts/, so each variant is a copy of scripts/ with a harnesses/
+# tree that lacks the file, holds bad JSON, or lacks model_tiers. The fake opencode from hd_run must not run.
+r="$W/hj-repo"; dr_repo "$r" feat/x; dr_plan "$r" alpha approved
+hj_bad=0
+for variant in missing invalid nokey; do
+    fx="$W/hj-$variant"; rm -rf "$fx"; mkdir -p "$fx/harnesses/opencode"
+    cp -R "$ROOT/plugins/coding-pipeline/scripts" "$fx/scripts"
+    case "$variant" in
+        invalid) printf '{not json' > "$fx/harnesses/opencode/harness.json" ;;
+        nokey) printf '{}' > "$fx/harnesses/opencode/harness.json" ;;
+    esac
+    rm -f "$W/hj-$variant.mark"
+    hj_out=$(cd "$r" && PYTHONDONTWRITEBYTECODE=1 HD_ARGV="$W/hj-$variant.argv" HD_MARK="$W/hj-$variant.mark" \
+        PATH="$W/hd-opencode-bin:$PATH" python3 "$fx/scripts/drive.py" --plan docs/plans/alpha/plan.md \
+        --harness opencode --model sonnet 2>&1); hj_rc=$?
+    case "$hj_out" in *"harnesses/opencode/harness.json"*) hj_named=1 ;; *) hj_named=0 ;; esac
+    case "$hj_out" in *Traceback*) hj_named=0 ;; esac
+    if [ "$hj_rc" = 2 ] && [ "$hj_named" = 1 ] && [ ! -e "$W/hj-$variant.mark" ]; then :; else hj_bad=1; fi
+done
+check "hd_drive_missing_harness_json_usage" 0 "$hj_bad"

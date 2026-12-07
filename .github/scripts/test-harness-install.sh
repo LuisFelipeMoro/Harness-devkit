@@ -997,5 +997,28 @@ ac=$?
 check "rv2_adapter_loaded_once_per_path" "the same adapter path executed more than once in one process (or the module was not reused)" "$ac"
 rm -rf "$AC"
 
+# hd_installed_layout_ships_harness_json — AC5: each installed harness ships harness.json beside tools.md, byte-equal to
+# the source and recorded shared in install state. The installed drive.py resolves --model through that file.
+HJ="$(newhome)"
+python3 -I "$HI" --harness opencode,codex --home "$HJ" >/dev/null 2>&1
+hj_rc=$?
+python3 -I - "$HJ" "$HARNESSES" <<'PY'
+import json, os, sys
+home, harnesses = sys.argv[1], sys.argv[2]
+state = json.load(open(os.path.join(home, ".local/state/harness-devkit/install-state.json"), encoding="utf-8"))
+ok = True
+for key in ("opencode", "codex"):
+    rel = ".agents/harness-devkit/harnesses/%s/harness.json" % key
+    installed = os.path.join(home, rel)
+    source = os.path.join(harnesses, key, "harness.json")
+    ok = ok and os.path.isfile(installed) and open(installed, "rb").read() == open(source, "rb").read()
+    ok = ok and state["harnesses"][key]["files"].get(rel, {}).get("ownership") == "shared"
+sys.exit(0 if ok else 1)
+PY
+hj_s=$?
+if [ "$hj_rc" = 0 ] && [ "$hj_s" = 0 ]; then r=0; else r=1; fi
+check "hd_installed_layout_ships_harness_json" "install exit=$hj_rc, or a harness.json is missing, differs from source, or is not recorded shared" $r
+rm -rf "$HJ"
+
 echo "harness install tests: $pass passed, exit=$fail"
 exit $fail

@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 
 from harness_install import (FileOp, HarnessSpec, InstallOptions, copy_devkit_home, copy_skills,
-                             tools_md_op)
+                             harness_json_op, tools_md_op)
 
 _HARNESSES = Path(__file__).resolve().parents[1]
 if str(_HARNESSES) not in sys.path:
@@ -132,6 +132,7 @@ def adapter_codex(spec: HarnessSpec, src: Path, home: Path, opts: InstallOptions
         *copy_skills(spec, src, home),
         *copy_devkit_home(src, home),
         tools_md_op(src, home, spec.key),
+        harness_json_op(src, home, spec.key),
         *_agent_ops(spec, core, home),
         _hooks_op(spec, core, home),
         _agents_md_op(core, home),
