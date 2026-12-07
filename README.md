@@ -1,17 +1,27 @@
-# claude-devkit
+# harness-devkit
 
-Spec-first development skills for [Claude Code](https://claude.ai/code). You start a skill, it does
-one job, and it ends by asking whether to run the next one. Code is built against a test
-specification frozen before it, each test is proven by breaking the code it covers, and gates plus an
-independent reviewer clear the result. For one approved plan, an opt-in driver can run the whole
-chain unattended and stop before anything is pushed.
+One devkit for the agent harnesses you use: [Claude Code](https://claude.ai/code), [OpenCode](https://opencode.ai),
+[Codex CLI](https://github.com/openai/codex), DeepSeek Harness (DSH), and any harness that reads an `AGENTS.md`.
+You start a skill, it does one job, and it ends by asking whether to run the next one. Code is built against a
+test specification frozen before it, each test is proven by breaking the code it covers, and gates plus an
+independent reviewer clear the result. For one approved plan, an opt-in driver can run the whole chain
+unattended and stop before anything is pushed.
 
-**Contents:** [Install](#install) · [First run](#your-first-run-5-minutes) · [How a change flows](#how-a-change-flows) · [Skills](#skills) · [Quality gates](#quality-gates) · [Score Loop](#the-score-loop) · [Hooks](#hooks) · [Headless driver](#headless-driver-autopilot) · [Configuration](#configuration) · [Troubleshooting](#troubleshooting) · [Developing the devkit](#developing-the-devkit)
+**Contents:** [What it is](#what-it-is) · [Install](#install) · [Support matrix](#support-matrix) · [How skills name actions](#how-skills-name-actions) · [Smoke test](#smoke-test) · [First run](#your-first-run-5-minutes) · [How a change flows](#how-a-change-flows) · [Skills](#skills) · [Quality gates](#quality-gates) · [Score Loop](#the-score-loop) · [Hooks](#hooks) · [Headless driver](#headless-driver-autopilot) · [Configuration](#configuration) · [Troubleshooting](#troubleshooting) · [Developing the devkit](#developing-the-devkit)
+
+## What it is
+
+harness-devkit ships one set of content: skills, agent personas, references, the engineering standards
+(`plugins/coding-pipeline/STANDARDS.md`), sensor scripts and git hooks. The content names *actions*
+(ask the user, dispatch a subagent, track tasks), never a harness's tool names. Each supported harness gets a
+small adapter under `plugins/coding-pipeline/harnesses/<key>/`: a manifest, an action-to-tool mapping, and the
+glue for that harness's hook, agent and instruction formats. Adding a harness adds one adapter; the content does
+not change.
 
 ## Install
 
-One command per machine, on macOS, Linux or WSL. It installs what is missing, puts the devkit in
-`~/.claude` and wires the hooks into `settings.json`.
+One command per machine, on macOS, Linux or WSL. It installs what is missing, then installs the devkit into the
+harnesses you choose.
 
 ```bash
 git clone https://github.com/LuisFelipeMoro/Harness-devkit
@@ -19,35 +29,103 @@ cd Harness-devkit
 bash install.sh
 ```
 
-Re-running is the normal case. Useful flags: `--check` (report only, writes nothing), `--yes` (no
-prompts), `--no-deps`, `--no-claude-mem`, `--dry-run`.
+With no flags, `install.sh` shows a multi-select of the harnesses it can find on `PATH`. Pick any subset.
+
+| Command | Does |
+|---|---|
+| `bash install.sh` | Interactive multi-select of harnesses; installs the ones you pick |
+| `bash install.sh --harness claude,opencode` | Installs exactly these keys, no prompt for the selection |
+| `bash install.sh --all` | Installs every registered harness |
+| `bash install.sh --uninstall codex` | Removes what the install state records for that harness, and nothing else |
+| `bash install.sh --check` | Reports what is installed and what is stale or missing; writes nothing |
+| `bash install.sh --dry-run` | Prints every action it would take; writes nothing |
+
+Other flags: `--yes` (no prompts), `--no-deps` (skip package installation), `--no-claude-mem` (skip the
+claude-mem memory layer), `--force` (replace files you have modified), `--dsh-profile NAME` (the DSH profile to
+configure), `--home DIR` (install into another home, used by the tests). Re-running is the normal case: a harness
+whose recorded commit already matches the source is left alone.
 
 | Step | Detail |
 |---|---|
-| Source | The clone you ran it from, or `~/.local/share/claude-devkit`. Fast-forwards only; never touches a dirty or diverged tree. |
-| Dependencies | Required: `git`, `python3`, `curl`. Recommended: `gh`, `shellcheck`, `ripgrep`. |
-| Devkit files | Agents, skills and references into `~/.claude`, `STANDARDS.md` into `~/.claude/devkit`, the sensor scripts into `~/.claude/devkit/scripts/`, and git-hook templates. |
-| Hook wiring | Merges the hook graph into `~/.claude/settings.json` and checks every shipped hook is referenced. Your `model`, `permissions`, `env` and non-devkit hooks are kept; invalid JSON aborts rather than being rewritten. |
+| Source | The clone you ran it from, or `~/.local/share/harness-devkit`. Fast-forwards only; never touches a dirty or diverged tree. |
+| Dependencies | Required: `git`, `python3`, `curl`. Recommended: `gh`, `shellcheck`, `ripgrep`. `jscpd` is installed for every harness, because the duplication gate runs everywhere. |
+| Ownership | Every file the installer writes is recorded in `~/.local/state/harness-devkit/install-state.json` (under `$XDG_STATE_HOME` when set). Updates and uninstalls act only on recorded files. |
+| Claude hooks | Merges the hook graph into `~/.claude/settings.json` and checks every shipped hook is referenced. Your `model`, `permissions`, `env` and non-devkit hooks are kept; invalid JSON aborts rather than being rewritten. |
 | claude-mem | Optional (`npx claude-mem install`, Node 20+). Never fails the run. |
 
 **As a Claude Code plugin instead:**
 
 ```
 /plugin marketplace add LuisFelipeMoro/Harness-devkit
-/plugin install coding-pipeline@claude-devkit
+/plugin install coding-pipeline@harness-devkit
 ```
 
 A plugin cannot ship a `CLAUDE.md` or write `.git/hooks/`. Copy the standards with
 `cp plugins/coding-pipeline/STANDARDS.md ~/.claude/devkit/STANDARDS.md`, add an `@~/.claude/devkit/STANDARDS.md`
 line to `~/.claude/CLAUDE.md`, and install the git hooks per repo with `bash ~/.claude/git-hooks/install.sh`.
 
-**Codex CLI:** `python3 plugins/coding-pipeline/scripts/harness_install.py --harness codex` places every skill in
-`~/.agents/skills/`, agents in `~/.codex/agents/`, hooks in `~/.codex/hooks.json` and the standards in a managed block of `~/.codex/AGENTS.md`. See `plugins/coding-pipeline/harnesses/codex/README.md` for what is validated.
+## Support matrix
+
+Install paths come from each harness's `plugins/coding-pipeline/harnesses/<key>/harness.json` (its `skills_dir`,
+`hooks.shape` and `bootstrap`) and its adapter. Paths are relative to the harness's home directory.
+
+| Harness | Key | Skills | Agents | Hooks | Bootstrap | Status |
+|---|---|---|---|---|---|---|
+| Claude Code | `claude` | `~/.claude/skills/` | `~/.claude/agents/<name>.md` | `settings`: devkit entries in `~/.claude/settings.json` | `include-line`: `@` line in `~/.claude/CLAUDE.md` | supported (live smoke) |
+| OpenCode | `opencode` | `~/.agents/skills/` | `~/.config/opencode/agents/<name>.md` | `plugin`: `~/.config/opencode/plugins/harness-devkit.js` | `plugin`: the same plugin file carries the standards context | beta — matches prior-art patterns (superpowers, GSD, ECC, openai/codex), not live-tested |
+| Codex CLI | `codex` | `~/.agents/skills/` | `~/.codex/agents/<name>.toml` | `hooks-json`: devkit entries merged into `~/.codex/hooks.json` | `managed-block`: `~/.codex/AGENTS.md` | beta — matches prior-art patterns (superpowers, GSD, ECC, openai/codex), not live-tested |
+| DeepSeek Harness (DSH) | `deepseek` | `~/.agents/skills/` | read from the devkit home `~/.agents/harness-devkit/agents/` | `bridge`: `~/.dsh/harness-devkit/hooks-dsh.json` for `@deepseek-ai/dsh-hooks-claude-code` | `managed-block`: `~/.dsh/AGENTS.md` | beta — matches prior-art patterns (superpowers, GSD, ECC, openai/codex), not live-tested |
+| Generic (any `AGENTS.md` harness) | `generic` | `~/.agents/skills/` | read from the devkit home | none | `print`: `~/.agents/harness-devkit/STANDARDS.md` is written and the include line is printed for you to add | instructions only |
+
+Read the Status column as the claim it is. Only Claude Code has a recorded live smoke run. The other three
+full harnesses ship adapters checked against the patterns other repos already use for them; they are not live-run.
+The generic harness has no hooks, so none of the guards (env, destructive command, read size, dispatch budget)
+runs under it. Its per-harness tool mapping is in [`harnesses/generic/tools.md`](plugins/coding-pipeline/harnesses/generic/tools.md).
+
+Per-harness notes: [Claude Code](plugins/coding-pipeline/harnesses/claude/tools.md) ·
+[OpenCode](plugins/coding-pipeline/harnesses/opencode/tools.md) ·
+[Codex CLI](plugins/coding-pipeline/harnesses/codex/tools.md) (install notes in [`harnesses/codex/README.md`](plugins/coding-pipeline/harnesses/codex/README.md)) ·
+[DeepSeek Harness](plugins/coding-pipeline/harnesses/deepseek/tools.md) ·
+[Generic](plugins/coding-pipeline/harnesses/generic/tools.md).
+
+## How skills name actions
+
+A skill never says "call `AskUserQuestion`" or "spawn a `Task`". It names an action from the neutral vocabulary
+in [`references/harness-actions.md`](plugins/coding-pipeline/references/harness-actions.md), for example
+**ask the user** (`ask-user`) or dispatch `plan-reviewer` (tier `standard`). Each harness maps every action id to
+its real tool, or to a stated fallback, in its `tools.md`. Where a harness has no equivalent, the fallback
+applies and the report says so: a missing question tool lists the options in chat and waits; a missing subagent
+facility runs the persona inline.
+
+Model tiers (`fast`, `standard`, `deep`) are mapped the same way, so a skill asks for a tier and each harness
+picks its own model.
+
+## Smoke test
+
+A harness counts as supported only after a recorded live run. The smoke script installs a harness into a
+throwaway home and drives its headless CLI through three prompts: the injected standards marker is echoed without a
+tool call, a named skill loads, and, for harnesses with hooks, the destructive-command guard blocks `rm -rf /`.
+
+```bash
+bash plugins/coding-pipeline/scripts/smoke-harness.sh claude
+```
+
+Credentials come from the environment, never from a file the script reads. Claude Code accepts either
+`ANTHROPIC_API_KEY` (an API key) or `CLAUDE_CODE_OAUTH_TOKEN` (a subscription token, created with
+`claude setup-token`); the harness's `auth_env` lists the accepted variables. The transcript is written to the
+folder `SMOKE_OUT_DIR` names, or to the script's default delivery folder when it is unset.
+
+Exit codes: `0` every applicable check passed and the transcript was written; `1` a check failed, or the transcript
+holds a credential-shaped string (nothing is written); `2` could not measure (bad key, install or write failure,
+or no credential variable set); `3` the harness CLI is not on `PATH`. The script never installs a CLI and never
+echoes CLI output.
 
 ## Your first run (5 minutes)
 
-Open Claude Code in your repo and type `/devkit-help` to list every skill. Then take a feature
-through the chain. Each step is a command you type; the skill asks before anything that matters.
+Open your harness in your repo and list the skills with `/devkit-help`. The examples below use the slash form;
+a harness without slash commands starts the same skill by name, and the generic harness reads
+`plugins/coding-pipeline/STANDARDS.md` and follows the same steps by hand. Then take a feature through the chain.
+The skill asks before anything that matters.
 
 ```
 /planning notes/webhooks.md
@@ -94,7 +172,7 @@ Two rules hold at every arrow. The implementer is not the validator: `coder` bui
 
 ## Skills
 
-At a `Next:` step Claude asks whether to run the next skill now, leave it for you, or stop; it runs one only on "now". The six pipeline skills (`/map`, `/planning`, `/code`, `/validate-code`, `/review-code`, `/bugfix`) are the only ones Claude may start. Every other skill stays user-started.
+At a `Next:` step the agent asks whether to run the next skill now, leave it for you, or stop; it runs one only on "now". The six pipeline skills (`/map`, `/planning`, `/code`, `/validate-code`, `/review-code`, `/bugfix`) are the only ones an agent may start. Every other skill stays user-started.
 
 The core skills are below. `/devkit-help` lists all of them, read live from the installed `STANDARDS.md`, and
 `/devkit-help <skill>` shows one skill's usage and next step.
@@ -135,7 +213,7 @@ What is enforced, in short ([full rules](plugins/coding-pipeline/STANDARDS.md)):
 - **Go test files are paired.** `foo.go` is tested by `foo_test.go`; `checkpoint-m.sh` fails a new test file that breaks this.
 - **Front-end work is tested for reach.** Rendered UI needs real-browser reflow, axe and keyboard rows, with WCAG 2.2 AA as the floor; `checkpoint-m.sh` fails a change that omits them or blocks zoom.
 - **Implementer is not the validator.** `coder` builds; `qa`, `reviewer` and `stress` cannot edit files.
-- **Duplication is measured.** `jscpd` gates at 3% introduced; pre-existing debt is reported, never blocking.
+- **Duplication is measured.** `jscpd` gates at 3% introduced, on every harness; pre-existing debt is reported, never blocking.
 - **Security first.** OWASP Web and LLM Top 10, secrets never read or written, parameterized queries only.
 - **80% context ceiling.** A hook measures it; at 80% the session checkpoints to `PROGRESS.md`.
 
@@ -163,9 +241,11 @@ full add `stress`. Depth only escalates.
 
 ## Hooks
 
-Session hooks run in Claude Code. They are deterministic (regex and exit codes, no model in the loop),
-each covered by `.github/scripts/test-hooks.sh`, and fail open on a payload they cannot parse. The full
-table with ids is [`references/session-hooks.md`](plugins/coding-pipeline/references/session-hooks.md).
+Session hooks are deterministic (regex and exit codes, no model in the loop), each covered by
+`.github/scripts/test-hooks.sh`, and fail open on a payload they cannot parse. Claude Code wires them through
+`settings.json`; Codex through `hooks.json`; OpenCode and DSH through their plugin or bridge, with each
+harness's tool names mapped in its `tools.md`. The full table with ids is
+[`references/session-hooks.md`](plugins/coding-pipeline/references/session-hooks.md). The generic harness has none.
 
 | Hook | Trigger | Behaviour |
 |------|---------|-----------|
@@ -200,9 +280,10 @@ git-ignored, and stays out of releases. An optional golangci-lint v2 baseline is
 ## Headless driver (autopilot)
 
 `scripts/drive.py` runs `/code`, `/validate-code`, `/review-code` and `/security-audit` for one
-approved plan, each stage in a fresh `claude -p` session under a fixed permission grant, and records
-the run in `run-state.json`. A full run stops at `awaiting_push` and pushes nothing. After you read the
-result, `--resume-from pr --confirm-push` pushes the branch and opens a draft PR.
+approved plan, each stage in a fresh headless session under a fixed permission grant, and records
+the run in `run-state.json`. It runs on any of the four full harnesses (Claude Code, OpenCode, Codex, DSH); each
+harness's headless CLI is in `scripts/headless.py`. A full run stops at `awaiting_push` and pushes nothing. After
+you read the result, `--resume-from pr --confirm-push` pushes the branch and opens a draft PR.
 
 ```
 python3 ~/.claude/devkit/scripts/drive.py --plan docs/plans/{slug}/plan.md [--model sonnet] [--mode sequential] [--budget-usd 8] [--resume-from code|validate|review|security|pr] [--confirm-push]
@@ -231,18 +312,19 @@ All settings are environment variables. None is required. Numbers are single-sou
 | `DEVKIT_PROMPT_MAX_CHARS`, `DEVKIT_PROMPT_MAX_FILES` | Size at which a dispatch prompt is flagged. Defaults 6000 characters, 8 files |
 | `DEVKIT_CONTEXT_WINDOW`, `DEVKIT_CONTEXT_WARN`, `DEVKIT_CONTEXT_CEILING` | Context window in tokens, and the warning and ceiling fractions (0.60, 0.80) |
 | `DEVKIT_DUP_MAX` | Duplication percentage the gate allows to be introduced. Default 3 |
-| Auto-compact window | A flat install sets `autoCompactWindow` to 300000 in `~/.claude/settings.json` when absent. A plugin install writes no settings: run `/autocompact 300k` instead. It keeps the context checkpoint ahead of compaction |
-| `DEVKIT_HOME`, `DEVKIT_REPO` | Install only: where the managed clone lives and where it is cloned from |
+| Auto-compact window | A flat Claude Code install sets `autoCompactWindow` to 300000 in `~/.claude/settings.json` when absent. A plugin install writes no settings: run `/autocompact 300k` instead. It keeps the context checkpoint ahead of compaction |
+| `DEVKIT_HOME`, `DEVKIT_REPO` | Install only: where the managed clone lives (default `~/.local/share/harness-devkit`) and where it is cloned from |
+| `SMOKE_OUT_DIR` | Smoke test only: the folder the transcript is written to, overriding the script's default |
 
 ## Troubleshooting
 
 **A hook blocked my command.** The message names the rule. Add its id to `DEVKIT_DISABLED_HOOKS` to turn that hook off, or set `DEVKIT_HOOK_PROFILE=off` for the session.
 
-**Claude refuses to read a `.env` file.** That is `env-guard.sh`, by design. Pass secrets another way.
+**The agent refuses to read a `.env` file.** That is `env-guard.sh`, by design. Pass secrets another way.
 
 **A Read was blocked as too large.** That is `read-guard.sh`. Use `grep -n` or LSP to find the lines, then read with `offset` and `limit`, or raise `DEVKIT_READ_MAX_BYTES`.
 
-**Claude says it cannot call `reviewer`, `qa` or `coder`.** The agents exist only when the devkit is installed. Run `bash install.sh --check` to see what is missing.
+**The agent says it cannot call `reviewer`, `qa` or `coder`.** The agents exist only when the devkit is installed for that harness. Run `bash install.sh --check` to see what is missing.
 
 **The session ended with a "run a gate" warning.** `delivery-gate.sh` saw changed source and no test, lint or type-check. Run `/validate-code` or any gate command.
 
@@ -258,11 +340,13 @@ All settings are environment variables. None is required. Numbers are single-sou
 
 **The context warning keeps appearing.** At 60%, compact finished work; at 80%, the session checkpoints and continues. See [`references/context-budget.md`](plugins/coding-pipeline/references/context-budget.md).
 
+**`install.sh --check` reports a harness as stale or unrecorded.** The install state at `~/.local/state/harness-devkit/install-state.json` does not match the files on disk. Re-run `bash install.sh --harness <key>`; use `--force` only to replace files you have modified on purpose.
+
 ## Developing the devkit
 
 The repo holds four plugins: `coding-pipeline` (planning, code, validate, bugfix, map; agents, hooks,
-references), `engineering` (deps, security-audit, migrations, observability, profiling, releases),
-`pr-workflow` (review-code, pr, pr-fix) and `devtools` (architecture audit, analysis, grill-me,
+references, and the harness adapters), `engineering` (deps, security-audit, migrations, observability, profiling,
+releases), `pr-workflow` (review-code, pr, pr-fix) and `devtools` (architecture audit, analysis, grill-me,
 handoff, retro, write-a-skill, rote, devkit-help). Per-language rules are in
 [`references/languages/`](plugins/coding-pipeline/references/languages), and
 [`CHANGELOG.md`](CHANGELOG.md) lists each release.
@@ -270,10 +354,11 @@ handoff, retro, write-a-skill, rote, devkit-help). Per-language rules are in
 CI fails on an exit code, never on prose. Run the same checks locally:
 
 ```bash
-bash .github/scripts/test-verify.sh [part…]   # no part runs all; e.g. contracts, drive, verdict
+bash .github/scripts/test-verify.sh [part…]   # no part runs all; e.g. contracts, drive, verdict, release
 bash .github/scripts/test-hooks.sh
 bash .github/scripts/test-git-hooks.sh
 bash .github/scripts/test-install.sh
+bash .github/scripts/test-harness-install.sh
 bash .github/scripts/test-dup-attribution.sh
 python3 .github/scripts/validate-wiring.py    # manifests, hooks, links, skills table, 60-line skills
 python3 plugins/coding-pipeline/scripts/estimate-run.py --guides   # token cost of the guides
@@ -286,4 +371,6 @@ nothing executes those links at authoring time. It also enforces that the six pi
 model-invocable, every other skill is manual, every skill is at most 60 lines, and no skill invokes
 another.
 
-Working in this repo: Claude Code auto-loads only files named `CLAUDE.md`, so the nested `plugins/coding-pipeline/STANDARDS.md` is not loaded and the installed copy is the one that loads. Verified on Claude Code 2.1.333 with the old nested name `CLAUDE.md`: it was not loaded.
+Working in this repo: Claude Code auto-loads only files named `CLAUDE.md`, so the nested
+`plugins/coding-pipeline/STANDARDS.md` is not loaded by Claude Code in place; the installed copy is the one that
+loads, through the `@` include line.
