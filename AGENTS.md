@@ -4,7 +4,7 @@ This repo is the claude-devkit — a multi-plugin skill/agent library originally
 Claude Code. If you are Codex CLI, or another harness reading this file, working in this
 repo: the canonical engineering standards live in a single place to avoid drift —
 
-**Read `plugins/coding-pipeline/CLAUDE.md` before making any change.** It covers coding discipline,
+**Read `plugins/coding-pipeline/STANDARDS.md` before making any change.** It covers coding discipline,
 quality gates, security defaults, and per-language rules that apply regardless of which
 harness you are.
 

@@ -11,7 +11,7 @@
 # pr-workflow). This script walks ALL of them: skills are directory-format
 # (skills/<name>/SKILL.md with an optional references/ subfolder), agents live
 # under each plugin's agents/, and the shared hooks / git-hooks / references /
-# CLAUDE.md live under coding-pipeline.
+# STANDARDS.md live under coding-pipeline.
 #
 # Platform support:
 #   Linux / macOS  — run directly: bash plugins/coding-pipeline/scripts/install-global.sh
@@ -44,7 +44,7 @@
 set -e
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PLUGIN="$(cd "$SCRIPT_DIR/.." && pwd)"                 # plugins/coding-pipeline (canonical hooks/CLAUDE.md)
+PLUGIN="$(cd "$SCRIPT_DIR/.." && pwd)"                 # plugins/coding-pipeline (canonical hooks/STANDARDS.md)
 PLUGINS="$(cd "$SCRIPT_DIR/../.." && pwd)"           # plugins/
 GLOBAL="$HOME/.claude"
 
@@ -120,14 +120,14 @@ chmod +x "$GLOBAL/devkit/scripts/verify/"* "$GLOBAL/devkit/scripts/estimate-run.
 echo "✓ sensor scripts staged to ~/.claude/devkit/scripts/"
 
 # ── CLAUDE.md — never overwrite ─────────────────────────────────────────────
-# Devkit standards land in ~/.claude/devkit/CLAUDE.md. An @include line is
+# Devkit standards land in ~/.claude/devkit/STANDARDS.md. An @include line is
 # injected once into ~/.claude/CLAUDE.md so your personal rules are preserved.
-INCLUDE_LINE="@~/.claude/devkit/CLAUDE.md"
-cp "$PLUGIN/CLAUDE.md" "$GLOBAL/devkit/CLAUDE.md"
+INCLUDE_LINE="@~/.claude/devkit/STANDARDS.md"
+cp "$PLUGIN/STANDARDS.md" "$GLOBAL/devkit/STANDARDS.md"
 
 if [ ! -f "$GLOBAL/CLAUDE.md" ]; then
     printf '%s\n' "$INCLUDE_LINE" > "$GLOBAL/CLAUDE.md"
-    echo "✓ CLAUDE.md created with @include → devkit/CLAUDE.md"
+    echo "✓ CLAUDE.md created with @include → devkit/STANDARDS.md"
 elif ! grep -qF "$INCLUDE_LINE" "$GLOBAL/CLAUDE.md"; then
     printf '\n%s\n' "$INCLUDE_LINE" >> "$GLOBAL/CLAUDE.md"
     echo "✓ CLAUDE.md — @include injected (your existing content preserved)"

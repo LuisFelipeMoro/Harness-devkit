@@ -79,7 +79,7 @@ grep -q 'debt-ledger' "$ROOT/plugins/coding-pipeline/skills/validate-code/SKILL.
 check "validate-code: runs debt ledger" 0 "$rc"
 
 rc=0
-for f in plugins/coding-pipeline/CLAUDE.md plugins/coding-pipeline/references/context-budget.md plugins/coding-pipeline/agents/reviewer.md plugins/pr-workflow/skills/review-code/references/review-checklist.md plugins/coding-pipeline/agents/coder.md; do
+for f in plugins/coding-pipeline/STANDARDS.md plugins/coding-pipeline/references/context-budget.md plugins/coding-pipeline/agents/reviewer.md plugins/pr-workflow/skills/review-code/references/review-checklist.md plugins/coding-pipeline/agents/coder.md; do
     grep -q 'shortcut: <limit>, <upgrade trigger>\|shortcut: <limit>, <trigger>' "$ROOT/$f" || rc=9
     grep -q 'TODO' "$ROOT/$f" || rc=9
 done

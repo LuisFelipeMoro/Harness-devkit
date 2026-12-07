@@ -261,7 +261,7 @@ CONTRACT = [
      ["release-exclude", "/planning", "/validate-code"], ["commit PROGRESS.md"]),
 
     # standards file: manual skills table, fan-out rules, no roster machinery
-    ("plugins/coding-pipeline/CLAUDE.md",
+    ("plugins/coding-pipeline/STANDARDS.md",
      ["## Skills", "A skill never runs another skill itself", "`/devkit-help`",
       "`AGENTS.md`", "`.claude/rules/`", "Security Defaults and quality gates stay the floor",
       "a second reviewer of the same diff finds what the first did",
@@ -362,7 +362,7 @@ CONTRACT = [
      ["browser-verification.md"], []),
 
     # the renamed skill is pointed to by its new name; the plan template speaks OWASP Top 10:2025
-    ("plugins/coding-pipeline/CLAUDE.md", ["/security-audit"], []),
+    ("plugins/coding-pipeline/STANDARDS.md", ["/security-audit"], []),
     ("README.md", ["/security-audit"], []),
     ("plugins/devtools/skills/devkit-help/SKILL.md", ["/security-audit"], []),
     ("plugins/pr-workflow/skills/review-code/SKILL.md", ["/security-audit"], []),

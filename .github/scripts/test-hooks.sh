@@ -926,12 +926,12 @@ rm -rf "${TMPDIR:-/tmp}/claude-devkit/dspd20"
 # dispatch-budget: the four files that state the budget all say 20, and none keeps the old 14.
 # A missing file fails the positive grep, so the negative check never passes on an absent doc.
 docs_ok=yes
-grep -qF 'Per session: 20 dispatches' plugins/coding-pipeline/CLAUDE.md || docs_ok=no
+grep -qF 'Per session: 20 dispatches' plugins/coding-pipeline/STANDARDS.md || docs_ok=no
 grep -qF 'default 20' README.md || docs_ok=no
 grep -qF '| Subagent dispatches | 20 per session' plugins/coding-pipeline/references/thresholds.md || docs_ok=no
 grep -qF 'DEVKIT_DISPATCH_BUDGET:-20}' plugins/coding-pipeline/hooks/dispatch-budget.sh || docs_ok=no
 stale=$(grep -lF -e 'default 14' -e '14 dispatches' -e '14 per session' \
-    plugins/coding-pipeline/CLAUDE.md README.md plugins/coding-pipeline/references/thresholds.md \
+    plugins/coding-pipeline/STANDARDS.md README.md plugins/coding-pipeline/references/thresholds.md \
     plugins/coding-pipeline/hooks/dispatch-budget.sh 2>/dev/null)
 [ -z "$stale" ] || docs_ok=no
 if [ "$docs_ok" = yes ]; then

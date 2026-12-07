@@ -17,7 +17,7 @@ one of these seven, or it does not belong here.
 ## Harness Model (Guides · Sensors · Memory · Separation)
 
 This devkit is a Harness. Four components, all mandatory:
-- **Guides** (feed-forward): this CLAUDE.md, the plan (`docs/plans/{slug}/plan.md`), specs, conventions — inject the right context per task.
+- **Guides** (feed-forward): this file, the plan (`docs/plans/{slug}/plan.md`), specs, conventions — inject the right context per task.
 - **Sensors** (feedback): linters in ERROR mode + test runners that return exit 0/1, never prose to interpret. `git-hooks/pre-commit` (format+lint), `git-hooks/pre-push` (tests+coverage+vuln), and CI mirror each other. A task is not done until the sensors pass. Session-level sensors run as hooks (`hooks/hooks.json`) and are deterministic — no model in the loop; the table is in `references/session-hooks.md`.
 
   Dial them with `DEVKIT_HOOK_PROFILE` — `off`, `standard` (default), or `strict`, which makes `delivery-gate` block once instead of warn — or disable a single hook with `DEVKIT_DISABLED_HOOKS=<hook-id>,<hook-id>`. A guard that cannot parse its input exits 0 — failing open beats blocking every tool call on a payload change.
@@ -78,7 +78,7 @@ Rules:
 - **2 sub-agents** — great. Use for two genuinely independent parallel tasks with no shared state.
 - **3 sub-agents** — only when 3 tasks are clearly independent, time-critical, and cannot share context. Justify before spawning. (writers; read-only fan-out below)
 - **Never spawn 4+ writers** in a single turn; read-only subagents are capped separately, below.
-- **Read-only fan-out** — subagents whose agent type has no Edit/Write/NotebookEdit tools
+- **Read-only fan-out** — subagents whose agent type cannot edit files
   (Explore, Plan: the checkable case). The dispatching session attests that each prompt forbids
   mutation and that no shell command mutates state. Such subagents may fan out wider, up to the
   read-only width in `references/thresholds.md`, each returning its capped summary or one table.
@@ -97,7 +97,7 @@ Rules:
   arithmetic; grep answers "where is X" and "does this pattern exist" for the price of a tool call.
   A subagent is for judgment, not for lookup.
 - **Load on demand.** Agents and skills load a reference only when its trigger fires, one file at a time; exactly one language file up front; dispatch prompts pass paths, never contents. Each agent's "load on demand" table says when.
-- **Path resolution.** Devkit paths are written plugin-relative. In a plugin install they resolve against the plugin root; in a flat install (`install-global.sh`) `references/…` → `~/.claude/references/…`, `agents/…` → `~/.claude/agents/…`, `scripts/…` → `~/.claude/devkit/scripts/…`, `git-hooks/…` → `~/.claude/git-hooks/…`. A **cross-plugin** path (`coding-pipeline/scripts/…`, written by a skill in another plugin) drops its `coding-pipeline/` prefix and resolves, first existing wins: the `coding-pipeline` plugin root when it is determinable (a sibling of `${CLAUDE_PLUGIN_ROOT}`) → the flat mapping above → `plugins/coding-pipeline/…` in a devkit checkout. None exists → the step reports `<name>: UNMEASURED — script not found` and says so; it never skips silently or reports the check as run.
+- **Path resolution.** Devkit paths are written plugin-relative. In a plugin install they resolve against the plugin root; in a flat install (`install-global.sh`) `references/…` → `~/.claude/references/…`, `agents/…` → `~/.claude/agents/…`, `scripts/…` → `~/.claude/devkit/scripts/…`, `git-hooks/…` → `~/.claude/git-hooks/…`. The **devkit home** is the root those paths resolve against: `~/.claude` (plus `~/.claude/devkit` for scripts) for Claude, and `~/.agents/harness-devkit` for every other harness; each `harnesses/<key>/tools.md` states its devkit home in its first row. A **cross-plugin** path (`coding-pipeline/scripts/…`, written by a skill in another plugin) drops its `coding-pipeline/` prefix and resolves, first existing wins: the `coding-pipeline` plugin root when it is determinable (a sibling of `${CLAUDE_PLUGIN_ROOT}`) → the flat mapping above → `plugins/coding-pipeline/…` in a devkit checkout. None exists → the step reports `<name>: UNMEASURED — script not found` and says so; it never skips silently or reports the check as run.
 
 ### Model assignment
 
@@ -106,7 +106,7 @@ Each skill sets the model per dispatch: `haiku` for the coder and mapping, `sonn
 ## Tool Preferences
 - **LSP first**: Use LSP (go-to-definition, find-references, diagnostics) for code navigation — grep only when LSP not applicable
 - **context7 for docs**: Always fetch current docs via context7 for any library/framework/SDK/API — never rely on training data alone
-- **Notifications**: Use PushNotification when waiting >30s on external process, CI, or user input
+- **Notifications**: Use `notify-user` when waiting >30s on external process, CI, or user input
 - **Branching**: work on the current branch; on `main`/`master` cut `feat/{slug}` (`fix/{slug}` for `/bugfix`) first. Never commit or merge to `main`; push or open a PR only when asked. See `references/branching.md`; worktrees are an execution mode for parallel `coder` rows only (`references/delivery-and-worktree.md`)
 - **After git push**: the hook reports how many PR comments are open. `/pr-fix` triages them: a valid issue (bug/missing test/security hole) is fixed and answered with what changed; a non-actionable one (style preference/opinion/already done) is answered with why. Never leave PR comments unanswered.
 
@@ -168,7 +168,7 @@ Every task — before starting — must define:
 
 Tasks that lack defined outputs are not tasks — they are conversations. Convert first, then start.
 
-Use `TaskCreate` to track tasks with >1 step. Mark `in_progress` when starting, `completed` when done.
+Use `track-tasks` to track tasks with >1 step. Mark each `in_progress` when starting and `completed` when done.
 
 ## Universal
 - **SOLID + DRY**: Single responsibility; no duplication — **measured (`jscpd`), not asserted** (limit: `references/thresholds.md`). Composition over inheritance. Reuse and extend beat new; three cases before extracting, and a duplication is a reuse finding, never a licence to invent an abstraction the plan did not ask for.

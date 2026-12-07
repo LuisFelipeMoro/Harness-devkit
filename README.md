@@ -26,7 +26,7 @@ prompts), `--no-deps`, `--no-claude-mem`, `--dry-run`.
 |---|---|
 | Source | The clone you ran it from, or `~/.local/share/claude-devkit`. Fast-forwards only; never touches a dirty or diverged tree. |
 | Dependencies | Required: `git`, `python3`, `curl`. Recommended: `gh`, `shellcheck`, `ripgrep`. |
-| Devkit files | Agents, skills, references and `CLAUDE.md` into `~/.claude`, the sensor scripts into `~/.claude/devkit/scripts/`, and git-hook templates. |
+| Devkit files | Agents, skills and references into `~/.claude`, `STANDARDS.md` into `~/.claude/devkit`, the sensor scripts into `~/.claude/devkit/scripts/`, and git-hook templates. |
 | Hook wiring | Merges the hook graph into `~/.claude/settings.json` and checks every shipped hook is referenced. Your `model`, `permissions`, `env` and non-devkit hooks are kept; invalid JSON aborts rather than being rewritten. |
 | claude-mem | Optional (`npx claude-mem install`, Node 20+). Never fails the run. |
 
@@ -38,7 +38,7 @@ prompts), `--no-deps`, `--no-claude-mem`, `--dry-run`.
 ```
 
 A plugin cannot ship a `CLAUDE.md` or write `.git/hooks/`. Copy the standards with
-`cp plugins/coding-pipeline/CLAUDE.md ~/.claude/devkit/CLAUDE.md`, add an `@~/.claude/devkit/CLAUDE.md`
+`cp plugins/coding-pipeline/STANDARDS.md ~/.claude/devkit/STANDARDS.md`, add an `@~/.claude/devkit/STANDARDS.md`
 line to `~/.claude/CLAUDE.md`, and install the git hooks per repo with `bash ~/.claude/git-hooks/install.sh`.
 
 **Codex CLI:** `bash plugins/coding-pipeline/scripts/install-codex.sh` places every skill in
@@ -96,7 +96,7 @@ Two rules hold at every arrow. The implementer is not the validator: `coder` bui
 
 At a `Next:` step Claude asks whether to run the next skill now, leave it for you, or stop; it runs one only on "now". The six pipeline skills (`/map`, `/planning`, `/code`, `/validate-code`, `/review-code`, `/bugfix`) are the only ones Claude may start. Every other skill stays user-started.
 
-The core skills are below. `/devkit-help` lists all of them, read live from the installed `CLAUDE.md`, and
+The core skills are below. `/devkit-help` lists all of them, read live from the installed `STANDARDS.md`, and
 `/devkit-help <skill>` shows one skill's usage and next step.
 
 | Skill | Use it when |
@@ -127,7 +127,7 @@ in an uninstalled checkout, dispatch a `general-purpose` agent pointed at `plugi
 
 ## Quality gates
 
-What is enforced, in short ([full rules](plugins/coding-pipeline/CLAUDE.md)):
+What is enforced, in short ([full rules](plugins/coding-pipeline/STANDARDS.md)):
 
 - **Spec-first, falsification-proven.** The Test Case table is frozen before code. The coder writes exactly those tests, then breaks the code (`scripts/verify/break-run.sh`) to prove each one fails. Tautology is the blocking defect, not low coverage.
 - **Plans are checked against the real repo.** Every plan carries a codebase map and a Reuse Map; `plan-reviewer` reads it with the repository open.
@@ -286,4 +286,4 @@ nothing executes those links at authoring time. It also enforces that the six pi
 model-invocable, every other skill is manual, every skill is at most 60 lines, and no skill invokes
 another.
 
-Working in this repo: `.claude/settings.json` excludes the nested `plugins/coding-pipeline/CLAUDE.md`, so the installed copy is the one that loads. Verified on Claude Code 2.1.333: the nested plugin CLAUDE.md is not loaded.
+Working in this repo: Claude Code auto-loads only files named `CLAUDE.md`, so the nested `plugins/coding-pipeline/STANDARDS.md` is not loaded and the installed copy is the one that loads. Verified on Claude Code 2.1.333 with the old nested name `CLAUDE.md`: it was not loaded.

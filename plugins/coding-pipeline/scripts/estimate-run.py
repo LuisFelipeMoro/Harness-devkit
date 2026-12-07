@@ -12,7 +12,7 @@ n >= 1 means MEASURED on n real dispatches (provenance stated). A mode's range i
 `measured` only when every constant it uses is measured, `assumed` when none is, and
 `partly measured` otherwise — so a label never claims more than its weakest input.
 
---guides counts what the guides themselves cost (CLAUDE.md per session, each dispatch's
+--guides counts what the guides themselves cost (STANDARDS.md per session, each dispatch's
 agent + reference files, each skill's SKILL.md), by reading the files — the devkit's first
 rule is that an addition earns its tokens, and this is the check. Token counts are
 estimated at CHARS_PER_TOKEN, not tokenized: compare runs against each other (before vs
@@ -96,7 +96,7 @@ SINGLE_CARRY_PER_ROW = Const(0.15, 0)
 PARALLEL_MERGE_PER_ROW = Const(6_000, 0)
 # Range spread for a mode with no measured spread.
 SPREAD = Const((0.7, 1.4), 0)
-MAX_WRITERS = 3          # CLAUDE.md Sub-agent Discipline: never 4+ writers in a turn
+MAX_WRITERS = 3          # STANDARDS.md Sub-agent Discipline: never 4+ writers in a turn
 SINGLE_CODER_WARN_ROWS = 4
 
 
@@ -251,7 +251,7 @@ CHARS_PER_TOKEN = 3.6  # markdown with tables/code, cl100k-ish
 # agent loads up front — one language file for coder and reviewer (Go stands in for any);
 # every other reference is load-on-demand and is not counted. When an agent or skill
 # changes what it loads up front, this table changes with it or the figure lies.
-ALWAYS_ON = {"CLAUDE.md (every session)": [("coding-pipeline", "CLAUDE.md")]}
+ALWAYS_ON = {"STANDARDS.md (every session)": [("coding-pipeline", "STANDARDS.md")]}
 DISPATCH = {
     "map (Explore)": [("coding-pipeline", "skills/map/references/map-procedure.md")],
     "plan-reviewer": [("coding-pipeline", "agents/plan-reviewer.md")],
@@ -268,7 +268,7 @@ DISPATCH = {
     ],
     "bug-investigator": [("coding-pipeline", "agents/bug-investigator.md")],
 }
-# Skill → (its SKILL.md, the dispatches of its target shape — CLAUDE.md Sub-agent Discipline).
+# Skill → (its SKILL.md, the dispatches of its target shape — STANDARDS.md Sub-agent Discipline).
 SKILLS = {
     "/planning (one review round)": (("coding-pipeline", "skills/planning/SKILL.md"), ["map (Explore)", "plan-reviewer"]),
     "/code (per Tasks row)": (("coding-pipeline", "skills/code/SKILL.md"), ["coder (core + backend overlay + one language file)"]),
@@ -280,8 +280,8 @@ SKILLS = {
 
 def resolve(root, plugin, rel):
     """Plugin layout: root is plugins/coding-pipeline, siblings are other plugins.
-    Flat install: root is ~/.claude/devkit (CLAUDE.md); agents/, references/ and
-    skills/ sit one level up, in ~/.claude/ (CLAUDE.md — Path resolution)."""
+    Flat install: root is ~/.claude/devkit (STANDARDS.md); agents/, references/ and
+    skills/ sit one level up, in ~/.claude/ (STANDARDS.md — Path resolution)."""
     first = os.path.join(root, rel) if plugin == "coding-pipeline" else os.path.join(root, "..", plugin, rel)
     for p in (first, os.path.join(root, "..", rel)):
         if os.path.isfile(p):
@@ -305,7 +305,7 @@ def measure_guides(root):
     missing = []
     always_on = {label: guide_tokens(root, paths, missing) for label, paths in ALWAYS_ON.items()}
     session = sum(always_on.values())
-    # Every subagent loads CLAUDE.md too, so each dispatch figure carries the session guides.
+    # Every subagent loads STANDARDS.md too, so each dispatch figure carries the session guides.
     dispatch = {label: session + guide_tokens(root, paths, missing) for label, paths in DISPATCH.items()}
     skills = {}
     for name, (skill_md, agents) in SKILLS.items():
@@ -439,7 +439,7 @@ def guides(argv):
     n = "{:,}".format
     print(f"# Guide tokens — {root} (≈ chars / {CHARS_PER_TOKEN}, ±10%; compare runs, not absolutes)")
     print()
-    print(f"Dispatch rows include CLAUDE.md ({n(r['always_on'])} tokens): every subagent loads it.")
+    print(f"Dispatch rows include STANDARDS.md ({n(r['always_on'])} tokens): every subagent loads it.")
     print()
     print("| Loaded | Tokens per load |")
     print("|---|---:|")

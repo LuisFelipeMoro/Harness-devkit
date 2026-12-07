@@ -146,25 +146,25 @@ dash=$(printf '%s\n' "$out" | grep -E '^\| (Inline|Single coder|Sequential coder
 # reference fails here instead of being counted as zero.
 gr="$W/guides/plugins/coding-pipeline"
 mk_guide() { mkdir -p "$(dirname "$1")"; python3 -c "import sys; open(sys.argv[1],'w').write('x' * int(sys.argv[2]))" "$1" "$2"; }
-for f in CLAUDE.md agents/coder.md agents/coder-backend.md agents/qa.md agents/stress.md agents/reviewer.md \
+for f in STANDARDS.md agents/coder.md agents/coder-backend.md agents/qa.md agents/stress.md agents/reviewer.md \
          agents/plan-reviewer.md agents/bug-investigator.md references/languages/go.md \
          skills/map/references/map-procedure.md skills/planning/SKILL.md skills/code/SKILL.md \
          skills/validate-code/SKILL.md skills/bugfix/SKILL.md; do mk_guide "$gr/$f" 360; done
 mk_guide "$W/guides/plugins/pr-workflow/skills/review-code/SKILL.md" 360
 out=$(python3 "$ER" --guides --root "$gr" 2>&1); rc=$?
-check "estimate-run --guides: always-on CLAUDE.md is counted per session" 0 "$rc" "$out" "| CLAUDE.md (every session) | 100 |"
+check "estimate-run --guides: always-on STANDARDS.md is counted per session" 0 "$rc" "$out" "| STANDARDS.md (every session) | 100 |"
 check "estimate-run --guides: a skill's total is its SKILL.md plus each dispatch's guides" 0 "$rc" "$out" "| /validate-code (full depth) | 100 | 2 | 400 | 500 |"
 check "estimate-run --guides: a dispatch's guides sum every file it loads" 0 "$rc" "$out" "| coder (core + backend overlay + one language file) | 400 |"
 python3 "$ER" --guides --root "$gr" --json > "$W/guides-before.json" 2>&1
-mk_guide "$gr/CLAUDE.md" 720
+mk_guide "$gr/STANDARDS.md" 720
 out=$(python3 "$ER" --guides --root "$gr" --baseline "$W/guides-before.json" 2>&1); rc=$?
 check "estimate-run --guides: baseline delta is printed" 0 "$rc" "$out" "| always-on / session | 100 | 200 | +100 |"
 rm -f "$gr/agents/qa.md"
 out=$(python3 "$ER" --guides --root "$gr" 2>&1); rc=$?
 check "estimate-run --guides: a missing guide is UNMEASURED, never counted as zero" 2 "$rc" "$out" "agents/qa.md"
-# Flat install: ~/.claude/devkit holds CLAUDE.md; agents, references and skills sit one level up.
+# Flat install: ~/.claude/devkit holds STANDARDS.md; agents, references and skills sit one level up.
 fl="$W/flat/.claude"
-mk_guide "$fl/devkit/CLAUDE.md" 360
+mk_guide "$fl/devkit/STANDARDS.md" 360
 for f in agents/coder.md agents/coder-backend.md agents/qa.md agents/stress.md agents/reviewer.md \
          agents/plan-reviewer.md agents/bug-investigator.md references/languages/go.md \
          skills/map/references/map-procedure.md skills/planning/SKILL.md skills/code/SKILL.md \
@@ -172,20 +172,20 @@ for f in agents/coder.md agents/coder-backend.md agents/qa.md agents/stress.md a
 out=$(python3 "$ER" --guides --root "$fl/devkit" 2>&1); rc=$?
 check "estimate-run --guides: resolves a flat install's layout" 0 "$rc" "$out" "| /review-code | 100 | 1 | 300 | 400 |"
 out=$(python3 "$ER" --guides 2>&1); rc=$?
-check "estimate-run --guides: every guide in the real dispatch graph exists" 0 "$rc" "$out" "| CLAUDE.md (every session) |"
+check "estimate-run --guides: every guide in the real dispatch graph exists" 0 "$rc" "$out" "| STANDARDS.md (every session) |"
 
 # ── estimate-run.py --guides --check: each guide judged on its own size against its budget ──
 # CI's growth gate. A guide that grows past its row fails; a row that is missing, or a table
 # that is absent, reads as UNMEASURED (exit 2) — never as a pass. Fixtures hold every graph
 # file, empty except the ones a case sizes, so only the named file moves the number.
 GCK="$W/gcheck/plugins/coding-pipeline"
-GCK_GRAPH="CLAUDE.md agents/coder.md agents/coder-backend.md agents/qa.md agents/stress.md agents/reviewer.md agents/plan-reviewer.md agents/bug-investigator.md references/languages/go.md skills/map/references/map-procedure.md skills/planning/SKILL.md skills/code/SKILL.md skills/validate-code/SKILL.md skills/bugfix/SKILL.md"
+GCK_GRAPH="STANDARDS.md agents/coder.md agents/coder-backend.md agents/qa.md agents/stress.md agents/reviewer.md agents/plan-reviewer.md agents/bug-investigator.md references/languages/go.md skills/map/references/map-procedure.md skills/planning/SKILL.md skills/code/SKILL.md skills/validate-code/SKILL.md skills/bugfix/SKILL.md"
 mk_gck() {  # mk_gck <claude-chars> <coder-chars> — the whole graph, two files sized, the rest empty
     local x
     rm -rf "$W/gcheck"
     for x in $GCK_GRAPH; do mk_guide "$GCK/$x" 0; done
     mk_guide "$W/gcheck/plugins/pr-workflow/skills/review-code/SKILL.md" 0
-    mk_guide "$GCK/CLAUDE.md" "$1"
+    mk_guide "$GCK/STANDARDS.md" "$1"
     mk_guide "$GCK/agents/coder.md" "$2"
 }
 mk_budgets() {  # mk_budgets <file> <default> [<plugin/rel>=<budget>|omit ...] — a budget table over the graph
@@ -205,7 +205,7 @@ GCKB="$W/gcheck-budgets"
 mkdir -p "$GCKB"
 mk_gck 360 360
 out=$(python3 "$ER" --guides --root "$GCK" 2>&1); rc=$?
-check "estimate-run: dispatch totals include CLAUDE.md" 0 "$rc" "$out" "| coder (core + backend overlay + one language file) | 200 |"
+check "estimate-run: dispatch totals include STANDARDS.md" 0 "$rc" "$out" "| coder (core + backend overlay + one language file) | 200 |"
 mk_gck 360 360; mk_budgets "$GCKB/ok.md" 1000
 out=$(python3 "$ER" --guides --check --root "$GCK" --budgets "$GCKB/ok.md" 2>&1); rc=$?
 check "estimate-run: check passes within budget" 0 "$rc" "$out" "GUIDES: within budget (15 guides)"
@@ -215,7 +215,7 @@ out=$(python3 "$ER" --guides --check --root "$GCK" --budgets "$GCKB/tight.md" 2>
 bad=0
 [ "$rc" = 1 ] || bad=1
 case "$out" in *"GUIDES: OVER BUDGET — coding-pipeline/agents/coder.md 200 > 100"*) ;; *) bad=1 ;; esac
-case "$out" in *"CLAUDE.md 100 >"*) bad=1 ;; esac
+case "$out" in *"STANDARDS.md 100 >"*) bad=1 ;; esac
 check "estimate-run: check fails over budget" 0 "$bad"
 mk_gck 3600 360; mk_budgets "$GCKB/own.md" 1100 coding-pipeline/agents/coder.md=150
 out=$(python3 "$ER" --guides --check --root "$GCK" --budgets "$GCKB/own.md" 2>&1); rc=$?

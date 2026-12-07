@@ -2,7 +2,7 @@
 # ── standards: prose rows are named wherever a break used to be demanded ─────
 test_markdown_wiring_standards() {  # the phrase lives in each guide that demands a break, and QA names the MAJOR
     local bad=0 f phrase='n/a — Markdown, wiring check' P="$ROOT/plugins/coding-pipeline"
-    for f in CLAUDE.md agents/coder.md agents/qa.md agents/plan-reviewer.md references/plan-template.md skills/code/references/loop.md; do
+    for f in STANDARDS.md agents/coder.md agents/qa.md agents/plan-reviewer.md references/plan-template.md skills/code/references/loop.md; do
         grep -qF -- "$phrase" "$P/$f" || { echo "$f does not name '$phrase'"; bad=1; }
     done
     grep -F 'MAJOR' "$P/agents/qa.md" | grep -qF 'n/a — Markdown' || { echo "qa.md does not name the MAJOR for a code row marked n/a"; bad=1; }
@@ -15,7 +15,7 @@ check "standards: markdown rows get a wiring check" 0 "$rc"
 PF="$ROOT/plugins/coding-pipeline/references/progress-file.md"
 PH="$ROOT/plugins/devtools/skills/handoff/references/progress-file.md"
 HS="$ROOT/plugins/devtools/skills/handoff/SKILL.md"
-CM="$ROOT/plugins/coding-pipeline/CLAUDE.md"
+CM="$ROOT/plugins/coding-pipeline/STANDARDS.md"
 schema_block() {  # schema_block <file> — the first fenced ```markdown block, fences excluded
     awk '/^```markdown$/ {f=1; next} /^```$/ {if (f) exit} f' "$1"
 }
@@ -150,7 +150,7 @@ test_coder_final_proof_timing; rc=$?
 check "coder: row dispatch skips Phase 3 and FINAL-PROOF runs it" 0 "$rc"
 
 test_claude_md_step4_final_proof() {  # CLAUDE.md step 4 names the Final proof stage; the bug-fix exception stays
-    local c="$ROOT/plugins/coding-pipeline/CLAUDE.md"
+    local c="$ROOT/plugins/coding-pipeline/STANDARDS.md"
     grep -E '^4\. \*\*Falsify\*\*' "$c" | grep -qF -- "Final proof" &&
         grep -qF -- '**Bug fixes are the one exception**' "$c" &&
         grep -qF -- 'Falsify** — the evidence step that replaces RED' "$c"
@@ -182,7 +182,7 @@ PT="$ROOT/plugins/coding-pipeline/references/plan-template.md"
 CDF="$ROOT/plugins/coding-pipeline/references/change-discipline.md"
 RVW="$ROOT/plugins/coding-pipeline/agents/reviewer.md"
 RCK="$ROOT/plugins/pr-workflow/skills/review-code/references/review-checklist.md"
-STD="$ROOT/plugins/coding-pipeline/CLAUDE.md"
+STD="$ROOT/plugins/coding-pipeline/STANDARDS.md"
 
 out=$(cat "$PT")
 check "new-file discipline: plan template declares the New files table" 0 0 "$out" "| New path | Closest existing file | Why it cannot live there |"
@@ -245,7 +245,7 @@ check "new-file discipline: README states the rule" 0 0 "$out" "**New files are 
 
 # ── CD9, order of options, Not checked line, BUGFIX wording ──
 CODER="$ROOT/plugins/coding-pipeline/agents/coder.md"
-CLM="$ROOT/plugins/coding-pipeline/CLAUDE.md"
+CLM="$ROOT/plugins/coding-pipeline/STANDARDS.md"
 VOF="$ROOT/plugins/coding-pipeline/references/validation-output-format.md"
 ROF="$ROOT/plugins/pr-workflow/skills/review-code/references/output-format.md"
 QGR="$ROOT/plugins/coding-pipeline/references/quality-gate-reference.md"
@@ -932,7 +932,7 @@ bad=0
 grep -qF 'coding-pipeline/references/grilling.md` § Decision questions' "$ROOT/plugins/devtools/skills/grill-me/SKILL.md" || bad=1
 grep -qF 'grilling.md` § Decision questions' "$ROOT/plugins/coding-pipeline/skills/planning/SKILL.md" || bad=1
 grep -qF 'grilling.md` § Decision questions' "$ROOT/plugins/coding-pipeline/skills/planning/references/phases.md" || bad=1
-grep '^6\. \*\*Surface conflicts' "$ROOT/plugins/coding-pipeline/CLAUDE.md" | grep -qF 'grilling.md` § Decision questions' || bad=1
+grep '^6\. \*\*Surface conflicts' "$ROOT/plugins/coding-pipeline/STANDARDS.md" | grep -qF 'grilling.md` § Decision questions' || bad=1
 check "grilling: planning, grill-me and CLAUDE.md point to the rule" 0 "$bad"
 
 # ── context-budget doc: plugin users told how to set the window (T14, AC15 b) ──
@@ -996,13 +996,13 @@ check "wiring: coder Phase 3 names the narrowest selector" 0 "$nrc"
 
 check_skill_invocation_docs() {  # check_skill_invocation_docs <row> — the ask-before-invoking rule is stated in every guide and no stale "only the user starts a skill" line survives
     local row="$1" R="$ROOT" miss="" f
-    miss="$miss$(gate_timeout_missing "$R/plugins/coding-pipeline/CLAUDE.md" 'run it now / you run it later / stop' '`/map`, `/planning`, `/code`, `/validate-code`, `/review-code`, `/bugfix`')"
+    miss="$miss$(gate_timeout_missing "$R/plugins/coding-pipeline/STANDARDS.md" 'run it now / you run it later / stop' '`/map`, `/planning`, `/code`, `/validate-code`, `/review-code`, `/bugfix`')"
     miss="$miss$(gate_timeout_missing "$R/AGENTS.md" 'run it now / you run it later / stop')"
     miss="$miss$(gate_timeout_missing "$R/README.md" 'leave it for you, or stop' '`/map`, `/planning`, `/code`, `/validate-code`, `/review-code`, `/bugfix`')"
     miss="$miss$(gate_timeout_missing "$R/plugins/devtools/skills/write-a-skill/references/skill-template.md" 'so Claude can run them after asking')"
     miss="$miss$(gate_timeout_missing "$R/plugins/devtools/skills/write-a-skill/references/writing-for-agents.md" 'so Claude can run them after asking')"
     miss="$miss$(gate_timeout_missing "$R/plugins/devtools/skills/devkit-help/SKILL.md" 'Claude asks before running a pipeline skill')"
-    for f in plugins/coding-pipeline/CLAUDE.md AGENTS.md README.md plugins/devtools/skills/devkit-help/SKILL.md plugins/devtools/skills/write-a-skill/SKILL.md; do
+    for f in plugins/coding-pipeline/STANDARDS.md AGENTS.md README.md plugins/devtools/skills/devkit-help/SKILL.md plugins/devtools/skills/write-a-skill/SKILL.md; do
         grep -qE 'Skills never run each other|invoke manually|every skill is started by the user|every skill is manual' "$R/$f" && miss="${miss}[$f: stale manual-only wording] "
     done
     for f in plugins/coding-pipeline/skills/map/SKILL.md plugins/coding-pipeline/skills/planning/SKILL.md plugins/coding-pipeline/skills/code/SKILL.md plugins/coding-pipeline/skills/validate-code/SKILL.md plugins/coding-pipeline/skills/bugfix/SKILL.md plugins/pr-workflow/skills/review-code/SKILL.md; do
@@ -1183,7 +1183,7 @@ check "arch skill: credential rule is its own verify bullet" 0 "$bad"
 
 # ── slim standards (T10, AC17, AC18, AC20): the moved text lives where its readers load it ──
 test_claude_md_hooks_moved() {  # the hook table is gone from CLAUDE.md; its pointer, the dial sentence and the moved run modes stay
-    local cm="$ROOT/plugins/coding-pipeline/CLAUDE.md" dw="$ROOT/plugins/coding-pipeline/references/delivery-and-worktree.md"
+    local cm="$ROOT/plugins/coding-pipeline/STANDARDS.md" dw="$ROOT/plugins/coding-pipeline/references/delivery-and-worktree.md"
     ! grep -qF -- '| Hook | Event' "$cm" &&
         grep -qF -- 'references/session-hooks.md' "$cm" &&
         grep -qF -- 'DEVKIT_HOOK_PROFILE' "$cm" && grep -qF -- 'DEVKIT_DISABLED_HOOKS=<hook-id>' "$cm" &&
@@ -1209,28 +1209,33 @@ test_coder_cross_cutting() {  # the backend-only rules live in the backend overl
 test_coder_cross_cutting; rc=$?
 check "coder: cross-cutting in backend overlay" 0 "$rc"
 
-test_repo_settings_exclude() {  # either the setting is exactly as specified and the README records the measured pass, or it is absent and the README records the cost; never a mix
+test_repo_settings_no_exclude() {  # no exclude remains: Claude auto-loads no file named STANDARDS.md, and the README says it is not loaded
     python3 - "$ROOT" <<'PY'
 import json, os, sys
 root = sys.argv[1]
 readme = open(os.path.join(root, "README.md"), encoding="utf-8").read()
-cost = "Known cost: working in this repo loads the standards twice"
-passed = "Verified on Claude Code"
-path = os.path.join(root, ".claude", "settings.json")
-if os.path.exists(path):
-    try:
-        with open(path, encoding="utf-8") as fh:
-            d = json.load(fh)
-    except (OSError, ValueError):
-        sys.exit(1)
-    ok = d == {"claudeMdExcludes": ["**/plugins/coding-pipeline/CLAUDE.md"]} and passed in readme and cost not in readme
-else:
-    ok = cost in readme and passed not in readme
-sys.exit(0 if ok else 1)
+try:
+    with open(os.path.join(root, ".claude", "settings.json"), encoding="utf-8") as fh:
+        d = json.load(fh)
+except (OSError, ValueError):
+    sys.exit(1)
+sys.exit(0 if "claudeMdExcludes" not in d and "STANDARDS.md` is not loaded" in readme else 1)
 PY
 }
-test_repo_settings_exclude; rc=$?
-check "repo settings exclude nested CLAUDE.md" 0 "$rc"
+test_repo_settings_no_exclude; rc=$?
+check "repo settings no longer exclude the nested STANDARDS.md" 0 "$rc"
+
+# ── standards rename (T5, AC15): every path reference names STANDARDS.md and the wiring still resolves ──
+test_standards_renamed_refs_resolve() {  # no shipped file names the old path, the file exists, estimate-run's always-on guide is STANDARDS.md, and validate-wiring passes
+    local hits
+    hits=$(grep -rIlE 'coding-pipeline/CLAUDE[.]md|devkit/CLAUDE[.]md' "$ROOT/plugins" "$ROOT/.claude/settings.json" "$ROOT/README.md" "$ROOT/AGENTS.md" "$ROOT/CLAUDE.md" | grep -v '/generate-codex-agents[.]sh$')
+    [ -z "$hits" ] || { echo "old standards path still referenced: $hits"; return 1; }
+    [ -f "$ROOT/plugins/coding-pipeline/STANDARDS.md" ] || return 1
+    grep -qF 'ALWAYS_ON = {"STANDARDS.md (every session)": [("coding-pipeline", "STANDARDS.md")]}' "$ROOT/plugins/coding-pipeline/scripts/estimate-run.py" || return 1
+    (cd "$ROOT" && python3 .github/scripts/validate-wiring.py >/dev/null 2>&1)
+}
+test_standards_renamed_refs_resolve; rc=$?
+check "standards_renamed_refs_resolve" 0 "$rc"
 
 # ── verify parts (T1a, AC3): the moved suite resolves ROOT to the real repo root ──
 # A verbatim move keeps every check; the one path that changed depth is ROOT in
@@ -1273,7 +1278,7 @@ out=$(python3 "$wa/.github/scripts/validate-wiring.py" </dev/null 2>&1); rc=$?
 check "validate-wiring: a pipeline skill that does not state its dispatches fails" 1 "$rc" "$out" "plugins/coding-pipeline/skills/code/SKILL.md"
 
 test_repo_config_rule() {  # CLAUDE.md and the map procedure both name the repo's AI config; the floor sentence stays in CLAUDE.md
-    local cm="$ROOT/plugins/coding-pipeline/CLAUDE.md" mp="$ROOT/plugins/coding-pipeline/skills/map/references/map-procedure.md" f
+    local cm="$ROOT/plugins/coding-pipeline/STANDARDS.md" mp="$ROOT/plugins/coding-pipeline/skills/map/references/map-procedure.md" f
     for f in "$cm" "$mp"; do
         grep -qF -- 'AGENTS.md' "$f" && grep -qF -- '.claude/rules/' "$f" || return 1
     done
@@ -1283,10 +1288,10 @@ test_repo_config_rule; rc=$?
 check "wiring: CLAUDE.md and map procedure carry the repo-config rule" 0 "$rc"
 
 out=$(python3 "$ROOT/.github/scripts/validate-wiring.py" </dev/null 2>&1); rc=$?
-grep -qF -- 'Never read' "$ROOT/plugins/coding-pipeline/CLAUDE.md" || rc=1
+grep -qF -- 'Never read' "$ROOT/plugins/coding-pipeline/STANDARDS.md" || rc=1
 check "wiring: CLAUDE.md keeps every pinned rule after slimming" 0 "$rc" "$out" "wiring OK"
 wa="$W/wiring-claude-pin-lost"; wiring_copy "$wa"
-sed 's/\*\*Never spawn 4+ writers\*\*/Never spawn many writers/' "$wa/plugins/coding-pipeline/CLAUDE.md" > "$wa/cm.tmp" && mv "$wa/cm.tmp" "$wa/plugins/coding-pipeline/CLAUDE.md"
+sed 's/\*\*Never spawn 4+ writers\*\*/Never spawn many writers/' "$wa/plugins/coding-pipeline/STANDARDS.md" > "$wa/cm.tmp" && mv "$wa/cm.tmp" "$wa/plugins/coding-pipeline/STANDARDS.md"
 out=$(python3 "$wa/.github/scripts/validate-wiring.py" </dev/null 2>&1); rc=$?
 check "wiring: CLAUDE.md keeps every pinned rule after slimming: a removed pin fails" 1 "$rc" "$out" "Never spawn 4+ writers"
 
@@ -1307,7 +1312,7 @@ sys.exit(0 if ok else 1)'
 python3 "$ROOT/plugins/coding-pipeline/scripts/estimate-run.py" --guides --check >/dev/null 2>&1 || rc=1
 check "guides: CLAUDE.md is at least 10% smaller and no row grew" 0 "$rc"
 gr2="$W/guides-grown"; mkdir -p "$gr2"; cp -R "$ROOT/plugins" "$gr2/plugins"
-python3 -c "import sys; open(sys.argv[1],'a').write('x' * 4000)" "$gr2/plugins/coding-pipeline/CLAUDE.md"
+python3 -c "import sys; open(sys.argv[1],'a').write('x' * 4000)" "$gr2/plugins/coding-pipeline/STANDARDS.md"
 python3 "$ROOT/plugins/coding-pipeline/scripts/estimate-run.py" --guides --check --root "$gr2/plugins/coding-pipeline" >/dev/null 2>&1; rc=$?
 check "guides: CLAUDE.md is at least 10% smaller and no row grew: growing it past the budget fails" 1 "$rc"
 

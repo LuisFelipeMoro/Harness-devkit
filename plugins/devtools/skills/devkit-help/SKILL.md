@@ -11,7 +11,7 @@ disable-model-invocation: true
 ## Steps
 
 1. **Pick the mode.** No argument → step 2. `flows` → step 3 only. Anything else → step 4.
-2. **Skills.** Print each row of the table below (`/skill` — its Need cell) under its Group, groups in the table's order, a group printed only when it has a row. Then step 3, then one line: what is enforced (spec-first tests proven by falsification, CD1–CD9, quality gates, security defaults, the 80% context ceiling) lives in the installed standards, `~/.claude/devkit/CLAUDE.md` (`plugins/coding-pipeline/CLAUDE.md` in the repo).
+2. **Skills.** Print each row of the table below (`/skill` — its Need cell) under its Group, groups in the table's order, a group printed only when it has a row. Then step 3, then one line: what is enforced (spec-first tests proven by falsification, CD1–CD9, quality gates, security defaults, the 80% context ceiling) lives in the installed standards, `~/.claude/devkit/STANDARDS.md` (`plugins/coding-pipeline/STANDARDS.md` in the repo).
 
    | Need | Skill | Group |
    |------|-------|-------|
