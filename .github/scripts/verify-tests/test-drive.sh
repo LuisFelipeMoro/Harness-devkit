@@ -671,3 +671,25 @@ PY
 ); rc=$?
 check "bench: caps follow headless defaults" 0 "$rc" "$out" "caps_ok=True"
 
+# ── drive: --harness routes the stages through that CLI (T10, AC13) ──
+# A fake codex on PATH is the only harness that runs; the claude spy must log no call.
+ds_new harness feat/x
+hx_bin="$W/drive-codex-bin"
+mkdir -p "$hx_bin"
+printf '#!/usr/bin/env bash\ntouch "$DRIVE_CODEX_MARK"\ncat "$DRIVE_CODEX_FIX"\n' > "$hx_bin/codex"
+chmod +x "$hx_bin/codex"
+printf '%s\n' '{"type":"thread.started","thread_id":"t1"}' \
+    '{"type":"item.completed","item":{"type":"agent_message","text":"Implemented alpha."}}' \
+    '{"type":"turn.completed"}' > "$W/codex-fixture.jsonl"
+rm -rf "$DS_SPY"; mkdir -p "$DS_SPY"; : > "$DS_GLOG"; rm -f "$W/codex-called"
+DS_OUT=$(cd "$DS_R" && PYTHONDONTWRITEBYTECODE=1 DRIVE_FIX="$DS_FIX" DRIVE_SPY="$DS_SPY" \
+    DRIVE_GIT_LOG="$DS_GLOG" DRIVE_REAL_GIT="$DS_REAL_GIT" DRIVE_GIT_FAIL_COMMIT="" \
+    DRIVE_CODEX_MARK="$W/codex-called" DRIVE_CODEX_FIX="$W/codex-fixture.jsonl" \
+    PATH="$hx_bin:$DS_BIN:$PATH" python3 "$DR_PY" --plan docs/plans/alpha/plan.md --harness codex 2>&1); DS_RC=$?
+[ -e "$W/codex-called" ] && [ "$(ds_calls)" = 0 ]; rc=$?
+check "drive_harness_flag_selects_runner" 0 "$rc" "$DS_OUT"
+
+r="$W/dr-harness"; dr_repo "$r" feat/x; dr_plan "$r" alpha approved
+dr_go "$r" --plan docs/plans/alpha/plan.md --harness nope
+check "drive_unknown_harness_exits_2" 2 "$DR_RC" "$DR_OUT" "is not one of claude, opencode, codex, deepseek"
+

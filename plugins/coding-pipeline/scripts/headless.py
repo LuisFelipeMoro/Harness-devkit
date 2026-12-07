@@ -15,7 +15,7 @@ classify() — first match wins (AC7):
   1. a result line opens with "hit your ... limit"      -> limit, whatever the exit code
   2. subtype == "error_max_budget_usd"                  -> budget
   3. a NEEDS_USER: line in the result                   -> needs_user
-  4. exit != 0, timeout, or claude not found            -> error
+  4. exit != 0, timeout, or the binary not found        -> error
   5. otherwise                                          -> ok
 
 Sentinels are read only from the stage's final result text, and only the last occurrence of a
@@ -38,7 +38,7 @@ import time
 from dataclasses import asdict, dataclass, fields
 from datetime import datetime, timezone
 from functools import partial
-from typing import Any, Callable
+from typing import Any, Callable, Protocol
 
 SCHEMA = 3
 # 1 predates StageResult.reason (read with reason ""); 1 and 2 predate StageResult.head (read with head "")
@@ -190,13 +190,15 @@ def _stage_env(tmp_dir: str) -> dict[str, str]:
 
 
 def _subprocess_runner(
-    argv: list[str], cwd: str, *, timeout_s: int, env: dict[str, str]
+    argv: list[str], cwd: str, *, timeout_s: int, env: dict[str, str], stdin_text: str | None = None
 ) -> tuple[int, str, str]:
     proc = subprocess.run(
         argv,
         cwd=cwd,
         env=env,
-        stdin=subprocess.DEVNULL,  # a stage never reads the terminal
+        # a stage never reads the terminal: stdin is the prompt when a CLI takes it there, else empty
+        stdin=subprocess.DEVNULL if stdin_text is None else subprocess.PIPE,
+        input=stdin_text,
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -205,6 +207,193 @@ def _subprocess_runner(
         check=False,
     )
     return proc.returncode, proc.stdout, proc.stderr
+
+
+class HarnessCLI(Protocol):
+    """One headless CLI: how to start a stage and how to read its output as the Claude-shaped payload."""
+
+    key: str  # registry key, the --harness value
+    binary: str  # executable probed on PATH
+
+    def build_argv(
+        self, prompt: str, model: str, budget_usd: float, tmp_dir: str, allowed_tools: str,
+        resume: str | None, extra_args: list[str] | None,
+    ) -> list[str]: ...
+
+    def stdin_text(self, prompt: str) -> str | None:
+        """The text fed on stdin, or None when the prompt travels in argv and stdin stays empty."""
+        ...
+
+    def to_payload(self, stdout: str) -> dict[str, Any] | None:
+        """The Claude-shaped payload {result, total_cost_usd, num_turns, session_id, subtype}, or None."""
+        ...
+
+
+class ClaudeCLI:
+    """`claude -p`: the payload is the JSON object on the last stdout line, unchanged."""
+
+    key = "claude"
+    binary = "claude"
+
+    def build_argv(
+        self, prompt: str, model: str, budget_usd: float, tmp_dir: str, allowed_tools: str,
+        resume: str | None, extra_args: list[str] | None,
+    ) -> list[str]:
+        return build_argv(prompt, model, budget_usd, tmp_dir, allowed_tools, resume, extra_args)
+
+    def stdin_text(self, prompt: str) -> str | None:
+        return None
+
+    def to_payload(self, stdout: str) -> dict[str, Any] | None:
+        return _parse_payload(stdout)
+
+
+def _events(stdout: str) -> list[dict[str, Any]] | None:
+    """Every non-blank stdout line as a JSON object, or None when any line is not one (fail closed)."""
+    events: list[dict[str, Any]] = []
+    for line in stdout.splitlines():
+        if not line.strip():
+            continue
+        try:
+            event = json.loads(line)
+        except json.JSONDecodeError:
+            return None
+        if not isinstance(event, dict):
+            return None
+        events.append(event)
+    return events or None
+
+
+def _normalised(result: str, session_id: str, turns: int) -> dict[str, Any]:
+    """The Claude-shaped payload for a CLI that reports no cost and no budget stop: cost 0, subtype success."""
+    return {
+        "result": result,
+        "total_cost_usd": 0,
+        "num_turns": turns,
+        "session_id": session_id,
+        "subtype": "success",
+    }
+
+
+class OpenCodeCLI:
+    """`opencode run --format json`: NDJSON; result is the last text event, session the first sessionID."""
+
+    key = "opencode"
+    binary = "opencode"
+
+    def build_argv(
+        self, prompt: str, model: str, budget_usd: float, tmp_dir: str, allowed_tools: str,
+        resume: str | None, extra_args: list[str] | None,
+    ) -> list[str]:
+        # --auto stands in for allowed_tools; budget_usd is not enforced by this CLI
+        argv = ["opencode", "run", "--format", "json"]
+        if resume is not None:
+            argv += ["--session", resume]
+        argv += ["-m", model, "--auto"]
+        return argv + [prompt]
+
+    def stdin_text(self, prompt: str) -> str | None:
+        return None
+
+    def to_payload(self, stdout: str) -> dict[str, Any] | None:
+        events = _events(stdout)
+        if events is None:
+            return None
+        session = next((e["sessionID"] for e in events if isinstance(e.get("sessionID"), str)), "")
+        text_events = [e for e in events if "text" in str(e.get("type", ""))]
+        if not text_events:
+            return None
+        last = text_events[-1]
+        text = last.get("text")
+        if not isinstance(text, str):
+            part = last.get("part")
+            text = part.get("text") if isinstance(part, dict) else None
+        if not isinstance(text, str):
+            return None
+        return _normalised(text, session, 0)
+
+
+class CodexCLI:
+    """`codex exec --json`: result is the last agent_message item, session the thread_id, turns the turn.completed count."""
+
+    key = "codex"
+    binary = "codex"
+
+    def build_argv(
+        self, prompt: str, model: str, budget_usd: float, tmp_dir: str, allowed_tools: str,
+        resume: str | None, extra_args: list[str] | None,
+    ) -> list[str]:
+        # the workspace-write sandbox stands in for allowed_tools; budget_usd is not enforced by this CLI
+        if resume is not None:
+            return ["codex", "exec", "resume", resume, "--json", "-m", model, prompt]
+        return ["codex", "exec", "--json", "--sandbox", "workspace-write", "-m", model, prompt]
+
+    def stdin_text(self, prompt: str) -> str | None:
+        return None
+
+    def to_payload(self, stdout: str) -> dict[str, Any] | None:
+        events = _events(stdout)
+        if events is None:
+            return None
+        session, turns, result = "", 0, None
+        for event in events:
+            kind = event.get("type")
+            if kind == "thread.started" and not session:
+                session = str(event.get("thread_id") or "")
+            elif kind == "turn.completed":
+                turns += 1
+            elif kind == "item.completed":
+                item = event.get("item")
+                if isinstance(item, dict) and item.get("type") == "agent_message" and isinstance(item.get("text"), str):
+                    result = item["text"]
+        if result is None:
+            return None
+        return _normalised(result, session, turns)
+
+
+class DeepSeekCLI:
+    """`dsh --profile headless --json`: the prompt is read from stdin; final.text is the result."""
+
+    key = "deepseek"
+    binary = "dsh"
+
+    def build_argv(
+        self, prompt: str, model: str, budget_usd: float, tmp_dir: str, allowed_tools: str,
+        resume: str | None, extra_args: list[str] | None,
+    ) -> list[str]:
+        # model and budget_usd are not passed: dsh takes no model flag and enforces no budget here
+        argv = ["dsh", "--profile", "headless", "--json"]
+        if resume is not None:
+            argv += ["--session-id", resume]
+        return argv + ["--permission-mode", "workspace-write", "-"]
+
+    def stdin_text(self, prompt: str) -> str | None:
+        return prompt
+
+    def to_payload(self, stdout: str) -> dict[str, Any] | None:
+        events = _events(stdout)
+        if events is None:
+            return None
+        session, turns, final = "", 0, None
+        for event in events:
+            kind = event.get("type")
+            if kind == "session" and not session:
+                session = str(event.get("sessionId") or "")
+            elif kind == "status" and event.get("phase") == "turn_end":
+                turns += 1
+            elif kind == "final" and isinstance(event.get("text"), str):
+                final = event["text"]
+        if final is None:
+            return None
+        return _normalised(final, session, turns)
+
+
+CLIS: dict[str, HarnessCLI] = {
+    "claude": ClaudeCLI(),
+    "opencode": OpenCodeCLI(),
+    "codex": CodexCLI(),
+    "deepseek": DeepSeekCLI(),
+}
 
 
 def run_stage(
@@ -220,16 +409,20 @@ def run_stage(
     runner: Runner | None = None,
     on_stdout: Callable[[str], None] | None = None,
     extra_args: list[str] | None = None,
+    cli: HarnessCLI = CLIS["claude"],
 ) -> StageResult:
     """Run one stage and return its typed record. Timeout and a missing binary are `error`.
 
     `on_stdout` receives the raw stdout once, when the runner returned; a stage that never
     returned (timeout, missing binary) reports nothing. `extra_args` reach build_argv unchanged.
+    `cli` picks the harness; its output is normalised to the Claude-shaped payload before classify.
     """
-    argv = build_argv(prompt, model, budget_usd, tmp_dir, allowed_tools, None, extra_args)
+    argv = cli.build_argv(prompt, model, budget_usd, tmp_dir, allowed_tools, None, extra_args)
     if runner is None:
         env = _stage_env(tmp_dir)  # per-stage scratch stays inside tmp_dir
-        runner = partial(_subprocess_runner, timeout_s=timeout_s, env=env)
+        runner = partial(
+            _subprocess_runner, timeout_s=timeout_s, env=env, stdin_text=cli.stdin_text(prompt)
+        )
     started = time.monotonic()
     try:
         exit_code, stdout, _stderr = runner(argv, cwd)
@@ -238,11 +431,11 @@ def run_stage(
     except subprocess.TimeoutExpired:
         return _unrun(stage, model, f"timeout after {timeout_s}s", started)
     except FileNotFoundError:
-        return _unrun(stage, model, "claude not found", started)
+        return _unrun(stage, model, f"{cli.binary} not found", started)
     except OSError as exc:
-        return _unrun(stage, model, f"claude could not start: {type(exc).__name__}", started)
+        return _unrun(stage, model, f"{cli.binary} could not start: {type(exc).__name__}", started)
 
-    payload = _parse_payload(stdout)
+    payload = cli.to_payload(stdout)
     body: dict[str, Any] = payload if payload is not None else {"result": stdout}
     status = classify(exit_code, body)
     if payload is None and status == "ok":
@@ -386,9 +579,9 @@ def _parse_payload(stdout: str) -> dict[str, Any] | None:
     return payload if isinstance(payload, dict) else None
 
 
-def result_text(stdout: str) -> str:
+def result_text(stdout: str, cli: HarnessCLI = CLIS["claude"]) -> str:
     """The stage's result text exactly as run_stage reads it: the payload's result, else the raw stdout."""
-    payload = _parse_payload(stdout)
+    payload = cli.to_payload(stdout)
     body: dict[str, Any] = payload if payload is not None else {"result": stdout}
     return _result_text(body)
 

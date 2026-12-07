@@ -48,6 +48,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 
 from headless import (
+    CLIS,
     DEFAULT_BUDGET_USD,  # the per-stage cap: headless owns it, bench reads the same value
     DEFAULT_TIMEOUT_S,
     Runner,
@@ -66,13 +67,15 @@ MODES = ("inline", "single", "sequential", "parallel")
 MODEL_STAGES = ("code", "validate", "review", "security")  # each one a fresh claude session
 STAGES = MODEL_STAGES + ("pr",)  # pr runs no model: it pushes and opens the draft PR (ADR-4)
 MAINLINES = ("main", "master")
-FLAGS = ("--plan", "--model", "--mode", "--budget-usd", "--resume-from", "--confirm-push")
+FLAGS = ("--plan", "--model", "--mode", "--budget-usd", "--resume-from", "--confirm-push", "--harness")
 BOOL_FLAGS = ("--confirm-push",)  # takes no value
 DEFAULT_MODEL = "sonnet"
 DEFAULT_MODE = "sequential"
+DEFAULT_HARNESS = "claude"  # the --harness key; a key of headless.CLIS
 USAGE = (
     "usage: drive.py --plan <docs/plans/{slug}/plan.md> [--model sonnet] [--mode sequential] "
-    "[--budget-usd 8] [--resume-from code|validate|review|security|pr] [--confirm-push]"
+    "[--budget-usd 8] [--resume-from code|validate|review|security|pr] [--confirm-push] "
+    "[--harness claude|opencode|codex|deepseek]"
 )
 PR_TITLE_MAX = 72  # SEC-2: the PR title, from the plan heading, is capped at this many characters
 PR_BODY = "pr-body.md"  # the ship receipt, written into the plan directory before gh pr create
@@ -132,6 +135,7 @@ class Options:
     budget_usd: float
     resume_from: str | None
     confirm_push: bool  # --confirm-push: the human's go-ahead for the pr stage (ADR-4)
+    harness: str  # --harness: a key of headless.CLIS; the stages run through that CLI
 
 
 @dataclass(frozen=True)
@@ -167,6 +171,9 @@ def parse_args(argv: list[str]) -> Options:
     if mode not in MODES:
         raise UsageError(f"--mode must be one of {', '.join(MODES)}")
     budget = _budget(values.get("--budget-usd"))
+    harness = values.get("--harness", DEFAULT_HARNESS)
+    if harness not in CLIS:  # a typo must not fall back to claude and spend a budget on it
+        raise UsageError(f"--harness {harness!r} is not one of {', '.join(CLIS)}")
     resume = values.get("--resume-from")
     if resume is not None and resume not in STAGES:
         raise UsageError(f"--resume-from must be one of {', '.join(STAGES)}")
@@ -182,6 +189,7 @@ def parse_args(argv: list[str]) -> Options:
         budget_usd=budget,
         resume_from=resume,
         confirm_push=confirm,
+        harness=harness,
     )
 
 
@@ -555,6 +563,9 @@ def run_stages(
     run-state.json is written after every stage. A full run ends at awaiting_push: nothing is pushed.
     `--confirm-push` (a pr resume only) runs the pr stage, which pushes and opens the draft PR.
     """
+    cli = CLIS[opts.harness]
+    if cli.key != "claude":  # only the Claude CLI takes --max-budget-usd; say so instead of implying a cap
+        print(f"drive: budget not enforced on {cli.key}", file=sys.stderr)
     start = STAGES.index(opts.resume_from) if opts.resume_from else 0
     # A pr resume keeps every record, so the earlier pr outcome stays in the history; other resumes drop the stages they rerun.
     keep = STAGES if opts.resume_from == "pr" else STAGES[:start]
@@ -592,10 +603,11 @@ def run_stages(
                 timeout_s=DEFAULT_TIMEOUT_S,
                 runner=runner,  # None: run_stage's default runner, the one prod path
                 on_stdout=seen.append,
+                cli=cli,
             )
             state.stages.append(result)
             write_state(state_path, state)
-            reason = _advance(stage, result, result_text(seen[0] if seen else ""), ctx, git, pre_head)
+            reason = _advance(stage, result, result_text(seen[0] if seen else "", cli), ctx, git, pre_head)
             # HEAD once the stage finished: the code stage's commit is included, and the security
             # stage's head is the one an --resume-from pr would have to match (AC11, AC12).
             head = _head(ctx.root, git)

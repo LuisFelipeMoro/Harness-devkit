@@ -400,7 +400,7 @@ try:
     os.chmod(go, 0o755)
     seen = []
 
-    def capture(argv, cwd, *, timeout_s, env):
+    def capture(argv, cwd, *, timeout_s, env, stdin_text=None):
         seen.append(env["PATH"])
         return 0, "{}", ""
 
@@ -443,4 +443,87 @@ argv = headless.build_argv("p", "m", 1.5, "/t", "Read", None, extra_args=extra)
 sys.exit(0 if argv[-2:] == extra and argv[:2] == ["claude", "-p"] else 1)
 PY
 check "headless: build_argv appends extra_args last" 0 "$?"
+
+# ── headless: HarnessCLI registry (T10, AC13) ──
+# Each non-Claude CLI normalises its stdout to the Claude-shaped payload; the fixtures follow the
+# event rules in the plan's headless runners section. No real opencode/codex/dsh is run here.
+out=$(hl_py <<'PY'
+from headless import CLIS
+want = ["claude", "-p", "p", "--output-format", "json", "--model", "m",
+        "--max-budget-usd", "1.50", "--permission-mode", "acceptEdits",
+        "--add-dir", "/t", "--allowedTools", "Read"]
+argv = CLIS["claude"].build_argv("p", "m", 1.5, "/t", "Read", None, None)
+print("same" if argv == want else f"differs={argv}")
+PY
+); rc=$?
+check "runner_claude_argv_unchanged" 0 "$rc" "$out" "same"
+
+out=$(hl_py <<'PY'
+import json
+from headless import CLIS
+lines = [
+    {"type": "step_start", "sessionID": "ses_1"},
+    {"type": "text", "sessionID": "ses_1", "part": {"text": "first"}},
+    {"type": "tool_use", "sessionID": "ses_2"},
+    {"type": "text", "sessionID": "ses_1", "part": {"text": "final answer"}},
+]
+p = CLIS["opencode"].to_payload("\n".join(json.dumps(l) for l in lines) + "\n")
+print(f"result={p['result']} session={p['session_id']}")
+PY
+); rc=$?
+check "runner_opencode_parses_json" 0 "$rc" "$out" "result=final answer session=ses_1"
+
+out=$(hl_py <<'PY'
+import json
+from headless import CLIS
+lines = [
+    {"type": "thread.started", "thread_id": "thr_1"},
+    {"type": "item.completed", "item": {"type": "agent_message", "text": "first message"}},
+    {"type": "item.completed", "item": {"type": "agent_message", "text": "second message"}},
+    {"type": "turn.completed"},
+]
+p = CLIS["codex"].to_payload("\n".join(json.dumps(l) for l in lines) + "\n")
+print(f"result={p['result']} session={p['session_id']} turns={p['num_turns']}")
+PY
+); rc=$?
+check "runner_codex_parses_json" 0 "$rc" "$out" "result=second message session=thr_1 turns=1"
+
+out=$(hl_py <<'PY'
+import json
+from headless import CLIS
+lines = [
+    {"type": "session", "sessionId": "sess-9"},
+    {"type": "status", "phase": "turn_end"},
+    {"type": "final", "text": "done here"},
+]
+p = CLIS["deepseek"].to_payload("\n".join(json.dumps(l) for l in lines) + "\n")
+print(f"result={p['result']} session={p['session_id']} turns={p['num_turns']}")
+PY
+); rc=$?
+check "runner_deepseek_parses_json" 0 "$rc" "$out" "result=done here session=sess-9 turns=1"
+
+out=$(hl_py <<'PY'
+import os, tempfile
+from headless import CLIS, run_stage
+os.environ["PATH"] = tempfile.mkdtemp()  # an empty PATH: opencode cannot be found
+r = run_stage("code", "P", "sonnet", ".", budget_usd=1.0, tmp_dir=tempfile.mkdtemp(),
+              allowed_tools="Bash", cli=CLIS["opencode"])
+print(f"status={r.status} reason={r.reason}")
+PY
+); rc=$?
+check "runner_missing_binary_error" 0 "$rc" "$out" "status=error reason=opencode not found"
+
+hx_bin="$W/hl-codex-bin"
+mkdir -p "$hx_bin"
+printf '#!/bin/sh\necho "this is not json"\n' > "$hx_bin/codex"
+chmod +x "$hx_bin/codex"
+out=$(PATH="$hx_bin:$PATH" hl_py <<'PY'
+import tempfile
+from headless import CLIS, run_stage
+r = run_stage("code", "P", "sonnet", ".", budget_usd=1.0, tmp_dir=tempfile.mkdtemp(),
+              allowed_tools="Bash", cli=CLIS["codex"])
+print(f"status={r.status} subtype={r.subtype}")
+PY
+); rc=$?
+check "runner_unparseable_output_error" 0 "$rc" "$out" "status=error subtype=unparsable output"
 

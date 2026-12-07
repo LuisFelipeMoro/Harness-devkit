@@ -446,6 +446,7 @@ def probe_isolation(
                 "bench", PROBE_PROMPT, model, workspace,
                 budget_usd=session_usd, tmp_dir=scratch, allowed_tools=LIVE_TOOLS,
                 timeout_s=SESSION_TIMEOUT_S, runner=runner, extra_args=arm_argv(arm, settings),
+                cli=headless.CLIS["claude"],  # bench arms are Claude-only: the flags are claude's
             )
             verdict = _probe_verdict(arm, workspace, log)
         if verdict is not None:
@@ -500,6 +501,7 @@ def _session(
             "bench", task.prompt, model, workspace,
             budget_usd=session_usd, tmp_dir=scratch, allowed_tools=LIVE_TOOLS,
             timeout_s=SESSION_TIMEOUT_S, runner=runner, extra_args=arm_argv(arm, settings),
+            cli=headless.CLIS["claude"],  # bench arms are Claude-only: the flags are claude's
         )
         passed = run_check(task, workspace)
         skip = frozenset({LOADED_LOG} | ({"CLAUDE.md"} if arm.standards is not None else set()))
