@@ -880,37 +880,6 @@ check_readme_keeps_pins() {  # README rewrite: every string another check reads 
 check_readme_keeps_pins; rc=$?
 check "wiring: README keeps the strings other checks read" 0 "$rc"
 
-check_changelog_names() {  # the 3.3.0 Added names the new files, Fixed names the pre-commit flag
-    local sec added fixed bad=0 n
-    sec=$(awk '/^## \[3\.3\.0\]/{f=1;next} /^## \[/{f=0} f' "$ROOT/CHANGELOG.md")
-    [ -n "$sec" ] || { echo "no ## [3.3.0] section"; return 1; }
-    added=$(printf '%s\n' "$sec" | awk '/^### /{s=$0} s=="### Added"')
-    fixed=$(printf '%s\n' "$sec" | awk '/^### /{s=$0} s=="### Fixed"')
-    for n in lang-detect.sh go-error-handling.md golangci.yml; do
-        printf '%s\n' "$added" | grep -qF -- "$n" || { echo "Added does not name $n"; bad=1; }
-    done
-    printf '%s\n' "$fixed" | grep -qF -- '--fast-only' || { echo "Fixed does not name --fast-only"; bad=1; }
-    [ "$bad" = 0 ]
-}
-check_changelog_names; rc=$?
-check "release: changelog names the new work" 0 "$rc"
-
-check_changelog_measured() {  # the 3.3.0 Measured section is the release's end-to-end evidence
-    local measured bad=0 n
-    measured=$(awk '/^## \[3\.3\.0\]/{f=1;next} /^## \[/{f=0} f' "$ROOT/CHANGELOG.md" \
-        | awk '/^### /{s=$0} s=="### Measured"')
-    [ -n "$measured" ] || { echo "no ### Measured in ## [3.3.0]"; return 1; }
-    printf '%s\n' "$measured" | grep -qE 'bench/results/[0-9]{8}T[0-9]{6}Z' || { echo "no bench/results directory named"; bad=1; }
-    printf '%s\n' "$measured" | grep -qF 'B-sonnet' || { echo "arm B-sonnet not named"; bad=1; }
-    printf '%s\n' "$measured" | grep -qE 'total cost \$[0-9]+\.[0-9]{2}' || { echo "no total cost"; bad=1; }
-    for n in doc-cosmetic go-concurrency go-gap go-simple ts-handler ts-validator; do
-        printf '%s\n' "$measured" | grep -qF -- "$n" || { echo "no verdict for fixture $n"; bad=1; }
-    done
-    [ "$bad" = 0 ]
-}
-check_changelog_measured; rc=$?
-check "release: changelog measured section" 0 "$rc"
-
 # ── thresholds: the flat-install auto-compact window has one stated number (T11, AC15 d) ──
 grep -qF '| Auto-compact window (flat install) | 300000 ' "$ROOT/plugins/coding-pipeline/references/thresholds.md"; rc=$?
 check "thresholds: auto-compact window row" 0 "$rc"

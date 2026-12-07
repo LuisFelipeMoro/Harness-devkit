@@ -71,7 +71,7 @@ Install paths come from each harness's `plugins/coding-pipeline/harnesses/<key>/
 
 | Harness | Key | Skills | Agents | Hooks | Bootstrap | Status |
 |---|---|---|---|---|---|---|
-| Claude Code | `claude` | `~/.claude/skills/` | `~/.claude/agents/<name>.md` | `settings`: devkit entries in `~/.claude/settings.json` | `include-line`: `@` line in `~/.claude/CLAUDE.md` | supported (live smoke) |
+| Claude Code | `claude` | `~/.claude/skills/` | `~/.claude/agents/<name>.md` | `settings`: devkit entries in `~/.claude/settings.json` | `include-line`: `@` line in `~/.claude/CLAUDE.md` | supported — Verified on Claude Code (live smoke) |
 | OpenCode | `opencode` | `~/.agents/skills/` | `~/.config/opencode/agents/<name>.md` | `plugin`: `~/.config/opencode/plugins/harness-devkit.js` | `plugin`: the same plugin file carries the standards context | beta — matches prior-art patterns (superpowers, GSD, ECC, openai/codex), not live-tested |
 | Codex CLI | `codex` | `~/.agents/skills/` | `~/.codex/agents/<name>.toml` | `hooks-json`: devkit entries merged into `~/.codex/hooks.json` | `managed-block`: `~/.codex/AGENTS.md` | beta — matches prior-art patterns (superpowers, GSD, ECC, openai/codex), not live-tested |
 | DeepSeek Harness (DSH) | `deepseek` | `~/.agents/skills/` | read from the devkit home `~/.agents/harness-devkit/agents/` | `bridge`: `~/.dsh/harness-devkit/hooks-dsh.json` for `@deepseek-ai/dsh-hooks-claude-code` | `managed-block`: `~/.dsh/AGENTS.md` | beta — matches prior-art patterns (superpowers, GSD, ECC, openai/codex), not live-tested |
