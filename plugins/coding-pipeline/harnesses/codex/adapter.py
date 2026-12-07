@@ -15,23 +15,15 @@ from harness_install import (FileOp, HarnessSpec, InstallOptions, copy_devkit_ho
 _HARNESSES = Path(__file__).resolve().parents[1]
 if str(_HARNESSES) not in sys.path:
     sys.path.insert(0, str(_HARNESSES))
-from agent_frontmatter import AgentSpec, _field, _split, read_agent  # noqa: E402
+from adapter_common import HookDialect, hook_command, hooks_doc, source_text  # noqa: E402
+from agent_frontmatter import PERSONAS, AgentSpec, _field, _split, read_agent  # noqa: E402
 
-PERSONAS = ("bug-investigator", "plan-reviewer", "qa", "reviewer", "rote-adapter", "rote-analytics",
-            "rote-datadog", "rote-github", "stress", "verdict")
 BEGIN = "<!-- harness-devkit:begin -->"
 END = "<!-- harness-devkit:end -->"
-HOOK_SCRIPT = re.compile(r"hooks/([A-Za-z0-9._-]+\.sh)")
 # A persona whose tools: line grants any of these can change files or run commands: workspace-write.
 WRITE_TOOLS = frozenset({"Edit", "Write", "MultiEdit", "NotebookEdit", "Bash"})
 HOOKS_FLAG_HINT = ("hooks stay off until ~/.codex/config.toml has [features] with hooks = true: add those two "
                    "lines yourself (this installer never writes config.toml)")
-
-
-def _text(path: Path) -> str:
-    if not path.is_file():
-        raise ValueError(f"source file missing: {path}")
-    return path.read_text(encoding="utf-8")
 
 
 def _toml_basic(value: str) -> str:
@@ -81,54 +73,19 @@ def _agent_ops(spec: HarnessSpec, core: Path, home: Path) -> list[FileOp]:
     return ops
 
 
-def _hook_command(script: str) -> str:
-    """Static by construction (SEC-1): the tool payload travels on stdin, never in this string."""
-    return f"CLAUDE_PLUGIN_ROOT=\"$HOME\"/.agents/harness-devkit bash \"$HOME\"/.agents/harness-devkit/hooks/{script}"
+# Named for the install checks that call it on each adapter (test-harness-install.sh sl1_).
+_hook_command = hook_command
 
 
 def _hooks_doc(spec: HarnessSpec, core: Path, notes: list[str]) -> dict[str, object]:
-    """hooks/hooks.json rebuilt for Codex: tool names mapped (unmapped names drop out of a matcher, and a
-    matcher left empty drops its group), unsupported events skipped, PreToolUse stderr-wrapped (Codex reads
-    the block reason from stderr), and an unsupported capability reported per hook that uses it."""
-    graph = json.loads(_text(core / "hooks" / "hooks.json")).get("hooks", {})
-    doc: dict[str, object] = {}
-    for event, groups in graph.items():
-        if event in spec.hooks.unsupported:
-            notes.append(f"skipped hooks: {event} (unsupported by {spec.name})")
-            continue
-        out_groups: list[dict[str, object]] = []
-        for group in groups:
-            matcher = group.get("matcher")
-            mapped: str | None = None
-            if matcher is not None:
-                tokens = [spec.tool_names[t] for t in matcher.split("|") if t in spec.tool_names]
-                mapped = "|".join(dict.fromkeys(tokens))
-                if not mapped:
-                    continue
-            hooks: list[dict[str, object]] = []
-            for hook in group.get("hooks", []):
-                found = HOOK_SCRIPT.search(hook.get("command", ""))
-                if found is None:
-                    raise ValueError(f"hooks.json {event}: no hooks/<script>.sh in {hook.get('command')!r}")
-                script = found.group(1)
-                entry: dict[str, object] = {
-                    "type": "command",
-                    "command": _hook_command(script) + (" 1>&2" if event == "PreToolUse" else ""),
-                }
-                if "timeout" in hook:
-                    entry["timeout"] = hook["timeout"]
-                hooks.append(entry)
-                source = _text(core / "hooks" / script)
-                for capability in spec.hooks.unsupported_capabilities:
-                    if capability in source:
-                        notes.append(f"{script[:-3]}: {capability} unsupported (no-op)")
-            out: dict[str, object] = {"hooks": hooks}
-            if mapped is not None:
-                out = {"matcher": mapped, **out}
-            out_groups.append(out)
-        if out_groups:
-            doc[event] = out_groups
-    return {"hooks": doc}
+    """hooks/hooks.json re-emitted for Codex: the shared builder with this adapter's dialect."""
+    return hooks_doc(spec, core, notes, _dialect(spec))
+
+
+def _dialect(spec: HarnessSpec) -> HookDialect:
+    """Codex: a matcher token keeps only the names its tool_names map knows; PreToolUse is stderr-wrapped."""
+    return HookDialect(skip_label="skipped hooks", keep=lambda event: event not in spec.hooks.unsupported,
+                       map_token=spec.tool_names.get, stderr_events=frozenset({"PreToolUse"}))
 
 
 def _hooks_flag_enabled(config: Path) -> bool:
@@ -161,8 +118,8 @@ def _hooks_op(spec: HarnessSpec, core: Path, home: Path) -> FileOp:
 
 
 def _agents_md_op(core: Path, home: Path) -> FileOp:
-    standards = _text(core / "STANDARDS.md").rstrip()
-    tools = _text(core / "harnesses" / "codex" / "tools.md").rstrip()
+    standards = source_text(core / "STANDARDS.md").rstrip()
+    tools = source_text(core / "harnesses" / "codex" / "tools.md").rstrip()
     block = f"{BEGIN}\n{standards}\n\n{tools}\n{END}\n"
     rel = ".codex/AGENTS.md"
     return FileOp(action="write", rel=rel, target=home / rel, data=block.encode("utf-8"),

@@ -21,6 +21,7 @@ import argparse
 import contextlib
 import dataclasses
 import fcntl
+import functools
 import hashlib
 import importlib.util
 import json
@@ -33,6 +34,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
+from types import ModuleType
 from typing import TypeVar, cast
 
 T = TypeVar("T")
@@ -642,13 +644,15 @@ def tools_md_op(src: Path, home: Path, key: str) -> FileOp:
 
 # ── plan / apply / uninstall ─────────────────────────────────────────────────
 
-def _load_adapter(key: str, src: Path) -> Callable[..., list[FileOp]]:
-    """Load harnesses/<key>/adapter.py and return its adapter_<key>(spec, src, home, opts) function.
-    Adapters import this module by name, so the running copy is registered under that name."""
+def _adapter_path(key: str, src: Path) -> Path:
+    return src / "plugins" / "coding-pipeline" / "harnesses" / key / "adapter.py"
+
+
+@functools.lru_cache(maxsize=None)
+def _adapter_module(key: str, path: Path) -> ModuleType:
+    """harnesses/<key>/adapter.py, executed once per path. Adapters import this module by name, so the running
+    copy is registered under that name."""
     ident = key.replace("-", "_")
-    path = src / "plugins" / "coding-pipeline" / "harnesses" / key / "adapter.py"
-    if not path.is_file():
-        raise ValueError(f"{key}: adapter missing at {path}")
     scripts_dir = str(Path(__file__).resolve().parent)
     if scripts_dir not in sys.path:
         sys.path.insert(0, scripts_dir)
@@ -658,7 +662,16 @@ def _load_adapter(key: str, src: Path) -> Callable[..., list[FileOp]]:
         raise ValueError(f"{key}: cannot load adapter {path}")
     module = importlib.util.module_from_spec(module_spec)
     module_spec.loader.exec_module(module)
-    adapter = getattr(module, f"adapter_{ident}", None)
+    return module
+
+
+def _load_adapter(key: str, src: Path) -> Callable[..., list[FileOp]]:
+    """Load harnesses/<key>/adapter.py and return its adapter_<key>(spec, src, home, opts) function."""
+    ident = key.replace("-", "_")
+    path = _adapter_path(key, src)
+    if not path.is_file():
+        raise ValueError(f"{key}: adapter missing at {path}")
+    adapter = getattr(_adapter_module(key, path), f"adapter_{ident}", None)
     if not callable(adapter):
         raise ValueError(f"{path}: no adapter_{ident} function")
     return cast(Callable[..., list[FileOp]], adapter)
@@ -859,20 +872,11 @@ def apply(ops: list[FileOp], home: Path, opts: InstallOptions, report: ApplyRepo
 
 def _uninstall_hook(key: str, src: Path) -> Callable[..., list[str]] | None:
     """The optional uninstall_<key>(spec, home, opts) hook in harnesses/<key>/adapter.py, or None."""
-    path = src / "plugins" / "coding-pipeline" / "harnesses" / key / "adapter.py"
+    path = _adapter_path(key, src)
     if not path.is_file():
         return None
     ident = key.replace("-", "_")
-    scripts_dir = str(Path(__file__).resolve().parent)
-    if scripts_dir not in sys.path:
-        sys.path.insert(0, scripts_dir)
-    sys.modules.setdefault("harness_install", sys.modules[__name__])
-    module_spec = importlib.util.spec_from_file_location(f"harness_adapter_{ident}", path)
-    if module_spec is None or module_spec.loader is None:
-        raise ValueError(f"{key}: cannot load adapter {path}")
-    module = importlib.util.module_from_spec(module_spec)
-    module_spec.loader.exec_module(module)
-    hook = getattr(module, f"uninstall_{ident}", None)
+    hook = getattr(_adapter_module(key, path), f"uninstall_{ident}", None)
     if hook is None:
         return None
     if not callable(hook):

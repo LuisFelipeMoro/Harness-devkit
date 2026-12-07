@@ -7,12 +7,16 @@
 from __future__ import annotations
 
 import json
-import re
 import sys
 from pathlib import Path
 
 from harness_install import (PROFILE_RE, FileOp, HarnessSpec, InstallOptions, copy_devkit_home, copy_skills,
                              tools_md_op)
+
+_HARNESSES = Path(__file__).resolve().parents[1]
+if str(_HARNESSES) not in sys.path:
+    sys.path.insert(0, str(_HARNESSES))
+from adapter_common import HookDialect, hook_command, hooks_doc, source_text  # noqa: E402
 
 BRIDGE_PACKAGE = "@deepseek-ai/dsh-hooks-claude-code"
 BRIDGE_CONFIG = ".dsh/harness-devkit/hooks-dsh.json"
@@ -24,64 +28,25 @@ BEGIN = "<!-- harness-devkit:begin -->"
 END = "<!-- harness-devkit:end -->"
 YAML_BEGIN = "# harness-devkit:begin"
 YAML_END = "# harness-devkit:end"
-HOOK_SCRIPT = re.compile(r"hooks/([A-Za-z0-9._-]+\.sh)")
 # The events the DSH bridge mounts. Anything else is skipped and reported, never emitted.
 DSH_EVENTS = frozenset({"SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop", "SubagentStart",
                         "SubagentStop"})
 
 
-def _text(path: Path) -> str:
-    if not path.is_file():
-        raise ValueError(f"source file missing: {path}")
-    return path.read_text(encoding="utf-8")
-
-
-def _hook_command(script: str) -> str:
-    """Static by construction (SEC-1): the tool payload travels on stdin, never in this string."""
-    return f"CLAUDE_PLUGIN_ROOT=\"$HOME\"/.agents/harness-devkit bash \"$HOME\"/.agents/harness-devkit/hooks/{script}"
+# Named for the install checks that call it on each adapter (test-harness-install.sh sl1_).
+_hook_command = hook_command
 
 
 def _hooks_doc(spec: HarnessSpec, core: Path, notes: list[str]) -> dict[str, object]:
-    """hooks/hooks.json rebuilt for the DSH bridge: tool names lower-cased. A token with a tool_names entry maps
-    through it; any other token (mcp__…, Skill, a regex) passes through lower-cased, so no matcher loses its
-    tools silently. Events outside DSH_EVENTS are skipped and listed, and an unsupported capability is reported
-    per hook that uses it."""
-    graph = json.loads(_text(core / "hooks" / "hooks.json")).get("hooks", {})
-    doc: dict[str, object] = {}
-    for event, groups in graph.items():
-        if event not in DSH_EVENTS:
-            notes.append(f"skipped: {event} (unsupported by {spec.name})")
-            continue
-        out_groups: list[dict[str, object]] = []
-        for group in groups:
-            matcher = group.get("matcher")
-            mapped: str | None = None
-            if matcher is not None:
-                tokens = [spec.tool_names.get(t, t.lower()) for t in matcher.split("|")]
-                mapped = "|".join(dict.fromkeys(t for t in tokens if t))
-                if not mapped:
-                    continue
-            hooks: list[dict[str, object]] = []
-            for hook in group.get("hooks", []):
-                found = HOOK_SCRIPT.search(hook.get("command", ""))
-                if found is None:
-                    raise ValueError(f"hooks.json {event}: no hooks/<script>.sh in {hook.get('command')!r}")
-                script = found.group(1)
-                entry: dict[str, object] = {"type": "command", "command": _hook_command(script)}
-                if "timeout" in hook:
-                    entry["timeout"] = hook["timeout"]
-                hooks.append(entry)
-                source = _text(core / "hooks" / script)
-                for capability in spec.hooks.unsupported_capabilities:
-                    if capability in source:
-                        notes.append(f"{script[:-3]}: {capability} unsupported (no-op)")
-            out: dict[str, object] = {"hooks": hooks}
-            if mapped is not None:
-                out = {"matcher": mapped, **out}
-            out_groups.append(out)
-        if out_groups:
-            doc[event] = out_groups
-    return {"hooks": doc}
+    """hooks/hooks.json re-emitted for DSH: the shared builder with this adapter's dialect."""
+    return hooks_doc(spec, core, notes, _dialect(spec))
+
+
+def _dialect(spec: HarnessSpec) -> HookDialect:
+    """DSH: a token with a tool_names entry maps through it; any other token (mcp__…, Skill, a regex) passes
+    through lower-cased, so no matcher loses its tools silently."""
+    return HookDialect(skip_label="skipped", keep=DSH_EVENTS.__contains__,
+                       map_token=lambda token: spec.tool_names.get(token, token.lower()))
 
 
 def _bridge_op(spec: HarnessSpec, core: Path, home: Path, notes: list[str]) -> FileOp:
@@ -110,8 +75,8 @@ def _profile_op(home: Path, profile: str) -> FileOp:
 
 
 def _agents_md_op(core: Path, home: Path, key: str) -> FileOp:
-    standards = _text(core / "STANDARDS.md").rstrip()
-    tools = _text(core / "harnesses" / key / "tools.md").rstrip()
+    standards = source_text(core / "STANDARDS.md").rstrip()
+    tools = source_text(core / "harnesses" / key / "tools.md").rstrip()
     block = f"{BEGIN}\n{standards}\n\n{tools}\n{END}\n"
     return FileOp(action="write", rel=AGENTS_FILE, target=home / AGENTS_FILE, data=block.encode("utf-8"),
                   ownership="partial", begin=BEGIN, end=END)

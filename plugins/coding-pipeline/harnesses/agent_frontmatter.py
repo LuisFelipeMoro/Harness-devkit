@@ -7,6 +7,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
+# The pipeline personas every adapter generates an agent file for (the coder overlays are generated separately).
+PERSONAS = ("bug-investigator", "plan-reviewer", "qa", "reviewer", "rote-adapter", "rote-analytics",
+            "rote-datadog", "rote-github", "stress", "verdict")
+
 
 @dataclass(frozen=True)
 class AgentSpec:

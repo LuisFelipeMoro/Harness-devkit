@@ -5,7 +5,6 @@
 from __future__ import annotations
 
 import json
-import re
 import sys
 from pathlib import Path
 
@@ -15,10 +14,9 @@ from harness_install import (DEVKIT_HOME, FileOp, HarnessSpec, InstallOptions, c
 _HARNESSES = Path(__file__).resolve().parents[1]
 if str(_HARNESSES) not in sys.path:
     sys.path.insert(0, str(_HARNESSES))
-from agent_frontmatter import AgentSpec, _field, _split, read_agent  # noqa: E402
+from adapter_common import script_of, source_text  # noqa: E402
+from agent_frontmatter import PERSONAS, AgentSpec, _field, _split, read_agent  # noqa: E402
 
-PERSONAS = ("bug-investigator", "plan-reviewer", "qa", "reviewer", "rote-adapter", "rote-analytics",
-            "rote-datadog", "rote-github", "stress", "verdict")
 AGENTS_DIR = ".config/opencode/agents"
 PLUGIN_DIR = ".config/opencode/plugins"
 PLUGIN_FILE = "harness-devkit.js"
@@ -26,13 +24,6 @@ CONFIG_FILE = "devkit.json"
 BRIDGED_EVENTS = ("PreToolUse", "PostToolUse")
 EDIT_TOOLS = frozenset({"Edit", "Write", "MultiEdit"})
 SHELL_TOOL = "Bash"
-HOOK_SCRIPT = re.compile(r"hooks/([A-Za-z0-9._-]+\.sh)")
-
-
-def _text(path: Path) -> str:
-    if not path.is_file():
-        raise ValueError(f"source file missing: {path}")
-    return path.read_text(encoding="utf-8")
 
 
 def _tools(path: Path) -> frozenset[str]:
@@ -86,17 +77,14 @@ def _agent_op(home: Path, name: str, text: str) -> FileOp:
 def _bridge_graph(core: Path, notes: list[str]) -> dict[str, list[dict[str, str]]]:
     """hooks/hooks.json reduced to the events the plugin bridges, in Claude matcher syntax (the plugin maps
     OpenCode tool names to Claude names before matching). Every other event is reported, never dropped silently."""
-    graph = json.loads(_text(core / "hooks" / "hooks.json")).get("hooks", {})
+    graph = json.loads(source_text(core / "hooks" / "hooks.json")).get("hooks", {})
     notes.append("not bridged (plugin bridges tool events only; the bootstrap is the plugin's context hook): "
                  + ", ".join(sorted(e for e in graph if e not in BRIDGED_EVENTS)))
     out: dict[str, list[dict[str, str]]] = {event: [] for event in BRIDGED_EVENTS}
     for event in BRIDGED_EVENTS:
         for group in graph.get(event, []):
             for hook in group.get("hooks", []):
-                found = HOOK_SCRIPT.search(hook.get("command", ""))
-                if found is None:
-                    raise ValueError(f"hooks.json {event}: no hooks/<script>.sh in {hook.get('command')!r}")
-                entry = {"script": found.group(1)}
+                entry = {"script": script_of(event, hook)}
                 if "matcher" in group:
                     entry = {"matcher": group["matcher"], **entry}
                 out[event].append(entry)
