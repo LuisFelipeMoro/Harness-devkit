@@ -27,4 +27,6 @@ devkit home; the rows below map each action id to the Claude Code primitive that
 | `load-skill` | `Skill` tool | Read the skill's `SKILL.md` directly |
 | `fetch-docs` | context7 MCP (`resolve-library-id`, `query-docs`) | The vendor's docs page |
 
+`explorer` is the built-in read-only search agent: `Agent` with `subagent_type: "Explore"`.
+
 Model tiers: `fast` → `haiku`, `standard` → `sonnet`, `deep` → `opus`. These match the `model_tiers` map in `harness.json`.

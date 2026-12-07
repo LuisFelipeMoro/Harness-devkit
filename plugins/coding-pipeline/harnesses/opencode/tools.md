@@ -14,6 +14,8 @@ Hook matchers are written in Claude tool names; the plugin maps OpenCode tool na
 | `load-skill` | Read `~/.agents/skills/<name>/SKILL.md` in the session | — |
 | `fetch-docs` | Context7 MCP when configured, otherwise the vendor's docs page | — |
 
+`explorer` is the built-in read-only `explore` subagent: `task` with `subagent_type: explore`.
+
 Model tiers: `fast` → `haiku`, `standard` → `sonnet`, `deep` → `opus`. The provider model ids come from
 `harness.json` `model_tiers`. Agent `permission` entries are derived from the persona `tools:` line: no Edit,
 Write or MultiEdit denies `edit`; no Bash denies `shell`.

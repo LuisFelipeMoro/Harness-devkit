@@ -13,6 +13,8 @@ Action ids are the neutral verbs of the action vocabulary (references/harness-ac
 | `load-skill` | Read `~/.agents/skills/<name>/SKILL.md` in the session | — |
 | `fetch-docs` | Context7 MCP when configured, otherwise the vendor's docs page | — |
 
+`explorer` has no persona file and no built-in equivalent: run the read-only search inline.
+
 Model tiers: `fast` → `haiku` persona (`model_reasoning_effort = "low"`), `standard` → `sonnet`
 (`medium`), `deep` → `opus` (`high`). The effort comes from `harness.json` `model_tiers`.
 Subagent tool allowlists (`tools:` frontmatter) are informational under Codex, not enforced.

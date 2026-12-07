@@ -20,6 +20,8 @@ written in Claude tool names; the DSH bridge lower-cases the tool names it repor
 | `load-skill` | `skill` | Read `~/.agents/skills/<name>/SKILL.md` directly |
 | `fetch-docs` | Context7 MCP when configured, otherwise the vendor's docs page | — |
 
+`explorer` has no persona file: call `subagent` with a read-only search prompt, or search inline.
+
 Model tiers: DSH names no per-persona model in the installer. `fast`, `standard` and `deep` use the DSH
 profile's own model selection; a tier the profile does not map uses the profile default and says so in the report.
 Subagent tool allowlists (`tools:` frontmatter) are informational under DSH, not enforced.
