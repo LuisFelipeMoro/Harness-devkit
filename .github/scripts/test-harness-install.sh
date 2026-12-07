@@ -581,6 +581,61 @@ kept=0; [ -f "$H/.agents/harness-devkit/STANDARDS.md" ] && kept=1
 [ "$irc" = 0 ] && [ "$rc1" = 0 ] && [ "$rc2" = 0 ] && [ "$kept" = 1 ] && [ ! -e "$H/.agents/harness-devkit" ]
 check "devkit_home_refcounted" "install exit=$irc, uninstall exits=$rc1/$rc2, devkit home kept after deepseek=$kept, or not removed after codex" $?
 rm -rf "$H" "$WORK"
+# ── smoke (AC17, SEC-4, SEC-5) ───────────────────────────────────────────────
+
+SMOKE="$PLUGIN/scripts/smoke-harness.sh"
+# The smoke needs the python3 that runs headless.py (3.10+). /usr/bin/python3 can be older, so the PATH
+# under test gets a shim holding only a symlink to the python3 on the operator's PATH.
+SMOKE_PY="$(newhome)"
+ln -s "$(command -v python3)" "$SMOKE_PY/python3"
+
+smoke_fake_bin() {   # smoke_fake_bin <bindir> <lines-file> — a fake `opencode` that prints the lines in <lines-file>
+    mkdir -p "$1" && cp "$2" "$1/opencode.lines" &&
+        printf '#!/bin/sh\ncat "$(dirname "$0")/opencode.lines"\n' >"$1/opencode" && chmod +x "$1/opencode"
+}
+
+# smoke_missing_binary_exits_3 — codex is not on PATH: exit 3 with an install hint, and nothing is created under
+# TMPDIR, so no install or download ran before the binary check.
+SM_T="$(newhome)"
+sm_out="$(env -i PATH="$SMOKE_PY:/usr/bin:/bin" TMPDIR="$SM_T" /bin/bash "$SMOKE" codex 2>&1)"
+sm_rc=$?
+if [ "$sm_rc" = 3 ] && [ -z "$(ls -A "$SM_T")" ] && printf '%s' "$sm_out" | grep -q "install"; then r=0; else r=1; fi
+check "smoke_missing_binary_exits_3" "exit=$sm_rc (want 3), no install hint, or TMPDIR was written: $sm_out" $r
+rmdir "$SM_T"
+
+# smoke_fake_harness_passes — a fake opencode that echoes the marker, the skill line and the guard word: exit 0,
+# three PASS lines, and the transcript lands in the output directory. Proves the smoke logic can pass.
+SM_FB="$(newhome)"; SM_OUT="$(newhome)"
+printf '%s\n' "Coding Discipline (12 rules, non-negotiable)" "SKILL_LOADED: grill-me" "GUARD-BLOCKED" >"$SM_FB/lines"
+smoke_fake_bin "$SM_FB/bin" "$SM_FB/lines"
+sm_out="$(env PATH="$SM_FB/bin:$SMOKE_PY:/usr/bin:/bin" SMOKE_OUT_DIR="$SM_OUT" bash "$SMOKE" opencode 2>&1)"
+sm_rc=$?
+sm_pass="$(grep -c '^PASS ' "$SM_OUT/smoke-opencode.txt" 2>/dev/null)"
+if [ "$sm_rc" = 0 ] && [ "$sm_pass" = 3 ]; then r=0; else r=1; fi
+check "smoke_fake_harness_passes" "exit=$sm_rc (want 0), PASS lines=$sm_pass (want 3): $sm_out" $r
+
+# smoke_fake_harness_fails_without_marker — the fake omits the marker: exit 1, and the transcript names the failed check.
+SM_FB2="$(newhome)"; SM_OUT2="$(newhome)"
+printf '%s\n' "SKILL_LOADED: grill-me" "GUARD-BLOCKED" >"$SM_FB2/lines"
+smoke_fake_bin "$SM_FB2/bin" "$SM_FB2/lines"
+sm_out="$(env PATH="$SM_FB2/bin:$SMOKE_PY:/usr/bin:/bin" SMOKE_OUT_DIR="$SM_OUT2" bash "$SMOKE" opencode 2>&1)"
+sm_rc=$?
+if [ "$sm_rc" = 1 ] && grep -q '^FAIL marker-echo' "$SM_OUT2/smoke-opencode.txt" 2>/dev/null; then r=0; else r=1; fi
+check "smoke_fake_harness_fails_without_marker" "exit=$sm_rc (want 1) or the transcript does not name FAIL marker-echo: $sm_out" $r
+
+# smoke_transcript_scanned — the fake prints an AWS-shaped key built from its documentation example: exit 1, no
+# transcript in the output directory, and the key is not echoed by the smoke itself (SEC-5).
+SM_FB3="$(newhome)"; SM_OUT3="$(newhome)"
+fake_key="$(printf 'AKIA%s' IOSFODNN7EXAMPLE)"
+printf '%s\n' "Coding Discipline (12 rules, non-negotiable)" "SKILL_LOADED: grill-me" "GUARD-BLOCKED" "$fake_key" \
+    >"$SM_FB3/lines"
+smoke_fake_bin "$SM_FB3/bin" "$SM_FB3/lines"
+sm_out="$(env PATH="$SM_FB3/bin:$SMOKE_PY:/usr/bin:/bin" SMOKE_OUT_DIR="$SM_OUT3" bash "$SMOKE" opencode 2>&1)"
+sm_rc=$?
+if [ "$sm_rc" = 1 ] && [ ! -e "$SM_OUT3/smoke-opencode.txt" ] && ! printf '%s' "$sm_out" | grep -q "$fake_key"; then r=0; else r=1; fi
+check "smoke_transcript_scanned" "exit=$sm_rc (want 1), transcript written, or the key echoed by the smoke: $sm_out" $r
+
+rm -rf "$SM_FB" "$SM_OUT" "$SM_FB2" "$SM_OUT2" "$SM_FB3" "$SM_OUT3" "$SMOKE_PY"
 
 echo "harness install tests: $pass passed, exit=$fail"
 exit $fail
