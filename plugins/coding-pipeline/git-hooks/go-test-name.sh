@@ -23,15 +23,20 @@
 #          directory, or `its source's _test.go` when there are none.
 # Exit 2 — misuse (no path given). Never read as a pass.
 set -u
+# Globs match hidden names too, as the find calls this replaces did.
+shopt -s dotglob
 
 usage() {
     echo "usage: go-test-name.sh <path>..." >&2
     exit 2
 }
 
-# check_path <path> — prints one breach line and returns 1 when unpaired.
+# check_path <path> — prints one breach line and returns 1 when unpaired. It forks nothing:
+# the PreToolUse guard runs this under a 3 s timeout, and a fork per path (dirname, basename,
+# find, grep, sed) overran it on a 200-path patch. Names come from parameter expansion and
+# globs, which give the same text the external tools did.
 check_path() {
-    local path="$1" dir stem bn cands where c
+    local path="$1" dir stem bn cands where c f name has_src=0
     case "$path" in
         *_test.go) ;;
         *) return 0 ;;
@@ -40,8 +45,15 @@ check_path() {
         */testdata/*|*/vendor/*) return 0 ;;
     esac
     [ -f "$path" ] || return 0
-    dir=$(dirname "$path")
-    stem=$(basename "$path" _test.go)
+    # dirname: text before the last slash, trailing slashes dropped, "/" kept, "." when none.
+    case "$path" in
+        */*) dir="${path%/*}" ;;
+        *) dir=. ;;
+    esac
+    dir="${dir%"${dir##*[!/]}"}"
+    [ -n "$dir" ] || dir=/
+    bn="${path##*/}"
+    stem="${bn%_test.go}"
     case "$stem" in
         main|export|example) return 0 ;;
     esac
@@ -58,11 +70,24 @@ check_path() {
             "$dir"/"$stem"_*.go) return 0 ;;
         esac
     done
-    # A test-only directory has no source file to pair with.
-    find "$dir" -maxdepth 1 -name '*.go' ! -name '*_test.go' | grep -q . || return 0
-    bn=$(basename "$path")
-    cands=$(find "$dir" -maxdepth 1 -name '*_test.go' | sed 's|.*/||' \
-        | grep -Fvx -- "$bn" | sort | awk 'NR > 1 { printf ", " } { printf "%s", $0 }')
+    # A test-only directory has no source file to pair with. -e or -L, not -f: a directory or a
+    # dangling link named *.go counts, as it did under find.
+    for f in "$dir"/*.go; do
+        { [ -e "$f" ] || [ -L "$f" ]; } || continue
+        case "$f" in
+            *_test.go) ;;
+            *) has_src=1; break ;;
+        esac
+    done
+    [ "$has_src" -eq 1 ] || return 0
+    # The other test files, sorted by the shell's collation (the glob order), joined ", ".
+    cands=""
+    for f in "$dir"/*_test.go; do
+        { [ -e "$f" ] || [ -L "$f" ]; } || continue
+        name="${f##*/}"
+        [ "$name" = "$bn" ] && continue
+        cands="$cands${cands:+, }$name"
+    done
     if [ -n "$cands" ]; then
         where="$cands"
     else

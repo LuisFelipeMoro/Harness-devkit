@@ -1260,9 +1260,10 @@ rm -rf "$AP"
 
 # ── sl: the write guards judge every path of a patch, and cap the count ──────
 # A multi-file patch is judged in one pass: a guard that forks per path outruns the 3 s hook
-# timeout, and a timed-out hook does not block, so the unjudged paths pass. A patch over
-# 200 paths is blocked outright, naming the cap, so no path goes unjudged. Wall time is the
-# child's span on python3's monotonic clock; a timed row runs three times, all must hold.
+# timeout, and a timed-out hook does not block, so the unjudged paths pass. A patch over its
+# guard's cap (200 for tasks, 100 for go) is blocked outright, naming the cap, so no path goes
+# unjudged. Wall time is the child's span on python3's monotonic clock; a timed row runs three
+# times, all must hold.
 SL="$(mktemp -d "${TMPDIR:-/tmp}/sl-test.XXXXXX")"
 mkdir -p "$SL/docs/plans/x" "$SL/gt" "$SL/gm"
 for i in $(seq 0 98); do : > "$SL/gt/t$i.go"; done
@@ -1312,16 +1313,30 @@ sl_expect() {
     pass=$((pass + 1))
 }
 
-# sl_tasks_guard_many_paths: 2000 paths, the protected tasks.json last — blocked within the bound.
-sl_payload "$SL/many-tasks.json" "$SL" notes/f .txt 2000 docs/plans/x/tasks.json
-sl_expect "sl_tasks_guard_many_paths" tasks-state-guard.sh "$SL/many-tasks.json" 2 "BLOCKED" 3
+# sl_tasks_guard_many_paths: 190 harmless paths (under the cap, so the cap is not what blocks),
+# the protected tasks.json last — blocked by the tasks.json reason within the bound. A guard that
+# forks python3 once per path overruns the bound here, so the row fails under that break.
+sl_payload "$SL/many-tasks.json" "$SL" notes/f .txt 190 docs/plans/x/tasks.json
+sl_expect "sl_tasks_guard_many_paths" tasks-state-guard.sh "$SL/many-tasks.json" 2 "tasks.json is written only by" 3
 # sl_go_guard_many_test_files: 100 new *_test.go paths, one unpaired last — blocked within the bound.
 sl_payload "$SL/many-go.json" "$SL" gt/t _test.go 99 gt/orphan_test.go
 sl_expect "sl_go_guard_many_test_files" go-test-name-guard.sh "$SL/many-go.json" 2 "orphan_test.go" 3
-# sl_guard_path_cap: 201 harmless paths are blocked by both guards, the reason naming the cap.
+# sl_go_guard_cap_worst_case: 100 new unpaired *_test.go (the go guard's cap), each in its own
+# directory holding 40 sibling sources — the shape that costs the most per path. Judged, every
+# path named, inside the bound on each of three runs.
+wc_paths=()
+for i in $(seq 0 99); do
+    mkdir -p "$SL/wc/d$i"
+    for j in $(seq 0 39); do : > "$SL/wc/d$i/s$j.go"; done
+    wc_paths+=("wc/d$i/new${i}_test.go")
+done
+sl_payload "$SL/worst-go.json" "$SL" "" "" 0 "${wc_paths[@]}"
+sl_expect "sl_go_guard_cap_worst_case" go-test-name-guard.sh "$SL/worst-go.json" 2 "no new99.go in wc/d99" 3
+# sl_guard_path_cap: 201 harmless paths are blocked by both guards, the reason naming that guard's
+# cap (200 for tasks, 100 for go — see each guard's PATH_CAP), and the cap is reported, not judged.
 sl_payload "$SL/cap.json" "$SL" notes/f .txt 201
 sl_expect "sl_guard_path_cap" tasks-state-guard.sh "$SL/cap.json" 2 "200-path cap"
-sl_expect "sl_guard_path_cap" go-test-name-guard.sh "$SL/cap.json" 2 "200-path cap"
+sl_expect "sl_guard_path_cap" go-test-name-guard.sh "$SL/cap.json" 2 "100-path cap"
 # sl_tasks_guard_middle_path / sl_go_guard_middle_path: the protected path sits between two
 # harmless ones, so a guard that only reads the first or last path misses it.
 sl_payload "$SL/mid-tasks.json" "$SL" "" "" 0 notes.txt docs/plans/x/tasks.json other.txt

@@ -21,8 +21,10 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$SCRIPT_DIR/hook-lib.sh"
 
 # The most paths one call may name. Above it the guard cannot judge them all within its
-# timeout, so the call is refused with the cap named. tasks-state-guard.sh carries the same cap.
-PATH_CAP=200
+# timeout, so the call is refused with the cap named. Each judged path costs a mirror entry per
+# sibling source in its directory, so the cap sits where 200 new tests in 40-source directories
+# measured 2.4 s idle; 100 measures 1.24 s. tasks-state-guard.sh is cheaper and keeps 200.
+PATH_CAP=100
 
 # block <message> — the agent learns the naming rule at the moment it writes.
 block() {
@@ -64,34 +66,41 @@ for target in sys.stdin.read().split("\n"):
 # the mirror is removed on every exit path. Prints the shared script's message and exits 1
 # only on its naming verdict; every other outcome exits 0 (fail open).
 judge_all() {
-    local shared="$1" pairs="$2" abs rel reldir realdir f out rc
-    local rels=() mirrored=$'\n'
+    local shared="$1" pairs="$2" abs rel reldir realdir f out rc k
+    local rels=() dirs=() realdirs=() mirrored=$'\n'
     # SCRATCH is global on purpose: the EXIT trap runs after this function's locals are gone.
     SCRATCH=""
     trap '[ -z "$SCRATCH" ] || rm -rf "$SCRATCH"' EXIT
     SCRATCH="$(mktemp -d "${TMPDIR:-/tmp}/go-test-name.XXXXXX")" || exit 0
+    # First pass: each target directory is named once, however many of its files the patch
+    # names, so every mirror directory is made by one mkdir rather than one fork apiece.
     while IFS= read -r abs && IFS= read -r rel; do
         case "$rel" in
             */*) reldir="${rel%/*}" ;;
             *) reldir="." ;;
         esac
-        # Each directory is mirrored once, however many of its files the patch names.
+        rels+=("$rel")
         case "$mirrored" in
             *$'\n'"$reldir"$'\n'*) ;;
             *)
                 mirrored="$mirrored$reldir"$'\n'
-                mkdir -p "$SCRATCH/$reldir" || exit 0
                 realdir="${abs%/*}"
                 [ -n "$realdir" ] || realdir="/"
-                for f in "$realdir"/*.go; do
-                    [ -f "$f" ] && : > "$SCRATCH/$reldir/${f##*/}"
-                done
+                dirs+=("$SCRATCH/$reldir")
+                realdirs+=("$realdir")
                 ;;
         esac
-        : > "$SCRATCH/$rel" || exit 0
-        rels+=("$rel")
     done <<< "$pairs"
     [ "${#rels[@]}" -gt 0 ] || exit 0
+    mkdir -p "${dirs[@]}" || exit 0
+    for k in "${!dirs[@]}"; do
+        for f in "${realdirs[$k]}"/*.go; do
+            [ -f "$f" ] && : > "${dirs[$k]}/${f##*/}"
+        done
+    done
+    for rel in "${rels[@]}"; do
+        : > "$SCRATCH/$rel" || exit 0
+    done
     out="$(cd "$SCRATCH" && bash "$shared" "${rels[@]}" 2>&1)"
     rc=$?
     if [ "$rc" -eq 1 ]; then

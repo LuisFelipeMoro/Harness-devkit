@@ -17,7 +17,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$SCRIPT_DIR/hook-lib.sh"
 
 # The most paths one call may name. Above it the guard cannot judge them all within its
-# timeout, so the call is refused with the cap named. go-test-name-guard.sh carries the same cap.
+# timeout, so the call is refused with the cap named. go-test-name-guard.sh carries a lower cap,
+# because its per-path mirror costs far more than this guard's single python call.
 PATH_CAP=200
 
 # block [message] — the agent learns the rule at the moment it tries the edit.
