@@ -724,6 +724,32 @@ out="$( cd "$d" && bash "$HOOKS/go-test-name.sh" foo_test.go 2>&1 )"; rc=$?
 if [ "$rc" = "0" ] && [ -z "$out" ]; then ok=0; else ok=1; fi
 gate_check "go-test-guard: platform split still pairs" "$ok"
 
+# The breach text names the directory's other tests, sorted, with the path's own file left out.
+# With no other test it says so: its source's _test.go. Both are the exact words a fixer reads.
+d="$WORK/gtn-candidates"; mkdir -p "$d"
+printf 'package x\n' > "$d/x.go"
+for t in a_test.go b_test.go c_test.go; do printf 'package x\n' > "$d/$t"; done
+out="$( cd "$d" && bash "$HOOKS/go-test-name.sh" b_test.go 2>&1 )"; rc=$?
+if [ "$rc" = "1" ] && [ "$out" = "go-test-name: b_test.go — no b.go in .; rename it after the source it tests or add the tests to a_test.go, c_test.go" ]; then ok=0; else ok=1; fi
+gate_check "go-test-guard: breach names the other tests, own file left out" "$ok"
+
+d="$WORK/gtn-fallback"; mkdir -p "$d/fb"
+printf 'package x\n' > "$d/fb/util.go"; printf 'package x\n' > "$d/fb/foo_test.go"
+out="$( cd "$d" && bash "$HOOKS/go-test-name.sh" fb/foo_test.go 2>&1 )"; rc=$?
+if [ "$rc" = "1" ] && [ "$out" = "go-test-name: fb/foo_test.go — no foo.go in fb; rename it after the source it tests or add the tests to its source's _test.go" ]; then ok=0; else ok=1; fi
+gate_check "go-test-guard: lone unpaired test names its source's _test.go" "$ok"
+
+# An empty stem (mix/_test.go) reads "no .go in mix", never "_test.go.go"; a leading ./ is kept.
+d="$WORK/gtn-empty-stem"; mkdir -p "$d/mix" "$d/mix2"
+printf 'package x\n' > "$d/mix/other.go"; printf 'package x\n' > "$d/mix2/other.go"
+printf 'package x\n' > "$d/mix/_test.go"; printf 'package x\n' > "$d/mix2/_test.go"
+out="$( cd "$d" && bash "$HOOKS/go-test-name.sh" mix/_test.go 2>&1 )"; rc=$?
+if [ "$rc" = "1" ] && printf '%s' "$out" | grep -qF "no .go in mix;" && ! printf '%s' "$out" | grep -qF "_test.go.go"; then ok=0; else ok=1; fi
+gate_check "go-test-guard: empty stem reads no .go in mix" "$ok"
+out="$( cd "$d" && bash "$HOOKS/go-test-name.sh" ./mix2/_test.go 2>&1 )"; rc=$?
+if [ "$rc" = "1" ] && printf '%s' "$out" | grep -qF "no .go in ./mix2;"; then ok=0; else ok=1; fi
+gate_check "go-test-guard: empty stem keeps a leading ./ in the directory" "$ok"
+
 # ── pre-commit: golangci-lint's fast flag follows its major version ─────────
 # golangci-lint v2 has no --fast, so one flag for both majors blocked every Go
 # commit. Each case records the argv the hook hands golangci-lint; the stub

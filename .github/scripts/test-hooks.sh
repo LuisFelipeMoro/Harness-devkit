@@ -1265,8 +1265,11 @@ rm -rf "$AP"
 # unjudged. Wall time is the child's span on python3's monotonic clock; a timed row runs three
 # times, all must hold.
 SL="$(mktemp -d "${TMPDIR:-/tmp}/sl-test.XXXXXX")"
-mkdir -p "$SL/docs/plans/x" "$SL/gt" "$SL/gm"
-for i in $(seq 0 98); do : > "$SL/gt/t$i.go"; done
+mkdir -p "$SL/docs/plans/x" "$SL/gm"
+for k in $(seq 0 9); do
+    mkdir -p "$SL/gt/d$k"
+    for j in $(seq 0 9); do : > "$SL/gt/d$k/t$j.go"; done
+done
 : > "$SL/gm/keep.go"
 
 # sl_payload <out> <cwd> <prefix> <suffix> <n> [path...] — an apply_patch payload with <n> paths
@@ -1318,9 +1321,65 @@ sl_expect() {
 # forks python3 once per path overruns the bound here, so the row fails under that break.
 sl_payload "$SL/many-tasks.json" "$SL" notes/f .txt 190 docs/plans/x/tasks.json
 sl_expect "sl_tasks_guard_many_paths" tasks-state-guard.sh "$SL/many-tasks.json" 2 "tasks.json is written only by" 3
-# sl_go_guard_many_test_files: 100 new *_test.go paths, one unpaired last — blocked within the bound.
-sl_payload "$SL/many-go.json" "$SL" gt/t _test.go 99 gt/orphan_test.go
+# sl_go_guard_many_test_files: 100 new *_test.go paths in ten directories of ten sources each, the
+# last one unpaired — blocked by its naming verdict within the bound. The work is 10 x (10 + 10 x 10)
+# units, inside WORK_BUDGET, so the patch is judged rather than refused.
+mg=()
+for k in $(seq 0 9); do
+    for j in $(seq 0 9); do mg+=("gt/d$k/t${j}_test.go"); done
+done
+mg[99]="gt/d9/orphan_test.go"
+sl_payload "$SL/many-go.json" "$SL" "" "" 0 "${mg[@]}"
 sl_expect "sl_go_guard_many_test_files" go-test-name-guard.sh "$SL/many-go.json" 2 "orphan_test.go" 3
+# sl_go_guard_sibling_heavy: ten directories of 1000 sources, ten new unpaired tests in each. The
+# work (10 x (1000 + 10 x 10)) is over WORK_BUDGET, so the guard refuses the patch for a split; a
+# judged verdict is the other allowed outcome. Either way exit 2 inside the bound on each of three
+# runs, and the reason says which one it was.
+sh_paths=()
+for d in $(seq 0 9); do
+    mkdir -p "$SL/sh/d$d"
+    for j in $(seq 0 999); do : > "$SL/sh/d$d/s$j.go"; done
+    for t in $(seq 0 9); do sh_paths+=("sh/d$d/new${t}_test.go"); done
+done
+sl_payload "$SL/sib-heavy.json" "$SL" "" "" 0 "${sh_paths[@]}"
+sh_ok=0
+for n in 1 2 3; do
+    sl_run go-test-name-guard.sh "$SL/sib-heavy.json"
+    case "$SL_ERR" in
+        *"work budget"*"split the patch"*|*"no new"*) ;;
+        *) sh_ok=1 ;;
+    esac
+    [ "$SL_RC" = "2" ] || sh_ok=1
+    awk -v s="$SL_SECS" 'BEGIN { exit !(s + 0 < 3) }' || sh_ok=1
+done
+if [ "$sh_ok" = "0" ]; then pass=$((pass + 1)); else echo "FAIL: sl_go_guard_sibling_heavy — exit $SL_RC in ${SL_SECS}s: $SL_ERR"; fail=1; fi
+# sl_go_guard_non_go_paths_uncapped: the go guard's cap counts only the new test files it judges, so
+# 150 ordinary files in one patch pass (the tasks guard keeps its own 200-path cap, tested below).
+sl_payload "$SL/txt150.json" "$SL" notes/f .txt 150
+sl_expect "sl_go_guard_non_go_paths_uncapped" go-test-name-guard.sh "$SL/txt150.json" 0 ""
+# sl_go_name_fork_free: go-test-name.sh forks nothing per path. Shims on PATH log every call to
+# dirname, basename, find, sed, sort, awk and grep; the paired, unpaired-with-candidates and
+# fallback cases of 50 paths each must log none. A fork per path overran the guard's 3 s bound.
+FF="$SL/ff"; FFSHIM="$FF/shim"; FFLOG="$FF/calls.log"
+FFGTN="$PWD/plugins/coding-pipeline/git-hooks/go-test-name.sh"
+mkdir -p "$FFSHIM" "$FF/pair" "$FF/cand"
+for t in dirname basename find sed sort awk grep; do
+    printf '#!/bin/sh\necho %s >> "%s"\nexit 0\n' "$t" "$FFLOG" > "$FFSHIM/$t"
+    chmod +x "$FFSHIM/$t"
+done
+ff_pair=(); ff_cand=(); ff_fall=()
+: > "$FF/cand/util.go"
+for i in $(seq 0 49); do
+    : > "$FF/pair/p$i.go"; : > "$FF/pair/p${i}_test.go"; ff_pair+=("pair/p${i}_test.go")
+    : > "$FF/cand/u${i}_test.go"; ff_cand+=("cand/u${i}_test.go")
+    mkdir -p "$FF/fall/f$i"; : > "$FF/fall/f$i/util.go"; : > "$FF/fall/f$i/f${i}_test.go"; ff_fall+=("fall/f$i/f${i}_test.go")
+done
+ff_ok=0
+( cd "$FF" && PATH="$FFSHIM:$PATH" bash "$FFGTN" "${ff_pair[@]}" >/dev/null 2>&1 ); [ $? -eq 0 ] || ff_ok=1
+( cd "$FF" && PATH="$FFSHIM:$PATH" bash "$FFGTN" "${ff_cand[@]}" >/dev/null 2>&1 ); [ $? -eq 1 ] || ff_ok=1
+( cd "$FF" && PATH="$FFSHIM:$PATH" bash "$FFGTN" "${ff_fall[@]}" >/dev/null 2>&1 ); [ $? -eq 1 ] || ff_ok=1
+[ ! -s "$FFLOG" ] || ff_ok=1
+if [ "$ff_ok" = "0" ]; then pass=$((pass + 1)); else echo "FAIL: sl_go_name_fork_free — shims logged: $(tr '\n' ' ' < "$FFLOG" 2>/dev/null)"; fail=1; fi
 # sl_go_guard_cap_worst_case: 100 new unpaired *_test.go (the go guard's cap), each in its own
 # directory holding 40 sibling sources — the shape that costs the most per path. Judged, every
 # path named, inside the bound on each of three runs.
@@ -1332,11 +1391,13 @@ for i in $(seq 0 99); do
 done
 sl_payload "$SL/worst-go.json" "$SL" "" "" 0 "${wc_paths[@]}"
 sl_expect "sl_go_guard_cap_worst_case" go-test-name-guard.sh "$SL/worst-go.json" 2 "no new99.go in wc/d99" 3
-# sl_guard_path_cap: 201 harmless paths are blocked by both guards, the reason naming that guard's
-# cap (200 for tasks, 100 for go — see each guard's PATH_CAP), and the cap is reported, not judged.
+# sl_guard_path_cap: 201 harmless paths are blocked by the tasks guard, the reason naming its
+# 200-path cap, and 101 new test files are blocked by the go guard, naming its 100-path cap (the go
+# cap counts new test files only, see sl_go_guard_non_go_paths_uncapped). Reported, not judged.
 sl_payload "$SL/cap.json" "$SL" notes/f .txt 201
 sl_expect "sl_guard_path_cap" tasks-state-guard.sh "$SL/cap.json" 2 "200-path cap"
-sl_expect "sl_guard_path_cap" go-test-name-guard.sh "$SL/cap.json" 2 "100-path cap"
+sl_payload "$SL/cap-go.json" "$SL" gc/c _test.go 101
+sl_expect "sl_guard_path_cap" go-test-name-guard.sh "$SL/cap-go.json" 2 "100-path cap"
 # sl_tasks_guard_middle_path / sl_go_guard_middle_path: the protected path sits between two
 # harmless ones, so a guard that only reads the first or last path misses it.
 sl_payload "$SL/mid-tasks.json" "$SL" "" "" 0 notes.txt docs/plans/x/tasks.json other.txt
