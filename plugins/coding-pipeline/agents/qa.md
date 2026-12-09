@@ -90,6 +90,13 @@ For each test, ask: *if I broke the implementation, would this test fail — and
 for the right reason?* Flag as a gap when:
 - It only asserts a mock was called — never the real result/side effect.
 - It is so heavily mocked the system-under-test is stubbed away (can never fail).
+- It mirrors the implementation: the expected value is computed with the same formula, helper
+  or constants the code uses (often imported from the module under test), so it agrees with
+  the code by construction, right or wrong. Expected values come from the spec row.
+- It tests internals (private helpers, call order, intermediate state) instead of the behaviour
+  or contract the AC names at the public boundary — it breaks on a refactor and passes on a bug.
+- Where the stack has a mutation tester (Stryker, PIT, mutmut, go-mutesting), a surviving mutant
+  on a changed line is a gap too. It adds to break-run evidence, never replaces it.
 - It asserts on logs/spies but not on the value or state the AC is about.
 - Snapshot tests standing in for behavioural assertions on critical logic — especially a
   snapshot regenerated after the implementation was written, which encodes the bug as expected.

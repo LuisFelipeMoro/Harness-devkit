@@ -50,10 +50,9 @@ falsifiability. Four steps, in order, for every change:
    and must be rewritten before handoff. A prose-only row (Markdown, README, CHANGELOG) is marked `n/a — Markdown, wiring check` and gets a wiring check, not a break.
 
 Rules:
-- **Tautology is the blocking defect, not low coverage.** Asserting a literal you just set,
-  asserting only that a mock was called, or mocking the system-under-test away = MAJOR,
-  blocks handoff. Coverage stays a hard floor (per-language, see the gate table) but is
-  never the goal — a green 85% of tautologies fails the audit.
+- **Tautology is the blocking defect, not low coverage.** Asserting a literal you just set or
+  only a mock call, mocking the system-under-test away, or mirroring the implementation =
+  MAJOR. Test behaviour, contracts and edge cases, never internals. Coverage is a floor, never the goal — a green 85% of tautologies fails.
 - **`coder` owns tests + implementation; `qa` audits** — falsification evidence,
   spec-row completeness, intent-encoding, corner cases, no over-mocking — and runs the gates.
   QA authors no primary tests.
