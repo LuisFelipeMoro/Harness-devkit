@@ -22,9 +22,11 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=./hook-lib.sh
 . "$SCRIPT_DIR/hook-lib.sh"
 
-# The most new test files one call may create. Above it the guard cannot judge them all within its
-# timeout, so the call is refused with the cap named. Only creations are judged, so ordinary files
-# in the same patch never count. tasks-state-guard.sh is cheaper and keeps 200.
+# The most new test files one call may create. Above it the guard cannot judge them all within the
+# 3 s hook timeout (a timed-out hook does not block), so the call is refused with the cap named. Only
+# creations are judged, so ordinary files in the same patch never count. tasks-state-guard.sh keeps
+# its own 200-path cap for the same reason; this one is lower because each new test brings a mirror
+# entry and its directory's sibling work, which WORK_BUDGET bounds in turn.
 PATH_CAP=100
 
 # The most work one call may judge, in units: one per new test file, plus one per sibling *.go entry
@@ -32,7 +34,8 @@ PATH_CAP=100
 # one of them. Measured on the scratch copy, idle, /bin/bash 3.2, macOS, median-of-three: 100 new tests
 # in 100 directories of 24 sources (work 2500) 1.30 s; 1 directory of 2400 platform-split sources with
 # 50 new paired tests (work 2450) 1.27 s; 1 directory of 2499 sources with 1 new test (work 2500) 1.02 s.
-# 2500 keeps every judged shape under the 1.5 s idle bound.
+# 2500 keeps every judged shape under the 1.5 s idle bound. Like PATH_CAP, it exists so one call
+# finishes inside the 3 s hook timeout; tasks-state-guard.sh's 200-path cap has the same purpose.
 WORK_BUDGET=2500
 
 # block <message> — the agent learns the naming rule at the moment it writes.

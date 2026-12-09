@@ -1264,12 +1264,29 @@ rm -rf "$AP"
 # guard's cap (200 for tasks, 100 for go) is blocked outright, naming the cap, so no path goes
 # unjudged. Wall time is the child's span on python3's monotonic clock; a timed row runs three
 # times, all must hold.
+# Fixture sizes are derived from the guards' own limits, read from their source, so a changed PATH_CAP
+# or WORK_BUDGET keeps each row at its shape: "at budget" is exactly GO_BUDGET units of judged work,
+# "over" is GO_BUDGET + 1, and a cap row names exactly one path past its cap.
+GO_GUARD="$HOOKS/go-test-name-guard.sh"
+TASKS_GUARD="$HOOKS/tasks-state-guard.sh"
+GO_CAP="$(sed -n 's/^PATH_CAP=\([0-9][0-9]*\)$/\1/p' "$GO_GUARD")"
+GO_BUDGET="$(sed -n 's/^WORK_BUDGET=\([0-9][0-9]*\)$/\1/p' "$GO_GUARD")"
+TASKS_CAP="$(sed -n 's/^PATH_CAP=\([0-9][0-9]*\)$/\1/p' "$TASKS_GUARD")"
+for v in "$GO_CAP" "$GO_BUDGET" "$TASKS_CAP"; do
+    case "$v" in ''|*[!0-9]*|0) echo "FAIL: sl_ fixtures — a guard limit constant is missing or not a positive number"; exit 1 ;; esac
+done
+# sl_spread <total> <slots> <index> — slot <index> (0-based) of <slots> gets its share of <total>
+# units split as evenly as possible: total / slots, plus one for each of the first total % slots.
+sl_spread() { echo $(($1 / $2 + ($3 < $1 % $2 ? 1 : 0))); }
+# sl_sources <dir> <count> <prefix> — <count> empty sources <prefix>0.go .. in <dir>.
+sl_sources() {
+    local n=0
+    mkdir -p "$1"
+    while [ "$n" -lt "$2" ]; do : > "$1/$3$n.go"; n=$((n + 1)); done
+}
+
 SL="$(mktemp -d "${TMPDIR:-/tmp}/sl-test.XXXXXX")"
 mkdir -p "$SL/docs/plans/x" "$SL/gm"
-for k in $(seq 0 9); do
-    mkdir -p "$SL/gt/d$k"
-    for j in $(seq 0 9); do : > "$SL/gt/d$k/t$j.go"; done
-done
 : > "$SL/gm/keep.go"
 
 # sl_payload <out> <cwd> <prefix> <suffix> <n> [path...] — an apply_patch payload with <n> paths
@@ -1316,28 +1333,27 @@ sl_expect() {
     pass=$((pass + 1))
 }
 
-# sl_tasks_guard_many_paths: 190 harmless paths (under the cap, so the cap is not what blocks),
-# the protected tasks.json last — blocked by the tasks.json reason within the bound. A guard that
-# forks python3 once per path overruns the bound here, so the row fails under that break.
-sl_payload "$SL/many-tasks.json" "$SL" notes/f .txt 190 docs/plans/x/tasks.json
+# sl_tasks_guard_many_paths: TASKS_CAP - 10 harmless paths (under the cap, so the cap is not what
+# blocks), the protected tasks.json last — blocked by the tasks.json reason within the bound. A guard
+# that forks python3 once per path overruns the bound here, so the row fails under that break.
+sl_payload "$SL/many-tasks.json" "$SL" notes/f .txt $((TASKS_CAP - 10)) docs/plans/x/tasks.json
 sl_expect "sl_tasks_guard_many_paths" tasks-state-guard.sh "$SL/many-tasks.json" 2 "tasks.json is written only by" 3
-# sl_go_guard_many_test_files: 100 new *_test.go paths in ten directories of ten sources each, the
-# last one unpaired — blocked by its naming verdict within the bound. The work is 10 x (10 + 10 x 10)
-# units, inside WORK_BUDGET, so the patch is judged rather than refused.
+# sl_go_guard_many_test_files: GO_CAP new *_test.go paths in ten directories, the last one unpaired —
+# blocked by its naming verdict within the bound. Test i pairs with source t<i>.go in its directory
+# (i % 10); the sources are GO_BUDGET - GO_CAP in all, so the patch is exactly at WORK_BUDGET and judged.
+for d in $(seq 0 9); do mkdir -p "$SL/gt/d$d"; done
+for idx in $(seq 0 $((GO_BUDGET - GO_CAP - 1))); do : > "$SL/gt/d$((idx % 10))/t${idx}.go"; done
 mg=()
-for k in $(seq 0 9); do
-    for j in $(seq 0 9); do mg+=("gt/d$k/t${j}_test.go"); done
-done
-mg[99]="gt/d9/orphan_test.go"
+for i in $(seq 0 $((GO_CAP - 2))); do mg+=("gt/d$((i % 10))/t${i}_test.go"); done
+mg+=("gt/d$(((GO_CAP - 1) % 10))/orphan_test.go")
 sl_payload "$SL/many-go.json" "$SL" "" "" 0 "${mg[@]}"
 sl_expect "sl_go_guard_many_test_files" go-test-name-guard.sh "$SL/many-go.json" 2 "orphan_test.go" 3
-# sl_go_guard_sibling_heavy: ten directories of 1000 sources, ten new unpaired tests in each. The work
-# (10 x 1000 sibling sources + 100 new tests = 10100 units) is over WORK_BUDGET, so the guard refuses
-# the patch for a split on every run, and the reason names the work budget. No verdict is judged.
+# sl_go_guard_sibling_heavy: ten directories holding sources that, with their 100 new unpaired tests,
+# make exactly GO_BUDGET + 1 units. The guard refuses the patch for a split on every run, and the
+# reason names the work budget. No verdict is judged.
 sh_paths=()
 for d in $(seq 0 9); do
-    mkdir -p "$SL/sh/d$d"
-    for j in $(seq 0 999); do : > "$SL/sh/d$d/s$j.go"; done
+    sl_sources "$SL/sh/d$d" "$(sl_spread $((GO_BUDGET + 1 - 100)) 10 "$d")" s
     for t in $(seq 0 9); do sh_paths+=("sh/d$d/new${t}_test.go"); done
 done
 sl_payload "$SL/sib-heavy.json" "$SL" "" "" 0 "${sh_paths[@]}"
@@ -1352,21 +1368,21 @@ for n in 1 2 3; do
     awk -v s="$SL_SECS" 'BEGIN { exit !(s + 0 < 3) }' || sh_ok=1
 done
 if [ "$sh_ok" = "0" ]; then pass=$((pass + 1)); else echo "FAIL: sl_go_guard_sibling_heavy — exit $SL_RC in ${SL_SECS}s: $SL_ERR"; fail=1; fi
-# sl_go_guard_platform_split_budget: one directory of 2400 platform-split sources p{k}_x{i}.go and 50
-# new paired tests p{k}_test.go. The work (2400 + 50 = 2450 units) is inside WORK_BUDGET, so the patch
-# is judged, and every test pairs with its platform split: exit 0 inside the bound on each of three runs.
-mkdir -p "$SL/ps"
+# sl_go_guard_platform_split_budget: one directory of platform-split sources p{k}_x{i}.go, spread over
+# 50 stems, and 50 new paired tests p{k}_test.go. The work is exactly GO_BUDGET units (50 tests plus
+# GO_BUDGET - 50 sources), so the patch is judged, and every test pairs with its platform split: exit 0
+# inside the bound on each of three runs.
 ps_paths=()
 for k in $(seq 0 49); do
-    for i in $(seq 0 47); do : > "$SL/ps/p${k}_x${i}.go"; done
+    sl_sources "$SL/ps" "$(sl_spread $((GO_BUDGET - 50)) 50 "$k")" "p${k}_x"
     ps_paths+=("ps/p${k}_test.go")
 done
 sl_payload "$SL/platform.json" "$SL" "" "" 0 "${ps_paths[@]}"
 sl_expect "sl_go_guard_platform_split_budget" go-test-name-guard.sh "$SL/platform.json" 0 "" 3
 # sl_go_guard_non_go_paths_uncapped: the go guard's cap counts only the new test files it judges, so
-# 150 ordinary files in one patch pass (the tasks guard keeps its own 200-path cap, tested below).
-sl_payload "$SL/txt150.json" "$SL" notes/f .txt 150
-sl_expect "sl_go_guard_non_go_paths_uncapped" go-test-name-guard.sh "$SL/txt150.json" 0 ""
+# GO_CAP + 1 ordinary files in one patch pass (the tasks guard keeps its own cap, tested below).
+sl_payload "$SL/txt-over-cap.json" "$SL" notes/f .txt $((GO_CAP + 1))
+sl_expect "sl_go_guard_non_go_paths_uncapped" go-test-name-guard.sh "$SL/txt-over-cap.json" 0 ""
 # sl_go_name_fork_free: go-test-name.sh forks nothing per path. Shims on PATH log every call to
 # dirname, basename, find, sed, sort, awk and grep; the paired, unpaired-with-candidates and
 # fallback cases of 50 paths each must log none. A fork per path overran the guard's 3 s bound.
@@ -1390,25 +1406,24 @@ ff_ok=0
 ( cd "$FF" && PATH="$FFSHIM:$PATH" bash "$FFGTN" "${ff_fall[@]}" >/dev/null 2>&1 ); [ $? -eq 1 ] || ff_ok=1
 [ ! -s "$FFLOG" ] || ff_ok=1
 if [ "$ff_ok" = "0" ]; then pass=$((pass + 1)); else echo "FAIL: sl_go_name_fork_free — shims logged: $(tr '\n' ' ' < "$FFLOG" 2>/dev/null)"; fail=1; fi
-# sl_go_guard_cap_worst_case: 100 new unpaired *_test.go (the go guard's cap), each in its own
-# directory holding 24 sibling sources: the most sources per path that keeps the patch inside
-# WORK_BUDGET (100 x 24 + 100 new tests = 2500 units). Judged, every path named, inside the bound on
-# each of three runs.
+# sl_go_guard_cap_worst_case: GO_CAP new unpaired *_test.go (the go guard's cap), each in its own
+# directory, with the sibling sources spread over those directories so the patch is exactly GO_BUDGET
+# units (GO_CAP tests + GO_BUDGET - GO_CAP sources). Judged, every path named, inside the bound on
+# each of three runs. The last path is the one the verdict names.
 wc_paths=()
-for i in $(seq 0 99); do
-    mkdir -p "$SL/wc/d$i"
-    for j in $(seq 0 23); do : > "$SL/wc/d$i/s$j.go"; done
+for i in $(seq 0 $((GO_CAP - 1))); do
+    sl_sources "$SL/wc/d$i" "$(sl_spread $((GO_BUDGET - GO_CAP)) "$GO_CAP" "$i")" s
     wc_paths+=("wc/d$i/new${i}_test.go")
 done
 sl_payload "$SL/worst-go.json" "$SL" "" "" 0 "${wc_paths[@]}"
-sl_expect "sl_go_guard_cap_worst_case" go-test-name-guard.sh "$SL/worst-go.json" 2 "no new99.go in wc/d99" 3
-# sl_guard_path_cap: 201 harmless paths are blocked by the tasks guard, the reason naming its
-# 200-path cap, and 101 new test files are blocked by the go guard, naming its 100-path cap (the go
-# cap counts new test files only, see sl_go_guard_non_go_paths_uncapped). Reported, not judged.
-sl_payload "$SL/cap.json" "$SL" notes/f .txt 201
-sl_expect "sl_guard_path_cap" tasks-state-guard.sh "$SL/cap.json" 2 "200-path cap"
-sl_payload "$SL/cap-go.json" "$SL" gc/c _test.go 101
-sl_expect "sl_guard_path_cap" go-test-name-guard.sh "$SL/cap-go.json" 2 "100-path cap"
+sl_expect "sl_go_guard_cap_worst_case" go-test-name-guard.sh "$SL/worst-go.json" 2 "no new$((GO_CAP - 1)).go in wc/d$((GO_CAP - 1))" 3
+# sl_guard_path_cap: TASKS_CAP + 1 harmless paths are blocked by the tasks guard, the reason naming
+# its cap, and GO_CAP + 1 new test files are blocked by the go guard, naming its cap (the go cap
+# counts new test files only, see sl_go_guard_non_go_paths_uncapped). Reported, not judged.
+sl_payload "$SL/cap.json" "$SL" notes/f .txt $((TASKS_CAP + 1))
+sl_expect "sl_guard_path_cap" tasks-state-guard.sh "$SL/cap.json" 2 "${TASKS_CAP}-path cap"
+sl_payload "$SL/cap-go.json" "$SL" gc/c _test.go $((GO_CAP + 1))
+sl_expect "sl_guard_path_cap" go-test-name-guard.sh "$SL/cap-go.json" 2 "${GO_CAP}-path cap"
 # sl_tasks_guard_middle_path / sl_go_guard_middle_path: the protected path sits between two
 # harmless ones, so a guard that only reads the first or last path misses it.
 sl_payload "$SL/mid-tasks.json" "$SL" "" "" 0 notes.txt docs/plans/x/tasks.json other.txt
