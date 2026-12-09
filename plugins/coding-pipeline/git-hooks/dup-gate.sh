@@ -26,7 +26,7 @@ DUP_IGNORE="**/.git/**,**/node_modules/**,**/vendor/**,**/dist/**,**/build/**,**
 # The walk prunes every `**/<dir>/**` directory named in DUP_IGNORE, so a vendored
 # tree is never read; the prune is derived from the same list, so it cannot drift.
 dup_has_source() {
-    local f g p d matched first=1
+    local f g p d matched first=1 rc=1   # rc: 1 until a scannable file is seen
     local -a globs dirs names
     IFS=',' read -r -a globs <<< "$DUP_IGNORE"
     for g in "${globs[@]}"; do
@@ -37,20 +37,24 @@ dup_has_source() {
     for d in "${dirs[@]}"; do
         if [ "$first" = 1 ]; then names=(-name "$d"); first=0; else names+=(-o -name "$d"); fi
     done
-    while IFS= read -r -d '' f; do
-        f="${f#./}"
-        matched=0
-        for g in "${globs[@]}"; do
-            p="${g#\*\*/}"
-            # The ignore globs are patterns on purpose, so the case word stays unquoted.
-            # shellcheck disable=SC2254
-            case "$f" in
-                $p|*/$p) matched=1; break ;;
-            esac
+    # At the first scannable file, cat drains the rest of find's output rather than returning mid-stream: git runs
+    # hooks with SIGPIPE ignored, so a find writing into a closed pipe prints "find: stdout: …" on every push.
+    {
+        while IFS= read -r -d '' f; do
+            f="${f#./}"
+            matched=0
+            for g in "${globs[@]}"; do
+                p="${g#\*\*/}"
+                # The ignore globs are patterns on purpose, so the case word stays unquoted.
+                # shellcheck disable=SC2254
+                case "$f" in
+                    $p|*/$p) matched=1; break ;;
+                esac
+            done
+            [ "$matched" = 1 ] || { rc=0; cat >/dev/null; break; }
         done
-        [ "$matched" = 1 ] || return 0
-    done < <(find . \( -type d \( "${names[@]}" \) -prune \) -o -type f -print0)
-    return 1
+    } < <(find . \( -type d \( "${names[@]}" \) -prune \) -o -type f -print0)
+    return "$rc"
 }
 
 dup_attr="$(cd "$(dirname "$0")" && pwd)/dup-attribution.py"
