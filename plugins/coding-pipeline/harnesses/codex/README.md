@@ -49,15 +49,7 @@ Schema verified against `developers.openai.com/codex/subagents` (2026-08). Codex
 multi-agent feature GA'd 2026-03 and is still evolving — if `codex` rejects a generated
 `.toml`, re-check the current docs for schema drift before filing a devkit bug.
 
-## Known gaps — sequencing not validated in a live Codex session
-
-Every agent now has a real Codex subagent definition at the correct reasoning effort
-(above). What is still unverified is **sequencing**: the skills (`/planning`, `/code`,
-`/validate-code`, `/review-code`, `/bugfix`, `rote-adapter`) are plain prose steps that dispatch
-named agents. Under Codex, the session is expected to read the same `SKILL.md` and delegate
-to each named agent in turn (natural-language delegation, or `/agent` to manage the thread).
-This has **not been exercised end-to-end in a live Codex session** — treat it as ready to
-try, not yet validated. If you run one under Codex, record what broke (or didn't) here.
+## Branching
 
 Branching (`references/branching.md`) is plain `git` with no Claude-specific mechanism, so it
 should port cleanly.

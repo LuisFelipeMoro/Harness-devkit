@@ -871,7 +871,7 @@ check_readme_keeps_pins() {  # README rewrite: every string another check reads 
         'DEVKIT_GATE_TIMEOUT' 'Score Loop' '```mermaid' 'default 20' '[--budget-usd 8]' \
         'leave it for you, or stop' 'release-exclude' '/planning' '/validate-code' '/security-audit' \
         'drive.py' '--confirm-push' '--resume-from pr' 'DEVKIT_READ_MAX_BYTES' 'read-guard.sh' '/autocompact 300k' \
-        'Verified on Claude Code' 'modularity audit' 'connascence' 'tasks.json' 'Resume' 'Final proof'; do
+        '| available |' 'modularity audit' 'connascence' 'tasks.json' 'Resume' 'Final proof'; do
         grep -qF -- "$v" "$f" || { echo "README lost a pinned string: $v"; bad=1; }
     done
     grep -qF 'commit PROGRESS.md' "$f" && { echo "README tells the operator to commit PROGRESS.md"; bad=1; }
