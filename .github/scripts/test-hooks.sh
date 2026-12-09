@@ -174,9 +174,9 @@ expect "ddl in a grep"     destructive-guard.sh '{"tool_input":{"command":"grep 
 expect "ddl in a comment"  destructive-guard.sh '{"tool_input":{"command":"echo \"never TRUNCATE TABLE in prod\" >> notes.md"}}' 0
 
 # ── secret-write-guard ───────────────────────────────────────────────────────
-expect "aws key"           secret-write-guard.sh '{"tool_input":{"content":"AKIAIOSFODNN7EXAMPLE"}}' 2
+expect "aws key"           secret-write-guard.sh '{"tool_input":{"content":"'"AKIA$(printf '%016d' 0)"'"}}' 2
 expect "private key"       secret-write-guard.sh '{"tool_input":{"content":"-----BEGIN RSA PRIVATE KEY-----"}}' 2
-expect "github token"      secret-write-guard.sh '{"tool_input":{"new_string":"ghp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}' 2
+expect "github token"      secret-write-guard.sh '{"tool_input":{"new_string":"'"ghp_$(printf '%036d' 0)"'"}}' 2
 expect "clean code"        secret-write-guard.sh '{"tool_input":{"content":"func main() {}"}}' 0
 expect "docs mention"      secret-write-guard.sh '{"tool_input":{"content":"Set AWS_ACCESS_KEY_ID in the environment."}}' 0
 
