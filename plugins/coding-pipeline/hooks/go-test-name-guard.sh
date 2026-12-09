@@ -106,7 +106,7 @@ judge_all() {
 # to cwd ("." for cwd itself), then its real absolute path. The collision check in new_test_pairs
 # guarantees one real directory per relative directory.
 target_dirs() {
-    local abs rel reldir r known
+    local abs rel reldir realdir r known
     local seen=()
     while IFS= read -r abs && IFS= read -r rel; do
         case "$rel" in
@@ -121,7 +121,10 @@ target_dirs() {
         fi
         [ "$known" -eq 1 ] && continue
         seen+=("$reldir")
-        printf '%s\n%s\n' "$reldir" "${abs%/*}"
+        # A test directly under / has an empty ${abs%/*}; emit "/" so the record is never empty.
+        realdir="${abs%/*}"
+        [ -n "$realdir" ] || realdir="/"
+        printf '%s\n%s\n' "$reldir" "$realdir"
     done <<< "$1"
 }
 
@@ -132,7 +135,7 @@ patch_work() {
     local work="$1" reldir realdir sibs
     shopt -s nullglob dotglob
     while IFS= read -r reldir && IFS= read -r realdir; do
-        sibs=("${realdir:-/}"/*.go)
+        sibs=("$realdir"/*.go)
         work=$((work + ${#sibs[@]}))
     done <<< "$2"
     shopt -u nullglob dotglob
@@ -160,7 +163,7 @@ build_mirror() {
     shopt -s nullglob dotglob
     while IFS= read -r reldir && IFS= read -r realdir; do
         mkdir -p "$scratch/$reldir" || return 1
-        for c in "${realdir:-/}"/*.go; do
+        for c in "$realdir"/*.go; do
             mirror_entry "$c" "$scratch/$reldir/${c##*/}" "$scratch" || return 1
         done
     done <<< "$dirmap"
