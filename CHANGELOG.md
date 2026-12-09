@@ -20,6 +20,7 @@
 - **Contract checks.** `agent_frontmatter.py` validates agent frontmatter for every harness; `test-contracts.sh` and `test-harness-install.sh` pin the adapters and the installer.
 - **Codex `apply_patch` normalization.** Codex's `Edit`, `Write` and `MultiEdit` hook matchers map to `apply_patch` (`harnesses/codex/harness.json` `tool_names`), so the hook matchers name the tool Codex actually calls.
 - **OpenCode plugin.** `harnesses/opencode/harness-devkit.js` bridges the tool hooks and carries its own test file.
+- **Model tiers in `drive.py`.** `--model` resolves through the harness's `harness.json` `model_tiers` before any stage runs: OpenCode gets the provider/model string, and Codex gets `-c model_reasoning_effort=<tier>`. An unknown alias, a malformed `harness.json`, or an empty or flag-shaped tier value is a usage error (exit 2). The installer ships `harness.json` beside `tools.md`.
 
 ### Changed
 
@@ -27,6 +28,10 @@
 - **jscpd installs for every harness.** The duplication gate is not Claude-only (AC19).
 - **Codex guide moved** from `plugins/coding-pipeline/codex/harness-adapter.md` to `plugins/coding-pipeline/harnesses/codex/README.md`.
 - **README rewritten** as harness-devkit, with the support matrix and the smoke-test procedure.
+- **OpenCode headless stages drop `--auto`.** That flag approved every tool call. Stages now run under the user's OpenCode permission config, so deny rules hold, and an unanswered ask ends at the stage timeout.
+- **Write guards judge every path of a patch.** `tasks-state-guard` and `go-test-name-guard` judge all paths of a multi-file `apply_patch` in one pass. Above the cap the patch is blocked with the limit named: 200 paths, and for the Go guard 100 new test files. The Go guard also refuses a patch whose work exceeds 2500 units (new tests plus their directories' `.go` entries). `go-test-name.sh` forks no helper per path, so the guards finish inside the 3 s hook timeout.
+- **CI actions pinned by commit SHA**, with a contract check that fails on a tag-pinned `uses:` line.
+- **Tautology rule widened.** A test that mirrors the implementation, or tests internals rather than behaviour, is a MAJOR finding like an asserted literal or a mocked-away system under test. `qa` counts a surviving mutant on a changed line as a gap.
 
 ### Known limits
 
@@ -34,6 +39,10 @@
 - **DeepSeek Harness (DSH) block behaviour is unverified live.** The bridge is wired from the first-party package's pattern, not from a recorded run.
 - **Only Claude Code has a live smoke record.** OpenCode, Codex and DSH are beta: their adapters match prior-art patterns (superpowers, GSD, ECC, openai/codex), cited in the adapters, and are not live-tested.
 - `install.sh` is 691 lines: the machine bootstrap and selection UI. The install and uninstall logic lives in `harness_install.py`.
+- **Session guards fail open on timeout.** A hook that exceeds its 3 s timeout does not block. The caps and work budget keep the measured worst case near 1.5 s.
+- **OpenCode `-m` and Codex `-c model_reasoning_effort` are not checked against the live CLIs.**
+- **Spawned CLIs inherit the full environment.** Headless runners pass `os.environ` through unchanged.
+- **No secret, SAST or workflow scanners run in this repo's CI** (gitleaks, semgrep, zizmor).
 
 ## [4.0.0] — 2026-12-06
 
