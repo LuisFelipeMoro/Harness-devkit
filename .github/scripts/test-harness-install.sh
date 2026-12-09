@@ -1035,12 +1035,60 @@ rm -rf "$H" "$W"
 # dr_dry_run_report_says_would — a dry run writes nothing, so its report must not claim files were "written" or the
 # harness "installed": an operator reading it would believe the install already happened.
 H="$(newhome)"
+before="$(tree_hash "$H")"
 out="$(python3 -I "$HI" --harness generic --home "$H" --dry-run 2>&1)"; rc=$?
+after="$(tree_hash "$H")"
 r=0
-[ "$rc" = 0 ] && printf '%s' "$out" | grep -qE '^generic: would install at [0-9a-f]{12} — [1-9][0-9]* to write' \
+[ "$rc" = 0 ] && [ "$before" = "$after" ] && printf '%s' "$out" | grep -qE '^generic: would install at [0-9a-f]{12} — [1-9][0-9]* to write' \
     && ! printf '%s' "$out" | grep -qE 'installed at|[0-9]+ written' || r=1
-check "dr_dry_run_report_says_would" "dry-run exit=$rc, or its report claims an install happened: $out" $r
+check "dr_dry_run_report_says_would" "dry-run exit=$rc, the home changed, or its report claims an install happened: $out" $r
 rm -rf "$H"
+
+# dr_claude_dry_run_counts_unrecorded_overwrite — a file under .claude/ with no state record that differs from the
+# source is overwritten by the real install (install-global.sh copies with no hash check), so the dry run must count
+# it as "to write" and must not report it "kept: modified since install". The expected count comes from an empty
+# home's dry run in this same row, not a literal.
+E="$(newhome)"; M="$(newhome)"; W="$(newhome)"
+empty_out="$( cd "$W" && python3 -I "$HI" --harness claude --home "$E" --dry-run 2>&1 )"; erc=$?
+mkdir -p "$M/.claude/agents" && printf 'mine\n' > "$M/.claude/agents/coder.md"
+before="$(tree_hash "$M")"
+out="$( cd "$W" && python3 -I "$HI" --harness claude --home "$M" --dry-run 2>&1 )"; rc=$?
+after="$(tree_hash "$M")"
+ecount="$(printf '%s\n' "$empty_out" | sed -nE 's/^claude: would [a-z]+ at [0-9a-f]{12} — ([0-9]+) to write.*/\1/p')"
+mcount="$(printf '%s\n' "$out" | sed -nE 's/^claude: would [a-z]+ at [0-9a-f]{12} — ([0-9]+) to write.*/\1/p')"
+r=0
+[ "$erc" = 0 ] && [ "$rc" = 0 ] && [ -n "$ecount" ] && [ "$ecount" -gt 0 ] && [ "$mcount" = "$ecount" ] \
+    && [ "$before" = "$after" ] && ! printf '%s' "$out" | grep -qE 'kept: agents/coder\.md' || r=1
+check "dr_claude_dry_run_counts_unrecorded_overwrite" "empty-home dry-run exit=$erc, 'to write' empty=${ecount:-none} mine=${mcount:-none} (want equal), dry-run exit=$rc, the home changed, or the file is reported kept: $out" $r
+rm -rf "$E" "$M" "$W"
+
+# dr_dry_run_installed_home_writes_nothing — a dry run over an installed home writes nothing at all, the lock file
+# included, and reports "up to date" exactly as a real run does when nothing would change.
+H="$(newhome)"
+python3 -I "$HI" --harness generic --home "$H" >/dev/null 2>&1; irc=$?
+rm -f "$H/.local/state/harness-devkit/install-state.json.lock"
+before="$(tree_hash "$H")"
+out="$(python3 -I "$HI" --harness generic --home "$H" --dry-run 2>&1)"; rc=$?
+after="$(tree_hash "$H")"
+r=0
+[ "$irc" = 0 ] && [ "$rc" = 0 ] && [ "$before" = "$after" ] \
+    && printf '%s' "$out" | grep -qE '^generic: up to date at [0-9a-f]{12}$' || r=1
+check "dr_dry_run_installed_home_writes_nothing" "install exit=$irc, dry-run exit=$rc (want 0), the home changed (lock file recreated?), or the report is not 'up to date': $out" $r
+rm -rf "$H"
+
+# dr_claude_dry_run_refuses_user_edits — a dry run over a claude install with a user-edited recorded file refuses
+# exactly as the real run does: exit 1, the file named as modified, and the tree untouched.
+H="$(newhome)"; W="$(newhome)"
+( cd "$W" && python3 -I "$HI" --harness claude --home "$H" >/dev/null 2>&1 ); irc=$?
+printf '\ndr user edit\n' >> "$H/.claude/agents/qa.md"
+before="$(tree_hash "$H")"
+out="$( cd "$W" && python3 -I "$HI" --harness claude --home "$H" --dry-run 2>&1 )"; rc=$?
+after="$(tree_hash "$H")"
+r=0
+[ "$irc" = 0 ] && [ "$rc" = 1 ] && [ "$before" = "$after" ] \
+    && printf '%s' "$out" | grep -qF 'agents/qa.md' && printf '%s' "$out" | grep -qF 'modified since install' || r=1
+check "dr_claude_dry_run_refuses_user_edits" "first install exit=$irc, dry-run exit=$rc (want 1), the home changed, or the refusal does not name agents/qa.md as modified: $out" $r
+rm -rf "$H" "$W"
 
 echo "harness install tests: $pass passed, exit=$fail"
 exit $fail

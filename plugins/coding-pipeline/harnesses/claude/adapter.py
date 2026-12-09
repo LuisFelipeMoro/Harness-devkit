@@ -5,6 +5,7 @@
 # install state can later drive a per-file uninstall. settings.json and CLAUDE.md are not recorded.
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import os
 import subprocess
@@ -84,9 +85,10 @@ def adapter_claude(spec: HarnessSpec, src: Path, home: Path, opts: InstallOption
     # exactly the files install-global.sh would write. settings.json and CLAUDE.md are not ops, so not counted.
     if not opts.dry_run:
         _run_install_global(src, home)
-    ops = copy_skills(spec, src, home)
+    # install-global.sh overwrites every one of these files, so the dry run must count them as written, not kept.
+    ops = [dataclasses.replace(op, unchecked_copy=True) for op in copy_skills(spec, src, home)]
     for rel, source in _recorded_pairs(src):
-        ops.append(read_op(f".claude/{rel}", source, home, "whole"))
+        ops.append(dataclasses.replace(read_op(f".claude/{rel}", source, home, "whole"), unchecked_copy=True))
     return ops
 
 
