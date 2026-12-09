@@ -48,7 +48,7 @@ cache_tests=()
 # not -f, for the entries that only need existing: a directory or a dangling link named *.go
 # counts, as it did under find.
 dir_listing() {
-    local dir="$1" c name p i=0 n=${#cache_dirs[@]}
+    local dir="$1" c name p i=0 n=${#cache_dirs[@]} tests=() idx=()
     while [ "$i" -lt "$n" ]; do
         if [ "${cache_dirs[$i]}" = "$dir" ]; then
             LISTING_IDX="${cache_idx[$i]}"
@@ -63,9 +63,9 @@ dir_listing() {
     LISTING_TESTS=""
     for c in "$dir"/*_test.go; do
         { [ -e "$c" ] || [ -L "$c" ]; } || continue
-        name="${c##*/}"
-        LISTING_TESTS="$LISTING_TESTS"$'\n'"$name"
+        tests+=("${c##*/}")
     done
+    [ "${#tests[@]}" -eq 0 ] || printf -v LISTING_TESTS '\n%s' "${tests[@]}"
     # The first non-test entry settles has_src, so a source-bearing directory is read in one step.
     for c in "$dir"/*.go; do
         { [ -e "$c" ] || [ -L "$c" ]; } || continue
@@ -84,9 +84,11 @@ dir_listing() {
         while :; do
             case "$p" in *_*) ;; *) break ;; esac
             p="${p%_*}"
-            LISTING_IDX="$LISTING_IDX$p"$'\n'
+            idx+=("$p")
         done
     done
+    # Bash 3.2 appends a string in time quadratic in its length, so the names are joined once.
+    [ "${#idx[@]}" -eq 0 ] || printf -v LISTING_IDX '%s\n' "${idx[@]}"
     cache_dirs+=("$dir")
     cache_idx+=("$LISTING_IDX")
     cache_src+=("$LISTING_SRC")

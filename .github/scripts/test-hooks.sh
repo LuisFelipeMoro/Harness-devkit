@@ -1331,10 +1331,9 @@ done
 mg[99]="gt/d9/orphan_test.go"
 sl_payload "$SL/many-go.json" "$SL" "" "" 0 "${mg[@]}"
 sl_expect "sl_go_guard_many_test_files" go-test-name-guard.sh "$SL/many-go.json" 2 "orphan_test.go" 3
-# sl_go_guard_sibling_heavy: ten directories of 1000 sources, ten new unpaired tests in each. The
-# work (10 x (1000 + 10 x 10)) is over WORK_BUDGET, so the guard refuses the patch for a split; a
-# judged verdict is the other allowed outcome. Either way exit 2 inside the bound on each of three
-# runs, and the reason says which one it was.
+# sl_go_guard_sibling_heavy: ten directories of 1000 sources, ten new unpaired tests in each. The work
+# (10 x 1000 sibling sources + 100 new tests = 10100 units) is over WORK_BUDGET, so the guard refuses
+# the patch for a split on every run, and the reason names the work budget. No verdict is judged.
 sh_paths=()
 for d in $(seq 0 9); do
     mkdir -p "$SL/sh/d$d"
@@ -1346,13 +1345,24 @@ sh_ok=0
 for n in 1 2 3; do
     sl_run go-test-name-guard.sh "$SL/sib-heavy.json"
     case "$SL_ERR" in
-        *"work budget"*"split the patch"*|*"no new"*) ;;
+        *"work budget"*"split the patch"*) ;;
         *) sh_ok=1 ;;
     esac
     [ "$SL_RC" = "2" ] || sh_ok=1
     awk -v s="$SL_SECS" 'BEGIN { exit !(s + 0 < 3) }' || sh_ok=1
 done
 if [ "$sh_ok" = "0" ]; then pass=$((pass + 1)); else echo "FAIL: sl_go_guard_sibling_heavy — exit $SL_RC in ${SL_SECS}s: $SL_ERR"; fail=1; fi
+# sl_go_guard_platform_split_budget: one directory of 2400 platform-split sources p{k}_x{i}.go and 50
+# new paired tests p{k}_test.go. The work (2400 + 50 = 2450 units) is inside WORK_BUDGET, so the patch
+# is judged, and every test pairs with its platform split: exit 0 inside the bound on each of three runs.
+mkdir -p "$SL/ps"
+ps_paths=()
+for k in $(seq 0 49); do
+    for i in $(seq 0 47); do : > "$SL/ps/p${k}_x${i}.go"; done
+    ps_paths+=("ps/p${k}_test.go")
+done
+sl_payload "$SL/platform.json" "$SL" "" "" 0 "${ps_paths[@]}"
+sl_expect "sl_go_guard_platform_split_budget" go-test-name-guard.sh "$SL/platform.json" 0 "" 3
 # sl_go_guard_non_go_paths_uncapped: the go guard's cap counts only the new test files it judges, so
 # 150 ordinary files in one patch pass (the tasks guard keeps its own 200-path cap, tested below).
 sl_payload "$SL/txt150.json" "$SL" notes/f .txt 150
@@ -1381,12 +1391,13 @@ ff_ok=0
 [ ! -s "$FFLOG" ] || ff_ok=1
 if [ "$ff_ok" = "0" ]; then pass=$((pass + 1)); else echo "FAIL: sl_go_name_fork_free — shims logged: $(tr '\n' ' ' < "$FFLOG" 2>/dev/null)"; fail=1; fi
 # sl_go_guard_cap_worst_case: 100 new unpaired *_test.go (the go guard's cap), each in its own
-# directory holding 40 sibling sources — the shape that costs the most per path. Judged, every
-# path named, inside the bound on each of three runs.
+# directory holding 24 sibling sources: the most sources per path that keeps the patch inside
+# WORK_BUDGET (100 x 24 + 100 new tests = 2500 units). Judged, every path named, inside the bound on
+# each of three runs.
 wc_paths=()
 for i in $(seq 0 99); do
     mkdir -p "$SL/wc/d$i"
-    for j in $(seq 0 39); do : > "$SL/wc/d$i/s$j.go"; done
+    for j in $(seq 0 23); do : > "$SL/wc/d$i/s$j.go"; done
     wc_paths+=("wc/d$i/new${i}_test.go")
 done
 sl_payload "$SL/worst-go.json" "$SL" "" "" 0 "${wc_paths[@]}"
