@@ -52,4 +52,4 @@ multi-agent feature GA'd 2026-03 and is still evolving — if `codex` rejects a 
 ## Branching
 
 Branching (`references/branching.md`) is plain `git` with no Claude-specific mechanism, so it
-should port cleanly.
+needs no Codex-specific step.

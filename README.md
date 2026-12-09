@@ -1,14 +1,14 @@
 # harness-devkit
 
 An engineering workflow for AI coding agents. It decides how work is split into skills, which agent does
-each part and on which model, what each agent is allowed to see, how a long session stays reliable as its
+each part and on which model, which tools and files each agent gets, how a long session stays reliable as its
 context fills, and how much each run costs before you start it. Code is built against a test specification
 frozen before it, every test is proven by breaking the code it covers, and deterministic gates plus an
 independent reviewer clear the result.
 
 It runs on [Claude Code](https://claude.ai/code), [OpenCode](https://opencode.ai),
 [Codex CLI](https://github.com/openai/codex), DeepSeek Harness (DSH), and any harness that reads an `AGENTS.md`.
-The harness is only the host; everything below works the same on each.
+A harness is the agent CLI that hosts the model (Claude Code, OpenCode, Codex and so on). The harness is only the host. The skills, agents and gates are the same on each; hooks and budget caps differ by harness (see [Harness support](#harness-support)).
 
 **Contents:** [How it works](#how-it-works) · [Install](#install) · [First run](#your-first-run-5-minutes) · [How a change flows](#how-a-change-flows) · [Skills](#skills) · [Quality gates](#quality-gates) · [Score Loop](#the-score-loop) · [Hooks](#hooks) · [Headless driver](#headless-driver-autopilot) · [Harness support](#harness-support) · [Configuration](#configuration) · [Troubleshooting](#troubleshooting) · [Developing the devkit](#developing-the-devkit)
 
@@ -27,7 +27,7 @@ The rest of this section explains how those parts manage skills, agents, context
 
 ### Skills: one job each, chained by you
 
-A skill is a short procedure (at most 60 lines, checked by CI) that does one job and stops. Skills never
+A skill is a short procedure that does one job and stops. Skills never
 call each other. At the end, a skill names the next one and asks whether to run it now, leave it for you, or
 stop. That keeps every step visible and gives you a place to stop. The pipeline is:
 
@@ -43,13 +43,13 @@ Each skill loads its own references only at the step that needs them. A skill's 
 Skills dispatch agents. An agent is a persona file with a fixed tool list and a model tier. The roster is built
 so that no agent grades its own work:
 
-| Agent | Job | Can edit files | Model tier |
+| Agent | Job | Edit tools | Model tier |
 |---|---|---|---|
-| `plan-reviewer` | Reads the plan with the repository open; blocks on reuse, contradiction and ambiguity | no | standard (`sonnet`) |
+| `plan-reviewer` | Reads the plan with the repository open; blocks on reuse, contradiction and ambiguity | none | standard (`sonnet`) |
 | `coder` (+ `coder-backend`, `coder-frontend`) | Implements to the frozen spec, writes exactly the spec's tests, breaks the code to prove each one fails | yes | fast (`haiku`) |
-| `qa` | Audits the coder's tests: falsification evidence, spec rows, tautologies, corner cases | no | standard |
-| `stress` | Probes production resilience: limits, failure modes, concurrency | no | standard |
-| `reviewer` | Reviews the diff on two axes, Standards and Spec | no | standard |
+| `qa` | Audits the coder's tests: falsification evidence, spec rows, tautologies, corner cases | none | standard |
+| `stress` | Probes production resilience: limits, failure modes, concurrency | none | standard |
+| `reviewer` | Reviews the diff on two axes, Standards and Spec | none | standard |
 | `bug-investigator` | Finds a root cause and writes the failing test; never the fix | yes (tests only) | standard |
 
 The verdict score is arithmetic: `scripts/verify/verdict.sh` combines the agent scores by fixed weights and
@@ -124,7 +124,7 @@ Three dials, each chosen per change:
 | Dial | Options | Who decides |
 |---|---|---|
 | **Depth**: how much spec and ceremony | cosmetic (gates only) · small (mini-plan, inline Test Case table) · standard (`/planning` first) · full (adds `stress` at full weight, for auth, money, concurrency, migrations) | stated before starting; `classify-diff.sh` sets the floor for `/validate-code`, which only ever escalates |
-| **`/code` mode**: who writes the code | inline (no dispatch) · single coder · sequential coders, one per Tasks row (default) · parallel coders, at most 3 in separate worktrees, only for rows with no dependency and disjoint files | you, after seeing `estimate-run.py`'s token ranges |
+| **`/code` mode**: who writes the code | inline (no dispatch) · single coder · sequential coders, one per Tasks row (default) · parallel coders, at most 3 in separate worktrees (each a separate checkout of the same repo, made with `git worktree`), only for rows with no dependency and disjoint files | you, after seeing `estimate-run.py`'s token ranges |
 | **Attended or autopilot** | one skill at a time, asked at each step · `drive.py` runs code → validate → review → security headless for one approved plan, and stops before any push | you |
 
 Falsification and the full gates run once, in **Final proof**, against the final tree, in every mode.
@@ -236,7 +236,7 @@ flowchart LR
 ```
 
 Two rules hold at every arrow:
-- The implementer is not the validator: `coder` builds, and `qa`, `reviewer` and `stress` cannot edit files.
+- The implementer is not the validator: `coder` builds, and `qa`, `reviewer` and `stress` have no edit tool.
 - The test specification is frozen before any code.
 
 ## Skills
@@ -279,7 +279,7 @@ What is enforced, in short ([full rules](plugins/coding-pipeline/STANDARDS.md)):
 - **New files are justified.** Every new file names the closest existing file and why it cannot live there.
 - **Go test files are paired.** `foo.go` is tested by `foo_test.go`; `checkpoint-m.sh` fails a new test file that breaks this.
 - **Front-end work is tested for reach.** Rendered UI needs real-browser reflow, axe and keyboard rows, with WCAG 2.2 AA as the floor; `checkpoint-m.sh` fails a change that omits them or blocks zoom.
-- **Implementer is not the validator.** `coder` builds; `qa`, `reviewer` and `stress` cannot edit files.
+- **Implementer is not the validator.** `coder` builds; `qa`, `reviewer` and `stress` have no edit tool.
 - **Duplication is measured.** `jscpd` gates at 3% introduced, on every harness; pre-existing debt is reported, never blocking.
 - **Security first.** OWASP Web and LLM Top 10, secrets never read or written, parameterized queries only.
 - **80% context ceiling.** A hook measures it; at 80% the session checkpoints to `PROGRESS.md`.
@@ -366,7 +366,8 @@ adopt it.
 Each stage runs in a fresh headless session under a fixed permission grant, and the run is recorded in
 `run-state.json`. It runs on any of the four full harnesses (Claude Code, OpenCode, Codex, DSH), with each
 harness's headless CLI in `scripts/headless.py`. `--model` takes a tier alias, which each harness resolves through
-its `model_tiers`.
+its `model_tiers`. Only Claude Code enforces `--budget-usd`; on OpenCode, Codex and DSH the stage timeout is the only bound
+(see [Harness support](#harness-support)).
 
 A full run stops at `awaiting_push` and pushes nothing. After you read the result,
 `--resume-from pr --confirm-push` pushes the branch and opens a draft PR.
@@ -411,6 +412,8 @@ Adding a harness adds one adapter; the content does not change. Install paths co
 
 The generic harness has no hooks, so none of the guards (env, destructive command, read size, dispatch budget)
 runs under it.
+
+"Available" means the installer writes and wires that harness's adapter.
 
 Some limits differ by harness:
 - **Budget cap:** only Claude Code enforces the per-stage `--budget-usd` cap. OpenCode, Codex and DSH enforce no
@@ -536,17 +539,16 @@ bash .github/scripts/test-git-hooks.sh
 bash .github/scripts/test-install.sh
 bash .github/scripts/test-harness-install.sh
 bash .github/scripts/test-dup-attribution.sh
-python3 .github/scripts/validate-wiring.py    # manifests, hooks, links, skills table, 60-line skills
+python3 .github/scripts/validate-wiring.py    # manifests, hooks, links, skills table, skill invocation rules
 python3 plugins/coding-pipeline/scripts/estimate-run.py --guides   # token cost of the guides
 ```
 
 `DEVKIT_VERIFY_JOBS=n` sets how many verify parts run at once (default 4; `1` runs them one at a time).
 
 `validate-wiring.py` exists because nearly every capability is one file pointing at another, and nothing
-executes those links at authoring time. It also enforces four rules:
+executes those links at authoring time. It also enforces three rules:
 - the six pipeline skills are model-invocable;
 - every other skill is manual;
-- every skill is at most 60 lines;
 - no skill invokes another.
 
 Working in this repo: Claude Code auto-loads only files named `CLAUDE.md`, so the nested

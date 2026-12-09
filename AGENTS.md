@@ -29,7 +29,6 @@ Two conventions there are easy to get wrong and worth calling out up front:
   (`tools:`/`model:` frontmatter, dispatched by name from skills). Codex has its
   own declarative subagent format (`~/.codex/agents/<name>.toml`), which the Codex install writes
   per agent, with reasoning effort mapped from the Claude `model:` tier. See
-  `plugins/coding-pipeline/harnesses/codex/README.md` for the current mapping and known gaps
-  (pipeline *sequencing* is not yet validated in a live Codex session).
+  `plugins/coding-pipeline/harnesses/codex/README.md` for the current mapping.
 - **Git hooks** (`plugins/coding-pipeline/git-hooks/`) are plain POSIX shell and work under any
   harness or none at all — install via `bash plugins/coding-pipeline/scripts/install-git-hooks.sh`.

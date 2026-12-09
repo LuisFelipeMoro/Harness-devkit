@@ -875,6 +875,10 @@ check_readme_keeps_pins() {  # README rewrite: every string another check reads 
         grep -qF -- "$v" "$f" || { echo "README lost a pinned string: $v"; bad=1; }
     done
     grep -qF 'commit PROGRESS.md' "$f" && { echo "README tells the operator to commit PROGRESS.md"; bad=1; }
+    # Harness-support wording must not claim a live validation that was never run (no live-CLI evidence in the repo)
+    for doc in "$ROOT/README.md" "$ROOT/AGENTS.md"; do
+        grep -iEq '\bnot live\b|not yet validated|live-tested|unverified live' "$doc" && { echo "$doc claims a live validation status: $(grep -iEo '\bnot live\b|not yet validated|live-tested|unverified live' "$doc" | head -1)"; bad=1; }
+    done
     [ "$bad" = 0 ]
 }
 check_readme_keeps_pins; rc=$?
