@@ -156,6 +156,9 @@ class FileOp:
     begin: str | None = None
     end: str | None = None
     recorded: FileRecord | None = None   # what the state last recorded for this path (this harness or another)
+    # Whole-file writes only. The real install copies this file without a hash check (install-global.sh), and any
+    # edit to a recorded file is refused before the ops are planned, so a differing file is not "modified" here.
+    unchecked_copy: bool = False
 
 
 @dataclass(frozen=True)
@@ -424,15 +427,30 @@ def write_state(path: Path, state: InstallState) -> None:
 
 
 @contextlib.contextmanager
-def _state_lock(state_file: Path, may_create: bool) -> Iterator[None]:
+def _state_lock(state_file: Path, may_create: bool, dry_run: bool = False) -> Iterator[None]:
     """Exclusive lock over one run's read-state, apply and write-state span. Without it, two installers on one home
     both read the old state and the later write drops the other's records. A run that may not create the state
-    directory (dry run, uninstall) and finds none takes no lock and creates nothing."""
+    directory (dry run, uninstall) and finds none takes no lock and creates nothing. A dry run writes nothing, the
+    lock file included: it shares the writers' lock when that file exists, and takes none when it does not."""
+    lock = state_file.with_name(state_file.name + ".lock")
+    if dry_run:
+        try:
+            handle = open(lock, "r", encoding="utf-8")
+        except FileNotFoundError:
+            yield
+            return
+        with handle:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_SH)
+            try:
+                yield
+            finally:
+                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+        return
     if not may_create and not state_file.parent.is_dir():
         yield
         return
     state_file.parent.mkdir(parents=True, exist_ok=True)
-    with open(state_file.with_name(state_file.name + ".lock"), "a", encoding="utf-8") as handle:
+    with open(lock, "a", encoding="utf-8") as handle:
         fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
         try:
             yield
@@ -797,7 +815,8 @@ def _decide_write(op: FileOp, current: bytes | None, opts: InstallOptions) -> tu
     else:
         payload = op.data
         owned_now = None if current is None else _digest(current)
-        modified = current is not None and (op.recorded is None or owned_now != op.recorded.sha256)
+        modified = (not op.unchecked_copy and current is not None
+                    and (op.recorded is None or owned_now != op.recorded.sha256))
         record = FileRecord(sha256=_digest(payload), ownership=op.ownership)
     if current is not None and payload == current:
         return "unchanged", None, record, ""
@@ -943,11 +962,15 @@ def _partial_records(state: InstallState, key: str, report: ApplyReport) -> dict
 
 # ── CLI ──────────────────────────────────────────────────────────────────────
 
-def _print_install(key: str, report: ApplyReport, commit: str, first: bool) -> None:
-    if first:
-        print(f"{key}: installed at {commit[:12]} — {len(report.written)} written, {len(report.unchanged)} unchanged")
-    elif not report.changed and not report.kept:
+def _print_install(key: str, report: ApplyReport, commit: str, first: bool, dry_run: bool = False) -> None:
+    if not first and not report.changed and not report.kept:
+        # A dry run that would change nothing says what the real run says, so the two never disagree.
         print(f"{key}: up to date at {commit[:12]}")
+    elif dry_run:
+        print(f"{key}: would {'install' if first else 'update'} at {commit[:12]} — {len(report.written)} to write, "
+              f"{len(report.unchanged)} unchanged, {len(report.deleted)} to remove")
+    elif first:
+        print(f"{key}: installed at {commit[:12]} — {len(report.written)} written, {len(report.unchanged)} unchanged")
     else:
         print(f"{key}: {commit[:12]} — {len(report.written)} written, {len(report.unchanged)} unchanged, "
               f"{len(report.deleted)} removed")
@@ -1021,7 +1044,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     may_create = not args.dry_run and not args.uninstall
-    with _state_lock(state_file, may_create):
+    with _state_lock(state_file, may_create, dry_run=args.dry_run):
         try:
             state = read_state(state_file)
             rebuilt = False
@@ -1082,7 +1105,7 @@ def main(argv: list[str] | None = None) -> int:
                 same = current is not None and current.commit == commit and not report.changed
                 installed_at = current.installed_at if same and current is not None else now
                 state = with_harness(state, key, report.records, commit, installed_at)
-                _print_install(key, report, commit, first=current is None)
+                _print_install(key, report, commit, first=current is None, dry_run=args.dry_run)
                 bootstrap = spec.bootstrap
                 if bootstrap.kind == "print":
                     print(f"  reference from your harness instructions: {home / bootstrap.target}")

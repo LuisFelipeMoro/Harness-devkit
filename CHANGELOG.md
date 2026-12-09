@@ -33,6 +33,10 @@
 - **CI actions pinned by commit SHA**, with a contract check that fails on a tag-pinned `uses:` line.
 - **Tautology rule widened.** A test that mirrors the implementation, or tests internals rather than behaviour, is a MAJOR finding like an asserted literal or a mocked-away system under test. `qa` counts a surviving mutant on a changed line as a gap.
 
+### Fixed
+
+- **`install.sh --dry-run` works for every harness.** The Claude adapter refused a dry run, so a default dry run exited 1; it now plans without running `install-global.sh` and counts what the copy would write. Dry runs report `would install|update at <commit> — N to write, M unchanged, K to remove`, never "installed … written". A Claude dry run does not count the `settings.json` wiring or the `CLAUDE.md` include line.
+
 ### Known limits
 
 - `install.sh` is 691 lines: the machine bootstrap and selection UI. The install and uninstall logic lives in `harness_install.py`.

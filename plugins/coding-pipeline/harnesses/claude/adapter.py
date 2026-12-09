@@ -5,6 +5,7 @@
 # install state can later drive a per-file uninstall. settings.json and CLAUDE.md are not recorded.
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import os
 import subprocess
@@ -54,7 +55,8 @@ def _refuse_user_edits(src: Path, home: Path, opts: InstallOptions) -> None:
 
 
 def _recorded_pairs(src: Path) -> list[tuple[str, Path]]:
-    """(home-relative path under .claude, source file) for every file install-global.sh copies."""
+    """(home-relative path under .claude, source file) for every file install-global.sh copies. Must mirror its cp
+    lines: a dry run reports only these files (and the skills), so a copied file missing here goes unreported."""
     plugins = src / "plugins"
     core = plugins / "coding-pipeline"
     pairs: list[tuple[str, Path]] = []
@@ -79,13 +81,15 @@ def _recorded_pairs(src: Path) -> list[tuple[str, Path]]:
 
 
 def adapter_claude(spec: HarnessSpec, src: Path, home: Path, opts: InstallOptions) -> list[FileOp]:
-    if opts.dry_run:
-        raise ValueError("claude: --dry-run is not supported; the install step writes before it can be planned")
     _refuse_user_edits(src, home, opts)
-    _run_install_global(src, home)
-    ops = copy_skills(spec, src, home)
+    # A dry run skips the copy: the ops below then compare each source with what is on disk, so apply() reports
+    # exactly the files install-global.sh would write. settings.json and CLAUDE.md are not ops, so not counted.
+    if not opts.dry_run:
+        _run_install_global(src, home)
+    # install-global.sh overwrites every one of these files, so the dry run must count them as written, not kept.
+    ops = [dataclasses.replace(op, unchecked_copy=True) for op in copy_skills(spec, src, home)]
     for rel, source in _recorded_pairs(src):
-        ops.append(read_op(f".claude/{rel}", source, home, "whole"))
+        ops.append(dataclasses.replace(read_op(f".claude/{rel}", source, home, "whole"), unchecked_copy=True))
     return ops
 
 
