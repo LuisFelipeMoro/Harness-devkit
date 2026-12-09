@@ -77,103 +77,106 @@ for target in sys.stdin.read().split("\n"):
 # names and kinds it would in the tree) plus the new test files; the shared script alone decides
 # pairing, so this guard carries no naming rule. Runs in a subshell so the mirror is removed on
 # every exit path. Prints the reason and exits 1 on the shared script's naming verdict or on the
-# WORK_BUDGET refusal; every other outcome exits 0 (fail open).
+# WORK_BUDGET refusal; every other outcome exits 0 (fail open). Each helper takes its inputs as
+# arguments and answers on stdout or by exit status: none writes a variable it did not declare.
 judge_all() {
-    local shared="$1" pairs="$2" WORK=0
-    # The arrays below are read and filled by the helpers this function calls (dynamic scope).
-    local rels=() reldirs=() realdirs=() dirs=()
+    local shared="$1" pairs="$2" dirmap work rel n=0
+    local rels=()
+    while IFS= read -r rel; do
+        n=$((n + 1))
+        # pairs alternates absolute and relative paths; the relative one is every second line.
+        [ $((n % 2)) -eq 0 ] && rels+=("$rel")
+    done <<< "$pairs"
+    [ "${#rels[@]}" -gt 0 ] || exit 0
+    dirmap="$(target_dirs "$pairs")"
+    work="$(patch_work "${#rels[@]}" "$dirmap")"
+    if [ "$work" -gt "$WORK_BUDGET" ]; then
+        printf '%s' "go-test-name: the new test files of this patch cost $work units to judge (the sibling .go files of their directories plus the new test files), over the $WORK_BUDGET-unit work budget this guard judges per call — split the patch so every new test file is judged."
+        exit 1
+    fi
     # SCRATCH is global on purpose: the EXIT trap runs after this function's locals are gone.
     SCRATCH=""
     trap '[ -z "$SCRATCH" ] || rm -rf "$SCRATCH"' EXIT
     SCRATCH="$(mktemp -d "${TMPDIR:-/tmp}/go-test-name.XXXXXX")" || exit 0
-    target_dirs "$pairs"
-    [ "${#rels[@]}" -gt 0 ] || exit 0
-    patch_work
-    if [ "$WORK" -gt "$WORK_BUDGET" ]; then
-        printf '%s' "go-test-name: the new test files of this patch cost $WORK units to judge (the sibling .go files of their directories plus the new test files), over the $WORK_BUDGET-unit work budget this guard judges per call — split the patch so every new test file is judged."
-        exit 1
-    fi
-    build_mirror || exit 0
-    run_shared "$shared"
+    build_mirror "$SCRATCH" "$dirmap" "${rels[@]}" || exit 0
+    run_shared "$shared" "$SCRATCH" "${rels[@]}"
 }
 
-# target_dirs <pairs> — fills rels (each new test's relative path), reldirs (each distinct relative
-# directory once), realdirs (its real absolute directory) and dirs (its scratch directory). The
-# collision check in new_test_pairs guarantees one real directory per relative directory.
+# target_dirs <pairs> — prints each distinct judged directory once, as two lines: its path relative
+# to cwd ("." for cwd itself), then its real absolute path. The collision check in new_test_pairs
+# guarantees one real directory per relative directory.
 target_dirs() {
-    local abs rel reldir r known realdir
+    local abs rel reldir r known
+    local seen=()
     while IFS= read -r abs && IFS= read -r rel; do
         case "$rel" in
             */*) reldir="${rel%/*}" ;;
             *) reldir="." ;;
         esac
-        rels+=("$rel")
         known=0
-        if [ "${#reldirs[@]}" -gt 0 ]; then
-            for r in "${reldirs[@]}"; do
+        if [ "${#seen[@]}" -gt 0 ]; then
+            for r in "${seen[@]}"; do
                 [ "$r" = "$reldir" ] && known=1 && break
             done
         fi
         [ "$known" -eq 1 ] && continue
-        reldirs+=("$reldir")
-        dirs+=("$SCRATCH/$reldir")
-        realdir="${abs%/*}"
-        [ -n "$realdir" ] || realdir="/"
-        realdirs+=("$realdir")
-    done <<< "$pairs"
+        seen+=("$reldir")
+        printf '%s\n%s\n' "$reldir" "${abs%/*}"
+    done <<< "$1"
 }
 
-# patch_work — sets WORK: one unit per new test file, plus one per sibling *.go entry (test files
-# included) of every judged directory. Counted by glob before any mirror entry is made, so a patch
-# over WORK_BUDGET is refused whatever its path count.
+# patch_work <new-tests> <dirmap> — prints the cost: one unit per new test file, plus one per
+# sibling *.go entry (test files included) of every judged directory. Counted by glob before any
+# mirror entry is made, so a patch over WORK_BUDGET is refused whatever its path count.
 patch_work() {
-    local realdir sibs
-    WORK="${#rels[@]}"
+    local work="$1" reldir realdir sibs
     shopt -s nullglob dotglob
-    for realdir in "${realdirs[@]}"; do
-        sibs=("$realdir"/*.go)
-        WORK=$((WORK + ${#sibs[@]}))
-    done
+    while IFS= read -r reldir && IFS= read -r realdir; do
+        sibs=("${realdir:-/}"/*.go)
+        work=$((work + ${#sibs[@]}))
+    done <<< "$2"
     shopt -u nullglob dotglob
+    printf '%s\n' "$work"
 }
 
-# mirror_entry <src> <dst> — makes <dst> the kind of entry <src> is, for every test the shared script
-# runs on it: a regular file, a directory, or (for a dangling link) a link to nothing.
+# mirror_entry <src> <dst> <scratch> — makes <dst> the kind of entry <src> is, for every test the
+# shared script runs on it: a regular file, a directory, or (for a dangling link) a link to nothing.
 mirror_entry() {
     if [ -f "$1" ]; then
         : > "$2"
     elif [ -e "$1" ]; then
         mkdir "$2"
     elif [ -L "$1" ]; then
-        ln -s "$SCRATCH/no-such-target" "$2"
+        ln -s "$3/no-such-target" "$2"
     fi
 }
 
-# build_mirror — the scratch copy: every judged directory's sibling *.go entries, then the new test
-# files. Nothing is paired here; the shared script reads the mirror exactly as it would the tree.
+# build_mirror <scratch> <dirmap> <rel>... — the scratch copy: every judged directory's sibling *.go
+# entries, then the new test files. Nothing is paired here; the shared script reads the mirror
+# exactly as it would the tree. Exit status 1 on any fault.
 build_mirror() {
-    local k=0 realdir dir c rel
-    mkdir -p "${dirs[@]}" || return 1
+    local scratch="$1" dirmap="$2" reldir realdir c rel
+    shift 2
     shopt -s nullglob dotglob
-    for realdir in "${realdirs[@]}"; do
-        dir="${dirs[$k]}"
-        k=$((k + 1))
-        for c in "$realdir"/*.go; do
-            mirror_entry "$c" "$dir/${c##*/}" || return 1
+    while IFS= read -r reldir && IFS= read -r realdir; do
+        mkdir -p "$scratch/$reldir" || return 1
+        for c in "${realdir:-/}"/*.go; do
+            mirror_entry "$c" "$scratch/$reldir/${c##*/}" "$scratch" || return 1
         done
-    done
+    done <<< "$dirmap"
     shopt -u nullglob dotglob
-    for rel in "${rels[@]}"; do
-        : > "$SCRATCH/$rel" || return 1
+    for rel in "$@"; do
+        : > "$scratch/$rel" || return 1
     done
     return 0
 }
 
-# run_shared <shared> — the shared naming script over every new test, run inside the mirror. Exit 1
-# with its breach text when it names one; any other outcome (0, or a fault) passes.
+# run_shared <shared> <scratch> <rel>... — the shared naming script over every new test, run inside
+# the mirror. Exit 1 with its breach text when it names one; any other outcome (0, or a fault) passes.
 run_shared() {
-    local out rc
-    out="$(cd "$SCRATCH" && bash "$1" "${rels[@]}" 2>&1)"
+    local shared="$1" scratch="$2" out rc
+    shift 2
+    out="$(cd "$scratch" && bash "$shared" "$@" 2>&1)"
     rc=$?
     if [ "$rc" -eq 1 ]; then
         printf '%s' "$out"

@@ -1436,6 +1436,12 @@ sl_expect "sl_go_guard_middle_path" go-test-name-guard.sh "$SL/mid-go.json" 2 "o
 mkdir -p "$SL/cw/q"
 sl_payload "$SL/collide.json" "$SL/cw" "" "" 0 q/a_test.go /q/b_test.go
 sl_expect "sl_go_guard_dir_collision" go-test-name-guard.sh "$SL/collide.json" 2 "split the patch"
+# rm_go_guard_dotfile_source: the directory's only non-test source is a dotfile. The shared script
+# counts it (dotglob), so a new unpaired test there is a breach; the guard's mirror must carry the
+# dotfile too, or it reads the directory as test-only and waves the file through.
+mkdir -p "$SL/dot/i" && : > "$SL/dot/i/.only.go"
+sl_payload "$SL/dot.json" "$SL/dot" "" "" 0 i/q_test.go
+sl_expect "rm_go_guard_dotfile_source" go-test-name-guard.sh "$SL/dot.json" 2 "no q.go in"
 rm -rf "$SL"
 
 # ── guard block reasons reach stderr (T16) ───────────────────────────────────
