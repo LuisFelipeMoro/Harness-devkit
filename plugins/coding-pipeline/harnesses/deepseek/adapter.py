@@ -85,16 +85,12 @@ def _agents_md_op(core: Path, home: Path, key: str) -> FileOp:
 def adapter_deepseek(spec: HarnessSpec, src: Path, home: Path, opts: InstallOptions) -> list[FileOp]:
     core = src / "plugins" / "coding-pipeline"
     profile = opts.dsh_profile or DEFAULT_PROFILE
-    notes: list[str] = []
-    ops = [
+    return [
         *copy_skills(spec, src, home),
         *copy_devkit_home(src, home),
         tools_md_op(src, home, spec.key),
         harness_json_op(src, home, spec.key),
-        _bridge_op(spec, core, home, notes),
+        _bridge_op(spec, core, home, opts.notes),
         _profile_op(home, profile),
         _agents_md_op(core, home, spec.key),
     ]
-    for note in notes:
-        print(f"{spec.key}: {note}")
-    return ops

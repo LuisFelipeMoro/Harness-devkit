@@ -103,15 +103,12 @@ def _hooks_flag_enabled(config: Path) -> bool:
     return False
 
 
-def _hooks_op(spec: HarnessSpec, core: Path, home: Path) -> FileOp:
-    notes: list[str] = []
-    doc = _hooks_doc(spec, core, notes)
-    for note in notes:
-        print(f"{spec.key}: {note}")
-    print(f"{spec.key}: hooks need review before they run: open /hooks in Codex and trust the devkit hooks "
-          "(untrusted hooks never run)")
+def _hooks_op(spec: HarnessSpec, core: Path, home: Path, opts: InstallOptions) -> FileOp:
+    doc = _hooks_doc(spec, core, opts.notes)
+    opts.notes.append("hooks need review before they run: open /hooks in Codex and trust the devkit hooks "
+                      "(untrusted hooks never run)")
     if not _hooks_flag_enabled(home / ".codex" / "config.toml"):
-        print(f"{spec.key}: {HOOKS_FLAG_HINT}")
+        opts.actions.append(HOOKS_FLAG_HINT)
     rel = ".codex/hooks.json"
     return FileOp(action="write", rel=rel, target=home / rel,
                   data=(json.dumps(doc, indent=2) + "\n").encode("utf-8"), ownership="json-entries")
@@ -134,6 +131,6 @@ def adapter_codex(spec: HarnessSpec, src: Path, home: Path, opts: InstallOptions
         tools_md_op(src, home, spec.key),
         harness_json_op(src, home, spec.key),
         *_agent_ops(spec, core, home),
-        _hooks_op(spec, core, home),
+        _hooks_op(spec, core, home, opts),
         _agents_md_op(core, home),
     ]

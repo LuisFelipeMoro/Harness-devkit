@@ -37,6 +37,7 @@
 
 - **`install.sh --dry-run` works for every harness.** The Claude adapter refused a dry run, so a default dry run exited 1; it now plans without running `install-global.sh` and counts what the copy would write. Dry runs report `would install|update at <commit> — N to write, M unchanged, K to remove`, never "installed … written". A Claude dry run does not count the `settings.json` wiring or the `CLAUDE.md` include line.
 - **No `find: stdout` message on push.** `dup-gate.sh` stopped reading `find` at the first source file while `find` was still writing; git runs hooks with SIGPIPE ignored, so every push printed `find: stdout: Undefined error: 0` (macOS). The walk now drains the rest with `cat`.
+- **Quiet re-runs.** `install.sh` repeated every harness's notes on each run, even with nothing to install. Notes now print on a harness's first install, when its files change, or with the new `--verbose` flag. The Codex `config.toml` hooks-flag hint still prints every run while the flag is off.
 
 ### Known limits
 

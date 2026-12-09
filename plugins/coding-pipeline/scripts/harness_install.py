@@ -167,6 +167,10 @@ class InstallOptions:
     dry_run: bool = False
     dsh_profile: str | None = None
     recorded: dict[str, FileRecord] = field(default_factory=dict)   # this harness's files as state last recorded them
+    # Adapters append here instead of printing. notes print on a first install, a run that writes, or --verbose;
+    # actions print every run, because each one names a step the user still has to take.
+    notes: list[str] = field(default_factory=list)
+    actions: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -1019,6 +1023,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--src", type=Path, default=REPO_ROOT, help="source checkout (default: this repo)")
     parser.add_argument("--dry-run", action="store_true", help="report what would change; write nothing")
     parser.add_argument("--force", action="store_true", help="replace user-modified files; rebuild a corrupt state")
+    parser.add_argument("--verbose", action="store_true",
+                        help="print each harness's notes even when it is up to date")
     parser.add_argument("--dsh-profile", default=None, help="DeepSeek profile name ([A-Za-z0-9_-]{1,64})")
     args = parser.parse_args(argv)
     if args.home is not None and ".." in args.home.parts:
@@ -1088,8 +1094,11 @@ def main(argv: list[str] | None = None) -> int:
                 spec = registry[key]
                 current = state.harnesses.get(key)
                 report = ApplyReport()
+                notes: list[str] = []
+                actions: list[str] = []
                 try:
-                    ops = plan_install(key, spec, src, home, state, opts)
+                    ops = plan_install(key, spec, src, home, state,
+                                       dataclasses.replace(opts, notes=notes, actions=actions))
                     apply(ops, home, opts, report)
                 except (OSError, ValueError) as exc:
                     print(f"{key}: aborted — {exc}", file=sys.stderr)
@@ -1106,6 +1115,11 @@ def main(argv: list[str] | None = None) -> int:
                 installed_at = current.installed_at if same and current is not None else now
                 state = with_harness(state, key, report.records, commit, installed_at)
                 _print_install(key, report, commit, first=current is None, dry_run=args.dry_run)
+                if args.verbose or current is None or report.changed:
+                    for note in notes:
+                        print(f"  {note}")
+                for action in actions:
+                    print(f"  {action}")
                 bootstrap = spec.bootstrap
                 if bootstrap.kind == "print":
                     print(f"  reference from your harness instructions: {home / bootstrap.target}")

@@ -22,6 +22,7 @@
 #   bash install.sh --dsh-profile NAME       # DeepSeek profile to configure
 #   bash install.sh --home DIR               # target home (default: $HOME)
 #   bash install.sh --dry-run                # print what would happen
+#   bash install.sh --verbose                # print harness notes even when up to date
 #
 # Deliberately does NOT pipe a downloaded script into a shell — the devkit's own
 # destructive-guard blocks that shape, and an installer that breaks its own rule
@@ -38,6 +39,7 @@ ASSUME_YES=0
 CHECK_ONLY=0
 SKIP_DEPS=0
 DRY_RUN=0
+VERBOSE=0
 SKIP_CLAUDE_MEM=0
 FORCE=0
 ALL_HARNESSES=0
@@ -66,6 +68,7 @@ while [ "$#" -gt 0 ]; do
         --no-deps)   SKIP_DEPS=1 ;;
         --no-claude-mem) SKIP_CLAUDE_MEM=1 ;;
         --dry-run)   DRY_RUN=1 ;;
+        --verbose)   VERBOSE=1 ;;
         --force)     FORCE=1 ;;
         --all)       ALL_HARNESSES=1 ;;
         --harness)   [ "$#" -ge 2 ] || usage_fail "--harness needs a key list, e.g. --harness claude,codex"
@@ -602,6 +605,7 @@ run_core() {   # run_core <--check|--harness|--uninstall> [comma-list]
     [ "$HOME_GIVEN" = 1 ] && set -- "$@" --home "$TARGET_HOME"
     [ "$FORCE" = 1 ] && set -- "$@" --force
     [ "$DRY_RUN" = 1 ] && set -- "$@" --dry-run
+    [ "$VERBOSE" = 1 ] && set -- "$@" --verbose
     [ -z "$DSH_PROFILE" ] || set -- "$@" --dsh-profile "$DSH_PROFILE"
     "$@"
 }
