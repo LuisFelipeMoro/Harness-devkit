@@ -966,7 +966,8 @@ def _partial_records(state: InstallState, key: str, report: ApplyReport) -> dict
 
 # ── CLI ──────────────────────────────────────────────────────────────────────
 
-def _print_install(key: str, report: ApplyReport, commit: str, first: bool, dry_run: bool = False) -> None:
+def _print_install(key: str, report: ApplyReport, commit: str, first: bool, dry_run: bool = False,
+                   verbose: bool = False) -> None:
     if not first and not report.changed and not report.kept:
         # A dry run that would change nothing says what the real run says, so the two never disagree.
         print(f"{key}: up to date at {commit[:12]}")
@@ -980,8 +981,17 @@ def _print_install(key: str, report: ApplyReport, commit: str, first: bool, dry_
               f"{len(report.deleted)} removed")
     for line in report.kept:
         print(f"  kept: {line}")
-    for rel in report.released:
-        print(f"  kept (used by another harness): {rel}")
+    _print_released(report, verbose)
+
+
+def _print_released(report: ApplyReport, verbose: bool) -> None:
+    """A shared file left for another harness is routine: one count line, each path only under --verbose."""
+    if not report.released:
+        return
+    print(f"  {len(report.released)} kept (used by another harness)")
+    if verbose:
+        for rel in report.released:
+            print(f"    {rel}")
 
 
 def _run_check(home: Path, state_file: Path, source: str | None) -> int:
@@ -1024,7 +1034,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--dry-run", action="store_true", help="report what would change; write nothing")
     parser.add_argument("--force", action="store_true", help="replace user-modified files; rebuild a corrupt state")
     parser.add_argument("--verbose", action="store_true",
-                        help="print each harness's notes even when it is up to date")
+                        help="print every harness note, and each shared file kept for another harness")
     parser.add_argument("--dsh-profile", default=None, help="DeepSeek profile name ([A-Za-z0-9_-]{1,64})")
     args = parser.parse_args(argv)
     if args.home is not None and ".." in args.home.parts:
@@ -1082,13 +1092,12 @@ def main(argv: list[str] | None = None) -> int:
                     failures += 1
                     continue
                 state = with_harness(state, key, report.records, record.commit, record.installed_at)
-                print(f"{key}: {len(report.deleted)} removed, {len(report.released)} released")
+                print(f"{key}: {len(report.deleted)} removed")
                 for note in notes:
                     print(f"  {note}")
                 for line in report.kept:
                     print(f"  kept: {line}")
-                for rel in report.released:
-                    print(f"  kept (used by another harness): {rel}")
+                _print_released(report, args.verbose)
         else:
             for key in keys:
                 spec = registry[key]
@@ -1114,7 +1123,7 @@ def main(argv: list[str] | None = None) -> int:
                 same = current is not None and current.commit == commit and not report.changed
                 installed_at = current.installed_at if same and current is not None else now
                 state = with_harness(state, key, report.records, commit, installed_at)
-                _print_install(key, report, commit, first=current is None, dry_run=args.dry_run)
+                _print_install(key, report, commit, first=current is None, dry_run=args.dry_run, verbose=args.verbose)
                 if args.verbose or current is None or report.changed:
                     for note in notes:
                         print(f"  {note}")

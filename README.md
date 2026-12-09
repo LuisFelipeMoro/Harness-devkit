@@ -161,7 +161,7 @@ Other flags:
 | `--force` | Replaces files you have modified |
 | `--dsh-profile NAME` | The DSH profile to configure |
 | `--home DIR` | Installs into another home (used by the tests) |
-| `--verbose` | Prints each harness's notes even when it is up to date |
+| `--verbose` | Prints every harness note, and each shared file an uninstall keeps for another harness |
 
 Re-running is the normal case: a harness whose recorded commit already matches the source is left alone, and its notes (unsupported hooks, steps a harness needs) print only on its first install or when its files change. A step you still owe, such as the Codex `config.toml` hooks flag, prints every run until it is done.
 

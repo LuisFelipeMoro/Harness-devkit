@@ -1157,5 +1157,19 @@ if [ "$rc1" = 0 ] && [ "$rc2" = 0 ] && printf '%s' "$out1" | grep -qF 'Restart C
 check "qn_restart_only_when_settings_change" "exits=$rc1/$rc2, the first install lacks the notice, or the re-run repeats it: [$out1] [$out2]" $r
 rm -rf "$H" "$W"
 
+# qn_uninstall_counts_shared — an uninstall that leaves shared files for another harness says how many in one line,
+# not one line per file (it printed 167 per harness); --verbose still lists each path.
+H="$(newhome)"; W="$(newhome)"
+( cd "$W" && python3 -I "$HI" --harness codex,opencode --home "$H" >/dev/null 2>&1 ); irc=$?
+out1="$( cd "$W" && python3 -I "$HI" --uninstall opencode --home "$H" 2>&1 )"; rc1=$?
+( cd "$W" && python3 -I "$HI" --harness opencode --home "$H" >/dev/null 2>&1 )
+out2="$( cd "$W" && python3 -I "$HI" --uninstall opencode --home "$H" --verbose 2>&1 )"; rc2=$?
+if [ "$irc" = 0 ] && [ "$rc1" = 0 ] && [ "$rc2" = 0 ] \
+    && printf '%s\n' "$out1" | grep -qE '^  [0-9]+ kept \(used by another harness\)$' \
+    && ! printf '%s' "$out1" | grep -qF '.agents/harness-devkit/STANDARDS.md' \
+    && printf '%s' "$out2" | grep -qF '.agents/harness-devkit/STANDARDS.md'; then r=0; else r=1; fi
+check "qn_uninstall_counts_shared" "exits=$irc/$rc1/$rc2, no count line, paths listed without --verbose, or missing with it: [$(printf '%s' "$out1" | head -5)] [$(printf '%s' "$out2" | head -5)]" $r
+rm -rf "$H" "$W"
+
 echo "harness install tests: $pass passed, exit=$fail"
 exit $fail

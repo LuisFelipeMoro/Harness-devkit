@@ -22,7 +22,7 @@
 #   bash install.sh --dsh-profile NAME       # DeepSeek profile to configure
 #   bash install.sh --home DIR               # target home (default: $HOME)
 #   bash install.sh --dry-run                # print what would happen
-#   bash install.sh --verbose                # print harness notes even when up to date
+#   bash install.sh --verbose                # print every note and each shared file kept
 #
 # Deliberately does NOT pipe a downloaded script into a shell — the devkit's own
 # destructive-guard blocks that shape, and an installer that breaks its own rule
