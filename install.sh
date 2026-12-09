@@ -661,6 +661,9 @@ if [ "$CHECK_ONLY" = "1" ]; then
 fi
 
 say "  harnesses: $SELECTED"
+# The restart notice at the end is for a changed settings.json only (claude-mem in step 2 or the hook wiring in
+# step 3); on an up-to-date re-run it is noise.
+settings_before="$(cksum "$CLAUDE_DIR/settings.json" 2>/dev/null || true)"
 step "2/4  dependencies"
 if [ "$SKIP_DEPS" = "1" ]; then
     warn "--no-deps: skipping package installation"
@@ -675,6 +678,7 @@ fi
 
 step "3/4  harness installs → $TARGET_HOME"
 run_core --harness "$SELECTED" || die "harness install failed — see above"
+settings_after="$(cksum "$CLAUDE_DIR/settings.json" 2>/dev/null || true)"
 offer_cli_installs
 
 step "4/4  verify wiring"
@@ -688,7 +692,7 @@ else
 fi
 
 step "done"
-if has_harness claude; then
+if has_harness claude && [ "$settings_before" != "$settings_after" ]; then
     say "  Restart Claude Code so it re-reads ~/.claude/settings.json."
 fi
 say "  Verify any time with: bash $SOURCE_DIR/install.sh --check"

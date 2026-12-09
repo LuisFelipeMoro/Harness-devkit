@@ -1118,11 +1118,10 @@ def main(argv: list[str] | None = None) -> int:
                 if args.verbose or current is None or report.changed:
                     for note in notes:
                         print(f"  {note}")
+                    if spec.bootstrap.kind == "print":
+                        print(f"  reference from your harness instructions: {home / spec.bootstrap.target}")
                 for action in actions:
                     print(f"  {action}")
-                bootstrap = spec.bootstrap
-                if bootstrap.kind == "print":
-                    print(f"  reference from your harness instructions: {home / bootstrap.target}")
 
         if not args.dry_run and (state != original or rebuilt):
             try:

@@ -1137,5 +1137,25 @@ if [ "$rc" = 0 ] && printf '%s' "$out" | grep -qF 'need review before they run';
 check "qn_install_sh_verbose" "install.sh --verbose exit=$rc, or no trust note on an up-to-date home: $out" $r
 rm -rf "$QN" "$QW"
 
+# qn_generic_reference_quiet — the generic harness's "reference from your harness instructions" line is a note too:
+# it prints on the first install and not on an up-to-date re-run.
+H="$(newhome)"; W="$(newhome)"
+out1="$( cd "$W" && python3 -I "$HI" --harness generic --home "$H" 2>&1 )"; rc1=$?
+out2="$( cd "$W" && python3 -I "$HI" --harness generic --home "$H" 2>&1 )"; rc2=$?
+if [ "$rc1" = 0 ] && [ "$rc2" = 0 ] && printf '%s' "$out1" | grep -qF 'reference from your harness instructions' \
+    && ! printf '%s' "$out2" | grep -qF 'reference from your harness instructions'; then r=0; else r=1; fi
+check "qn_generic_reference_quiet" "exits=$rc1/$rc2, the first install lacks the line, or the re-run repeats it: [$out1] [$out2]" $r
+rm -rf "$H" "$W"
+
+# qn_restart_only_when_settings_change — "Restart Claude Code" is for a changed settings.json: the first claude
+# install wires the hooks and says it; an up-to-date re-run changes nothing and stays quiet.
+H="$(newhome)"; W="$(newhome)"
+out1="$( cd "$W" && bash "$REPO/install.sh" --harness claude --yes --no-deps --no-claude-mem --home "$H" </dev/null 2>&1 )"; rc1=$?
+out2="$( cd "$W" && bash "$REPO/install.sh" --harness claude --yes --no-deps --no-claude-mem --home "$H" </dev/null 2>&1 )"; rc2=$?
+if [ "$rc1" = 0 ] && [ "$rc2" = 0 ] && printf '%s' "$out1" | grep -qF 'Restart Claude Code' \
+    && ! printf '%s' "$out2" | grep -qF 'Restart Claude Code'; then r=0; else r=1; fi
+check "qn_restart_only_when_settings_change" "exits=$rc1/$rc2, the first install lacks the notice, or the re-run repeats it: [$out1] [$out2]" $r
+rm -rf "$H" "$W"
+
 echo "harness install tests: $pass passed, exit=$fail"
 exit $fail
