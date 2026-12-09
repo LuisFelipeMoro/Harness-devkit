@@ -359,6 +359,16 @@ if [ "$rc" = "1" ] && printf '%s' "$out" | grep -q "counted 0 lines" \
     && ! printf '%s' "$out" | grep -q "no source files to measure"; then ok=0; else ok=1; fi
 gate_check "dup-gate: source beside ignored dirs still found" "$ok"
 
+# The source walk stops at the first scannable file. It must stop find cleanly: git runs hooks with SIGPIPE
+# ignored, so a find still writing into a closed pipe prints "find: stdout: …" (EPIPE) on every push. The tree
+# holds enough names to overflow a pipe buffer, so find is still writing when the walk returns.
+d="$(dup_tree dup-walk-epipe src/a.go)"
+( cd "$d" && mkdir -p many && i=0 && while [ "$i" -lt 2500 ]; do : > "many/source_file_with_a_long_enough_name_$i.go"; i=$((i + 1)); done )
+out="$( cd "$d" && PATH="$WORK/dup-walk-epipe-bin:/usr/bin:/bin" bash -c 'trap "" PIPE; exec bash "$0" --worktree' "$HOOKS/dup-gate.sh" 2>&1 )"; rc=$?
+if [ "$rc" = "1" ] && printf '%s' "$out" | grep -q "counted 0 lines" \
+    && ! printf '%s' "$out" | grep -q "find:"; then ok=0; else ok=1; fi
+gate_check "dup-gate: source walk stops find without an EPIPE message" "$ok"
+
 # ── release-content-guard.sh: PROGRESS.md, handoff snapshots and
 # generated test output must never enter a commit or a push ─────────────────
 # guard_repo <name> — a git repo carrying the real .devkit/release-exclude
