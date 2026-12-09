@@ -815,7 +815,8 @@ def _decide_write(op: FileOp, current: bytes | None, opts: InstallOptions) -> tu
     else:
         payload = op.data
         owned_now = None if current is None else _digest(current)
-        modified = not op.unchecked_copy and current is not None and (op.recorded is None or owned_now != op.recorded.sha256)
+        modified = (not op.unchecked_copy and current is not None
+                    and (op.recorded is None or owned_now != op.recorded.sha256))
         record = FileRecord(sha256=_digest(payload), ownership=op.ownership)
     if current is not None and payload == current:
         return "unchanged", None, record, ""
