@@ -1020,5 +1020,27 @@ if [ "$hj_rc" = 0 ] && [ "$hj_s" = 0 ]; then r=0; else r=1; fi
 check "hd_installed_layout_ships_harness_json" "install exit=$hj_rc, or a harness.json is missing, differs from source, or is not recorded shared" $r
 rm -rf "$HJ"
 
+# dr_claude_dry_run_plans_without_writing — `install.sh --dry-run` must work for claude like every other harness:
+# a fresh home stays byte-identical (install-global.sh never runs), exit 0, and the report counts what would be
+# written. Before the fix the adapter refused dry-run outright, so every dry run of a default install failed.
+H="$(newhome)"; W="$(newhome)"
+before="$(tree_hash "$H")"
+out="$( cd "$W" && python3 -I "$HI" --harness claude --home "$H" --dry-run 2>&1 )"; rc=$?
+after="$(tree_hash "$H")"
+r=0
+[ "$rc" = 0 ] && [ "$before" = "$after" ] && printf '%s' "$out" | grep -qE '^claude: would install at [0-9a-f]{12} — [1-9][0-9]* to write' || r=1
+check "dr_claude_dry_run_plans_without_writing" "dry-run exit=$rc (want 0), the home changed, or the report does not say what would be written: $out" $r
+rm -rf "$H" "$W"
+
+# dr_dry_run_report_says_would — a dry run writes nothing, so its report must not claim files were "written" or the
+# harness "installed": an operator reading it would believe the install already happened.
+H="$(newhome)"
+out="$(python3 -I "$HI" --harness generic --home "$H" --dry-run 2>&1)"; rc=$?
+r=0
+[ "$rc" = 0 ] && printf '%s' "$out" | grep -qE '^generic: would install at [0-9a-f]{12} — [1-9][0-9]* to write' \
+    && ! printf '%s' "$out" | grep -qE 'installed at|[0-9]+ written' || r=1
+check "dr_dry_run_report_says_would" "dry-run exit=$rc, or its report claims an install happened: $out" $r
+rm -rf "$H"
+
 echo "harness install tests: $pass passed, exit=$fail"
 exit $fail

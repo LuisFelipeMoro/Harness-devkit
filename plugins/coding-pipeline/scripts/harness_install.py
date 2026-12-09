@@ -943,8 +943,11 @@ def _partial_records(state: InstallState, key: str, report: ApplyReport) -> dict
 
 # ── CLI ──────────────────────────────────────────────────────────────────────
 
-def _print_install(key: str, report: ApplyReport, commit: str, first: bool) -> None:
-    if first:
+def _print_install(key: str, report: ApplyReport, commit: str, first: bool, dry_run: bool = False) -> None:
+    if dry_run:
+        print(f"{key}: would {'install' if first else 'update'} at {commit[:12]} — {len(report.written)} to write, "
+              f"{len(report.unchanged)} unchanged, {len(report.deleted)} to remove")
+    elif first:
         print(f"{key}: installed at {commit[:12]} — {len(report.written)} written, {len(report.unchanged)} unchanged")
     elif not report.changed and not report.kept:
         print(f"{key}: up to date at {commit[:12]}")
@@ -1082,7 +1085,7 @@ def main(argv: list[str] | None = None) -> int:
                 same = current is not None and current.commit == commit and not report.changed
                 installed_at = current.installed_at if same and current is not None else now
                 state = with_harness(state, key, report.records, commit, installed_at)
-                _print_install(key, report, commit, first=current is None)
+                _print_install(key, report, commit, first=current is None, dry_run=args.dry_run)
                 bootstrap = spec.bootstrap
                 if bootstrap.kind == "print":
                     print(f"  reference from your harness instructions: {home / bootstrap.target}")
