@@ -35,7 +35,7 @@
 
 ### Fixed
 
-- **`install.sh --dry-run` works for every harness.** The Claude adapter refused a dry run, so a default dry run exited 1; it now plans without running `install-global.sh` and counts what the copy would write. Dry runs report `would install|update at <commit> — N to write, M unchanged, K to remove`, never "installed … written".
+- **`install.sh --dry-run` works for every harness.** The Claude adapter refused a dry run, so a default dry run exited 1; it now plans without running `install-global.sh` and counts what the copy would write. Dry runs report `would install|update at <commit> — N to write, M unchanged, K to remove`, never "installed … written". A Claude dry run does not count the `settings.json` wiring or the `CLAUDE.md` include line.
 
 ### Known limits
 

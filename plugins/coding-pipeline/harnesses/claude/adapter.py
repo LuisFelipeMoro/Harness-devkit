@@ -55,7 +55,8 @@ def _refuse_user_edits(src: Path, home: Path, opts: InstallOptions) -> None:
 
 
 def _recorded_pairs(src: Path) -> list[tuple[str, Path]]:
-    """(home-relative path under .claude, source file) for every file install-global.sh copies."""
+    """(home-relative path under .claude, source file) for every file install-global.sh copies. Must mirror its cp
+    lines: a dry run reports only these files (and the skills), so a copied file missing here goes unreported."""
     plugins = src / "plugins"
     core = plugins / "coding-pipeline"
     pairs: list[tuple[str, Path]] = []
