@@ -1,6 +1,6 @@
 {
   "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
-  "name": "claude-devkit",
+  "name": "harness-devkit",
   "description": "Spec-first AI development harness \u2014 manual skills for planning, coding, validating, reviewing and fixing, with multi-language engineering standards and OWASP security gates",
   "owner": {
     "name": "Luis Moro"

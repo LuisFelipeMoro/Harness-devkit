@@ -90,6 +90,13 @@ For each test, ask: *if I broke the implementation, would this test fail — and
 for the right reason?* Flag as a gap when:
 - It only asserts a mock was called — never the real result/side effect.
 - It is so heavily mocked the system-under-test is stubbed away (can never fail).
+- It mirrors the implementation: the expected value is computed with the same formula, helper
+  or constants the code uses (often imported from the module under test), so it agrees with
+  the code by construction, right or wrong. Expected values come from the spec row.
+- It tests internals (private helpers, call order, intermediate state) instead of the behaviour
+  or contract the AC names at the public boundary — it breaks on a refactor and passes on a bug.
+- Where the stack has a mutation tester (Stryker, PIT, mutmut, go-mutesting), a surviving mutant
+  on a changed line is a gap too. It adds to break-run evidence, never replaces it.
 - It asserts on logs/spies but not on the value or state the AC is about.
 - Snapshot tests standing in for behavioural assertions on critical logic — especially a
   snapshot regenerated after the implementation was written, which encodes the bug as expected.
@@ -232,7 +239,7 @@ See `references/quality-gate-reference.md` for complete per-language gate comman
 - Verify code annotations compile and match spec: `rtk swag init ./...` (Go) · `rtk mvn compile` (Java) · `rtk tsc --noEmit` (TS)
 
 Key gates per language (all prefixed with `rtk` — hook intercepts automatically if prefix omitted):
-- **All stacks, before the per-language gates**: `bash ~/.claude/git-hooks/dup-gate.sh --worktree` — Gate PASS = exit 0 (≤ 3% introduced by this change; exit 2 = UNENFORCED, not a pass). Duplication is language-agnostic and invisible to every gate below it: a copy-pasted block lints clean, types clean, and covers clean.
+- **All stacks, before the per-language gates**: `bash git-hooks/dup-gate.sh --worktree` — Gate PASS = exit 0 (≤ 3% introduced by this change; exit 2 = UNENFORCED, not a pass). Duplication is language-agnostic and invisible to every gate below it: a copy-pasted block lints clean, types clean, and covers clean.
 - **Go**: `rtk golangci-lint run` · `rtk go vet ./...` · `rtk go test -race ./...` · `rtk govulncheck ./...`
 - **Go advisory**: `rtk proxy go fix -diff ./...` — report `modernize: ADVISORY {n} files` or `modernize: skipped (toolchain < 1.26)`; advisory rows never cap the score.
 - **JS/TS/React**: `rtk lint` · `rtk tsc --noEmit` · `rtk prettier --check .` · `rtk next build` (Next.js) / `rtk vite build` or `rtk npm run build` (React SPA) · `rtk npm audit --audit-level=high`

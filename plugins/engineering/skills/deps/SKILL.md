@@ -25,11 +25,11 @@ disable-model-invocation: true
 
    A tool that is missing → report `unmeasured: install <tool>`, never "no findings".
 3. **Classify** every direct dependency: `patch` · `minor` · `major` (semver; `0.x` minor bumps count as major) · `vuln` (with advisory id and severity). Indirect dependencies appear only when they carry a vulnerability.
-4. **Read the changelogs** for every minor, major and vuln row: context7 first (`resolve-library-id`, then the docs for the target version), the project's release notes otherwise. Record breaking changes, deprecations the code uses (grep the call sites, cite `file:line`), and the new minimum runtime version.
+4. **Read the changelogs** for every minor, major and vuln row: `fetch-docs` first (the docs for the target version), the project's release notes otherwise. Record breaking changes, deprecations the code uses (grep the call sites, cite `file:line`), and the new minimum runtime version.
 5. **Propose batches**, printed as one table `| Batch | Packages (from → to) | Kind | Breaking changes hitting this code | Risk |`:
    vulnerability fixes first, then all patches together, then minors grouped by ecosystem, then **one batch per major**.
-6. `audit` → stop here. `upgrade` → AskUserQuestion (`multiSelect: true`) over the batches.
-7. **Apply one picked batch at a time**: bump the versions, regenerate the lockfile with the package manager (never hand-edit it), adapt the call sites the changelog named, then run the stack's gates from `coding-pipeline/references/quality-gate-reference.md` plus `bash ~/.claude/git-hooks/dup-gate.sh --worktree`. Gates red → fix within the batch or revert that batch's own edits and report; never carry a red batch into the next.
+6. `audit` → stop here. `upgrade` → `ask-user` (multi-select) over the batches.
+7. **Apply one picked batch at a time**: bump the versions, regenerate the lockfile with the package manager (never hand-edit it), adapt the call sites the changelog named, then run the stack's gates from `coding-pipeline/references/quality-gate-reference.md` plus the dup gate (`coding-pipeline/git-hooks/dup-gate.sh --worktree`). Gates red → fix within the batch or revert that batch's own edits and report; never carry a red batch into the next.
 8. **Report**: per batch — versions, call sites changed, gate line, and anything deferred with its reason.
 
 Next: `/validate-code` on the upgraded diff, then `/review-code`.

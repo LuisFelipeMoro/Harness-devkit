@@ -1,0 +1,36 @@
+{
+  "key": "deepseek",
+  "name": "DeepSeek Harness (DSH)",
+  "order": 4,
+  "detect": "dsh",
+  "skills_dir": ".agents/skills",
+  "shared_skills": true,
+  "hooks": {
+    "shape": "bridge",
+    "unsupported": [],
+    "unsupported_capabilities": [
+      "updatedInput"
+    ]
+  },
+  "tool_names": {
+    "Bash": "bash",
+    "Edit": "edit",
+    "MultiEdit": "edit",
+    "Write": "write",
+    "Task": "subagent",
+    "Read": "read",
+    "Grep": "grep",
+    "Glob": "glob",
+    "Agent": "subagent"
+  },
+  "model_tiers": {},
+  "headless": "deepseek",
+  "install": {
+    "npm": "@deepseek-ai/dsh",
+    "brew": null
+  },
+  "bootstrap": {
+    "kind": "managed-block",
+    "target": ".dsh/AGENTS.md"
+  }
+}

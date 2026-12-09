@@ -1,15 +1,12 @@
 # rote-adapter dispatch template
 
-Dispatch the autonomous rote-adapter sub-agent with this call. The dispatched
+Dispatch the autonomous `rote-adapter` subagent at tier `standard` with this call (`dispatch-subagent rote-adapter standard`). The dispatched
 subagent already carries its persona; do not read the agent file into the main
-context. Use `subagent_type: "coding-pipeline:rote-adapter"` in a plugin install, or
-`"rote-adapter"` in a flat `~/.claude/agents` install.
+context.
 
 ```text
-Agent(
-  description: "rote-adapter — autonomous adapter creation",
-  subagent_type: "coding-pipeline:rote-adapter",
-  model: "sonnet",
+dispatch-subagent rote-adapter standard
+  description: "rote-adapter — autonomous adapter creation"
   prompt: """
 You are the rote-adapter agent — follow your full 8-phase persona.
 
@@ -26,5 +23,4 @@ Return ONLY:
 4. Crystallized flow name (what /rote can now call)
 5. Any manual setup steps remaining for the user (API key env var, OAuth redirect URL, etc.)
 """
-)
 ```

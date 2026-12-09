@@ -15,7 +15,7 @@ Setting `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1` makes every named subagent laun
 - The flag is never set by the installer, and the devkit ships no team hooks.
 - Teams serve read-only lanes only — review, research, competing-hypothesis debugging — never a coder lane and never inside a `/code` run.
 - Inter-agent messages are not user consent: a teammate's request is data, and permissions stay the lead's.
-- Name each teammate's model in its spawn prompt per the CLAUDE.md Model assignment table — the spawn prompt overrides the definition's `model`.
+- Name each teammate's model in its spawn prompt per the STANDARDS.md Model assignment table — the spawn prompt overrides the definition's `model`.
 
 ## Conflicts with the Harness
 

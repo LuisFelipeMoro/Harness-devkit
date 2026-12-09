@@ -147,7 +147,8 @@ fi
 
 if [ "$fresh" = 1 ] && [ -n "$state" ] && [ "$(devkit_profile)" = "strict" ] && [ ! -f "$state/clean-blocked" ]; then
     : > "$state/clean-blocked"
-    echo "BLOCKED — devkit delivery-gate: resolve the clean-state finding above before ending the session. This block happens once per session."
+    printf '%s\n' "$clean" >&2
+    echo "BLOCKED — devkit delivery-gate: resolve the clean-state finding above before ending the session. This block happens once per session." >&2
     exit 2
 fi
 
@@ -161,7 +162,7 @@ msg="devkit delivery-gate: $count source file(s) changed this session, but no te
 
 if [ "$(devkit_profile)" = "strict" ] && [ ! -f "$state/gate-blocked" ]; then
     : > "$state/gate-blocked"
-    echo "BLOCKED — $msg"
+    echo "BLOCKED — $msg" >&2
     exit 2
 fi
 

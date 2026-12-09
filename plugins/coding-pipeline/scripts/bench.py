@@ -34,7 +34,7 @@ CHECK_TIMEOUT_S = 60
 REQUIRED_DIRS = ("seed", "good", "bad")
 TEST_DIRS = frozenset({"tests", "test", "__tests__"})
 PLUGIN_DIR = os.path.normpath(os.path.join(SCRIPT_DIR, ".."))
-PLUGIN_STANDARDS = os.path.join(PLUGIN_DIR, "CLAUDE.md")
+PLUGIN_STANDARDS = os.path.join(PLUGIN_DIR, "STANDARDS.md")
 PLUGIN_MANIFEST = os.path.join(PLUGIN_DIR, ".claude-plugin", "plugin.json")
 DEFAULT_OUT = os.path.normpath(os.path.join(PLUGIN_DIR, "..", "..", "docs", "bench"))
 LIVE_TOOLS = "Read,Edit,Write,Glob,Grep"  # SEC-3: no Bash, no network tools
@@ -446,6 +446,7 @@ def probe_isolation(
                 "bench", PROBE_PROMPT, model, workspace,
                 budget_usd=session_usd, tmp_dir=scratch, allowed_tools=LIVE_TOOLS,
                 timeout_s=SESSION_TIMEOUT_S, runner=runner, extra_args=arm_argv(arm, settings),
+                cli=headless.CLIS["claude"],  # bench arms are Claude-only: the flags are claude's
             )
             verdict = _probe_verdict(arm, workspace, log)
         if verdict is not None:
@@ -500,6 +501,7 @@ def _session(
             "bench", task.prompt, model, workspace,
             budget_usd=session_usd, tmp_dir=scratch, allowed_tools=LIVE_TOOLS,
             timeout_s=SESSION_TIMEOUT_S, runner=runner, extra_args=arm_argv(arm, settings),
+            cli=headless.CLIS["claude"],  # bench arms are Claude-only: the flags are claude's
         )
         passed = run_check(task, workspace)
         skip = frozenset({LOADED_LOG} | ({"CLAUDE.md"} if arm.standards is not None else set()))

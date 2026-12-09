@@ -16,7 +16,8 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 errors = []
-checked = {"manifest": 0, "hook": 0, "link": 0, "agent": 0, "skill": 0, "routing": 0, "desc": 0, "contract": 0, "orphan": 0}
+checked = {"manifest": 0, "hook": 0, "link": 0, "agent": 0, "skill": 0, "routing": 0, "desc": 0, "contract": 0, "orphan": 0,
+           "neutral": 0, "tools": 0, "bash32": 0}
 
 
 def err(kind, where, msg):
@@ -101,7 +102,7 @@ MD_LINK = re.compile(r"\[[^\]]*\]\((?!https?://|#|mailto:)([^)\s]+)\)")
 # plugin's root, the same as a plugin-rooted path does against the file's own plugin.
 # A command span (`python3 scripts/x.py --flag`, `scripts/verify/y.sh --diff $BASE`) names its
 # script first: the path is checked whether the span ends there or runs on into arguments.
-BACKTICK_PATH = re.compile(r"`(?:(?:python3|bash|sh) )?((?:\.\./)*(?:[a-z0-9-]+/)?(?:references|agents|skills|hooks|scripts|git-hooks|codex)/[A-Za-z0-9._/<>-]+\.(?:md|sh|py|json|yml|yaml|toml))(?=`| )")
+BACKTICK_PATH = re.compile(r"`(?:(?:python3|bash|sh) )?((?:\.\./)*(?:[a-z0-9-]+/)?(?:references|agents|skills|hooks|scripts|git-hooks|harnesses)/[A-Za-z0-9._/<>-]+\.(?:md|sh|py|json|yml|yaml|toml))(?=`| )")
 
 for dirpath, dirnames, filenames in os.walk(os.path.join(ROOT, "plugins")):
     dirnames[:] = [d for d in dirnames if d != ".git"]
@@ -261,7 +262,7 @@ CONTRACT = [
      ["release-exclude", "/planning", "/validate-code"], ["commit PROGRESS.md"]),
 
     # standards file: manual skills table, fan-out rules, no roster machinery
-    ("plugins/coding-pipeline/CLAUDE.md",
+    ("plugins/coding-pipeline/STANDARDS.md",
      ["## Skills", "A skill never runs another skill itself", "`/devkit-help`",
       "`AGENTS.md`", "`.claude/rules/`", "Security Defaults and quality gates stay the floor",
       "a second reviewer of the same diff finds what the first did",
@@ -362,7 +363,7 @@ CONTRACT = [
      ["browser-verification.md"], []),
 
     # the renamed skill is pointed to by its new name; the plan template speaks OWASP Top 10:2025
-    ("plugins/coding-pipeline/CLAUDE.md", ["/security-audit"], []),
+    ("plugins/coding-pipeline/STANDARDS.md", ["/security-audit"], []),
     ("README.md", ["/security-audit"], []),
     ("plugins/devtools/skills/devkit-help/SKILL.md", ["/security-audit"], []),
     ("plugins/pr-workflow/skills/review-code/SKILL.md", ["/security-audit"], []),
@@ -487,6 +488,90 @@ for ref in ref_files:
     named = re.compile(r"(?<![\w.-])" + re.escape(name) + r"(?![\w-])")
     if not any(p != ref and named.search(text) for p, text in readers.items()):
         err("orphan", rel(ref), f"{name} is named by no other shipped file (README, CLAUDE.md, a SKILL.md, an agent, a reference, a hook or a script)")
+
+# ── 9. neutral prose: shipped instructions name actions, not Claude primitives (AC11) ──
+# Skills, references, agent bodies and STANDARDS.md speak the action vocabulary of
+# references/harness-actions.md. The adapters (harnesses/**), hooks and scripts name harness
+# primitives on purpose, so they sit outside this scan, and so does the action mapping itself.
+CLAUDE_ONLY = re.compile(r"\b(AskUserQuestion|TaskCreate|TaskUpdate|SendMessage|PushNotification"
+                         r"|CLAUDE_PLUGIN_ROOT|subagent_type)\b|\bAgent\(|\bclaude -p\b")
+NEUTRAL_ALLOWED = {os.path.join(ROOT, "plugins", "coding-pipeline", "references", "harness-actions.md")}
+
+
+def neutral_scope(path):
+    parts = rel(path).split(os.sep)   # plugins/<plugin>/<sub...>
+    if len(parts) < 3 or parts[0] != "plugins" or not path.endswith(".md"):
+        return False
+    sub = parts[2:]
+    return sub[:1] in (["skills"], ["references"], ["agents"]) or sub == ["STANDARDS.md"]
+
+
+for dirpath, _, filenames in os.walk(os.path.join(ROOT, "plugins")):
+    for fn in filenames:
+        path = os.path.join(dirpath, fn)
+        if not neutral_scope(path) or path in NEUTRAL_ALLOWED:
+            continue
+        checked["neutral"] += 1
+        is_agent = rel(path).split(os.sep)[2:3] == ["agents"]
+        in_front = False
+        for n, line in enumerate(read(path).splitlines(), 1):
+            if n == 1 and line == "---":
+                in_front = True
+                continue
+            if in_front and line == "---":
+                in_front = False
+                continue
+            if is_agent and in_front and re.match(r"(tools|model):", line):   # frontmatter is exempt
+                continue
+            m = CLAUDE_ONLY.search(line)
+            if m:
+                err("neutral", f"{rel(path)}:{n}",
+                    f"Claude-only primitive '{m.group(0)}' in shipped prose — name its action id "
+                    "from references/harness-actions.md instead")
+
+# ── 10. tool mapping complete: every action id has a row in every harness (AC12) ──
+ACTIONS_MD = os.path.join(ROOT, "plugins", "coding-pipeline", "references", "harness-actions.md")
+HARNESS_DIR = os.path.join(ROOT, "plugins", "coding-pipeline", "harnesses")
+actions_text = read(ACTIONS_MD) if os.path.isfile(ACTIONS_MD) else ""
+actions_section = actions_text.split("## Actions", 1)[1].split("\n## ", 1)[0] if "## Actions" in actions_text else ""
+action_ids = re.findall(r"^\|\s*`([a-z][a-z0-9-]*)[ `]", actions_section, re.M)
+if not action_ids:   # fail closed: an empty vocabulary would pass every mapping vacuously
+    err("tools", rel(ACTIONS_MD), "no action ids under '## Actions' — the completeness check cannot run")
+for hd in sorted(os.listdir(HARNESS_DIR)):
+    hpath = os.path.join(HARNESS_DIR, hd)
+    if not os.path.isfile(os.path.join(hpath, "harness.json")):   # a harness is what the registry loads
+        continue
+    tools = os.path.join(hpath, "tools.md")
+    if not os.path.isfile(tools):
+        err("tools", rel(hpath), "no tools.md — every harness maps every action id")
+        continue
+    body = read(tools)
+    for aid in action_ids:
+        checked["tools"] += 1
+        if not re.search(r"^\|\s*`" + re.escape(aid) + r"[ `]", body, re.M):
+            err("tools", rel(tools), f"action '{aid}' has no row (ids: references/harness-actions.md)")
+
+# ── 11. bash 3.2: install.sh and every shipped shell script runs on macOS /bin/bash ──
+BASH32_BANNED = [
+    (re.compile(r"\bdeclare\s+-[A-Za-z]*A"), "declare -A (associative array)"),
+    (re.compile(r"\bmapfile\b"), "mapfile"),
+    (re.compile(r"\breadarray\b"), "readarray"),
+    (re.compile(r"\$\{[A-Za-z_][A-Za-z0-9_]*(,,?|\^\^?)\}"), "case conversion ${x,,} / ${x^^}"),
+]
+INSTALL_SH = os.path.join(ROOT, "install.sh")
+shell_files = [INSTALL_SH] if os.path.isfile(INSTALL_SH) else []
+if not shell_files:
+    err("bash32", "install.sh", "missing — the bash 3.2 check has nothing to read")
+for dirpath, _, filenames in os.walk(os.path.join(ROOT, "plugins")):
+    shell_files += [os.path.join(dirpath, f) for f in filenames if f.endswith(".sh")]
+for path in shell_files:
+    checked["bash32"] += 1
+    for n, line in enumerate(read(path).splitlines(), 1):
+        if line.lstrip().startswith("#"):
+            continue
+        for pat, what in BASH32_BANNED:
+            if pat.search(line):
+                err("bash32", f"{rel(path)}:{n}", f"{what} needs bash 4; macOS /bin/bash is 3.2")
 
 print(f"checked: {checked}")
 if errors:

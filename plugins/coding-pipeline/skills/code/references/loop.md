@@ -7,7 +7,7 @@ parallel mode's per-row worktrees.
 **Dispatch hygiene (all modes)** — the main session's own context is the largest cost measured on a run, so:
 - The main session never Reads the plan whole once the run starts. For an anchor (one Tasks row, its Test
   Case rows) it uses `grep -n` / `sed -n`.
-- A resume costs a full transcript: `SendMessage` replays the agent's whole history, and
+- A resume costs a full transcript: `resume-subagent` replays the agent's whole history, and
   `dispatch-budget.sh` does not count it. Every fix round is a **fresh, narrowly-scoped coder dispatch**
   with the finding list, never a resumed context — resuming a large coder transcript for a small fix was
   the single most expensive path measured.
@@ -30,8 +30,8 @@ parallel mode's per-row worktrees.
   - No frontend stack in the plan → `coder-frontend` is never spawned.
   - A frontend row creating or materially redesigning visual surface takes its visual direction from the
     plan's Design; if the Design has none, stop and ask rather than letting the coder invent it.
-- **Model**: `haiku`. Escalate a row to `sonnet` only with a stated reason (shared state, concurrency,
-  money, auth, or a haiku run that already misreported coverage on this row).
+- **Tier**: `fast`. Escalate a row to `standard` only with a stated reason (shared state, concurrency,
+  money, auth, or a fast-tier run that already misreported coverage on this row).
 - **Prompt** (paths and ids only):
   `Plan: docs/plans/{slug}/plan.md · Task: {ID} · Base: {merge-base} · Language: {Language} · Edit only
   the row's Files. Phase 0 → implement → write the row's Test Case rows by exact name → run the suite once
@@ -64,7 +64,7 @@ concurrent coders would overwrite each other. Row N clears checkpoint M before r
 ## Mode — Parallel coders
 
 Only rows with no `Depends on` (or whose dependencies are already merged) and pairwise-disjoint `Files`
-(an `(append)` entry may share its file with another `(append)` entry), as listed by `scripts/estimate-run.py`. At most **3 writers at once** (CLAUDE.md Sub-agent Discipline).
+(an `(append)` entry may share its file with another `(append)` entry), as listed by `scripts/estimate-run.py`. At most **3 writers at once** (STANDARDS.md Sub-agent Discipline).
 - Each parallel row runs in its own worktree: dispatch with the Agent tool's `isolation: "worktree"` —
   never two writers in one tree. Worktree mechanics and cleanup: `references/delivery-and-worktree.md`.
 - When the batch returns, merge each row's worktree branch back into the work branch **in row-ID order**,

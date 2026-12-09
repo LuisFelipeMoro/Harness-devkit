@@ -306,4 +306,4 @@ Zero lint errors is a hard requirement before handing off to QA.
 
 ## Security Rules
 
-Security rules are in `CLAUDE.md` § Security Defaults; subagents load CLAUDE.md, so they apply here unchanged.
+Security rules are in `STANDARDS.md` § Security Defaults; subagents load STANDARDS.md, so they apply here unchanged.

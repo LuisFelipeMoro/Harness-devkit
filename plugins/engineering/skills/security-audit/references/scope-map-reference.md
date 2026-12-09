@@ -3,9 +3,7 @@
 ## Step 1 dispatch template
 
 ```text
-Agent(
-  subagent_type: "Explore",
-  model: "haiku",
+dispatch-subagent explorer fast
   prompt: "Map [target]. Read-only: do not edit, create or delete files; run no command that
   changes state. Return, each with file:line:
   1. Entry points (HTTP/GraphQL/gRPC endpoints, CLI, queue consumers, webhooks, file uploads, cron jobs)
@@ -20,7 +18,6 @@ Agent(
   8. CI/CD workflows, Dockerfiles, Kubernetes manifests, Terraform/CloudFormation files
   9. Whether AI/LLM components are present (SDK imports, prompts, vector stores, agent tools)
   Raw observations only — no PASS/FAIL judgment, no fixes."
-)
 ```
 
 How the returned map routes the review:

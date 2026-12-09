@@ -1,6 +1,6 @@
 # Harness health signals
 
-Moved out of `CLAUDE.md` because it says so itself — *read quarterly, never as a gate*. It was
+Moved out of `STANDARDS.md` because it says so itself — *read quarterly, never as a gate*. It was
 ~1,100 tokens loaded into every session to be consulted four times a year, which fails the
 standards' own first rule.
 

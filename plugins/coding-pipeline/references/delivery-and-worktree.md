@@ -15,12 +15,12 @@ Opt-in headless driver: `scripts/drive.py` runs an approved plan's stages headle
 Parallel mode is offered only when all of these hold; otherwise `/code` offers the sequential modes:
 
 - two or more Tasks rows have **no `Depends on`** between them, and their `Files` sets are **disjoint**;
-- at most **3 writers** run at once (the CLAUDE.md writer cap; the `Writer subagents per turn` row in `references/thresholds.md`);
+- at most **3 writers** run at once (the STANDARDS.md writer cap; the `Writer subagents per turn` row in `references/thresholds.md`);
 - the user picked the mode after seeing the token estimate from `scripts/estimate-run.py`. Parallel costs more
   than sequential: each coder carries its own prompt and transcript, and merging adds a step.
 
 Two coders editing one working tree overwrite each other, so **never dispatch parallel coders into the same tree**. Read-only
-subagents (Explore, mapping) may run in parallel anywhere — they mutate nothing. Their width is the
+subagents (`explorer`, mapping) may run in parallel anywhere — they mutate nothing. Their width is the
 `Read-only subagents per turn` row in `references/thresholds.md`; they may run in the background, but a step that consumes
 their result waits for every completion notification, never a polling loop.
 

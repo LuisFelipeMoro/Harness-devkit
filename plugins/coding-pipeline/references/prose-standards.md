@@ -8,7 +8,7 @@ is no exit code for prose quality, and wiring a subjective check into a blocking
 "unverifiable claim" the Harness ranks below no claim at all.
 
 **Scope**: agent-authored prose only — handoff docs, `PROGRESS.md`, PR bodies, CHANGELOG entries.
-Code comments are governed by the *why-not-what* rule in `CLAUDE.md`, which is stricter and
+Code comments are governed by the *why-not-what* rule in `STANDARDS.md`, which is stricter and
 already enforced; this file does not touch them.
 
 ## Tells

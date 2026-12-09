@@ -39,6 +39,22 @@ expect() {          # expect <name> <hook> <json> <expected-exit> [env assignmen
     fi
 }
 
+# expect_patch <row> <hook> <payload> <expected-exit> — for an apply_patch payload the exit
+# code is the verdict, and a block must print its reason on stderr. The row label names the case.
+expect_patch() {
+    local row="$1" hook="$2" payload="$3" want="$4" err got
+    err=$(printf '%s' "$payload" | bash "$HOOKS/$hook" 2>&1 >/dev/null); got=$?
+    case "$want:$got:$err" in
+        0:0:*|2:2:"BLOCKED "*) pass=$((pass + 1)) ;;
+        *) echo "FAIL: $row — $hook exit $got (want $want), stderr was: $err"; fail=1 ;;
+    esac
+}
+
+# patch_json <cwd> <path> <path> -> apply_patch payload adding two files, one path per line
+patch_json() {
+    printf '{"cwd":"%s","tool_name":"apply_patch","tool_input":{"command":"*** Begin Patch\\n*** Add File: %s\\n+x\\n*** Add File: %s\\n+x\\n*** End Patch"}}' "$1" "$2" "$3"
+}
+
 # ── env-guard: secrets must stay unread, in either payload shape ─────────────
 expect "env flat"          env-guard.sh '{"file_path":"/r/.env"}' 2
 expect "env nested"        env-guard.sh '{"tool_input":{"file_path":"/r/.env"}}' 2
@@ -76,7 +92,7 @@ rg_bash() {     # rg_bash <command> -> Bash payload, cwd = the repo fixture
     printf '{"cwd":"%s","tool_input":{"command":"%s"}}' "$RG/repo" "$1"
 }
 rg_says() {     # rg_says <name> <payload> <substring> -> blocked (exit 2) and the output names the substring
-    RG_OUT=$(printf '%s' "$2" | env "${RG_ENV[@]}" bash "$HOOKS/read-guard.sh" 2>/dev/null); RG_RC=$?
+    RG_OUT=$(printf '%s' "$2" | env "${RG_ENV[@]}" bash "$HOOKS/read-guard.sh" 2>&1 >/dev/null); RG_RC=$?
     case "$RG_OUT" in *"$3"*) [ "$RG_RC" = 2 ] && pass=$((pass + 1)) || { echo "FAIL: $1 — exit $RG_RC, want 2"; fail=1; } ;;
         *) echo "FAIL: $1 — output lacks '$3': $RG_OUT"; fail=1 ;; esac
 }
@@ -158,9 +174,9 @@ expect "ddl in a grep"     destructive-guard.sh '{"tool_input":{"command":"grep 
 expect "ddl in a comment"  destructive-guard.sh '{"tool_input":{"command":"echo \"never TRUNCATE TABLE in prod\" >> notes.md"}}' 0
 
 # ── secret-write-guard ───────────────────────────────────────────────────────
-expect "aws key"           secret-write-guard.sh '{"tool_input":{"content":"AKIAIOSFODNN7EXAMPLE"}}' 2
+expect "aws key"           secret-write-guard.sh '{"tool_input":{"content":"'"AKIA$(printf '%016d' 0)"'"}}' 2
 expect "private key"       secret-write-guard.sh '{"tool_input":{"content":"-----BEGIN RSA PRIVATE KEY-----"}}' 2
-expect "github token"      secret-write-guard.sh '{"tool_input":{"new_string":"ghp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}' 2
+expect "github token"      secret-write-guard.sh '{"tool_input":{"new_string":"'"ghp_$(printf '%036d' 0)"'"}}' 2
 expect "clean code"        secret-write-guard.sh '{"tool_input":{"content":"func main() {}"}}' 0
 expect "docs mention"      secret-write-guard.sh '{"tool_input":{"content":"Set AWS_ACCESS_KEY_ID in the environment."}}' 0
 
@@ -204,6 +220,14 @@ cp "$HOOKS/go-test-name-guard.sh" "$HOOKS/hook-lib.sh" "$ST/hooks/"
 printf 'exit 3\n' > "$ST/git-hooks/go-test-name.sh"
 got=$(printf '%s' "$(gtg_json "$GT/block/bar_test.go")" | env HOME="$GT/home" bash "$ST/hooks/go-test-name-guard.sh" >/dev/null 2>&1; echo $?)
 if [ "$got" = 0 ]; then pass=$((pass + 1)); else echo "FAIL: go-test-guard: fails open on internal error — stub shared script exit 3 gave $got (want 0)"; fail=1; fi
+# hd_go_guard_multi_patch: the unpaired test file is the first path of the patch, so the
+# guard must judge every path, not only the last one the joined list ends with.
+expect_patch "hd_go_guard_multi_patch" go-test-name-guard.sh "$(patch_json "$GT/block" bar_test.go notes.txt)" 2
+# hd_guards_single_path_unchanged: single-path Write payloads keep their exit codes.
+# go-test-name Write blocked
+expect "hd_guards_single_path_unchanged" go-test-name-guard.sh "$(gtg_json "$GT/block/bar_test.go")" 2
+# go-test-name Write paired allowed
+expect "hd_guards_single_path_unchanged" go-test-name-guard.sh "$(gtg_json "$GT/paired/foo_test.go")" 0
 rm -rf "$GT"
 
 # ── tasks-state-guard: tasks.json is written only by tasks_state.py ──
@@ -237,6 +261,14 @@ case "$checkout_out" in
     *"BLOCKED "*"exit=2") pass=$((pass + 1)) ;;
     *) echo "FAIL: tasks-state guard: checkout path containing docs/plans — want exit 2 with BLOCKED, got: $checkout_out"; fail=1 ;;
 esac
+# hd_tasks_guard_multi_patch: the plan state file is the second path of the patch, so the
+# guard must judge every path, not only the first one the patch names.
+expect_patch "hd_tasks_guard_multi_patch" tasks-state-guard.sh "$(patch_json "$TS" notes.txt docs/plans/x/tasks.json)" 2
+# hd_guards_single_path_unchanged: single-path Write payloads keep their exit codes.
+# tasks-state Write blocked
+expect "hd_guards_single_path_unchanged" tasks-state-guard.sh "$(tsg_json "$TS/docs/plans/x/tasks.json")" 2
+# tasks-state Write other json allowed
+expect "hd_guards_single_path_unchanged" tasks-state-guard.sh "$(tsg_json "$TS/src/tasks.json")" 0
 rm -rf "$TS"
 
 # ── delivery-gate: warns on unproven work, silent once a gate ran ────────────
@@ -245,7 +277,7 @@ rm -rf "$TS"
 # checks read the payload cwd, so the live repo's in_progress T6 row must not leak in.
 dg_test_repo() { mkdir -p "$1" && git -C "$1" init -q; }
 dg_test_payload() { printf '{"session_id":"%s","cwd":"%s"}' "$1" "$2"; }
-dg_test_fresh() { rm -rf "${TMPDIR:-/tmp}/claude-devkit/$1"; }
+dg_test_fresh() { rm -rf "${TMPDIR:-/tmp}/harness-devkit/$1"; }
 dg_test_row() { printf '{"id":"%s","status":"%s","evidence":"","head":"abc1234","updated":"2026-11-22T00:00:00Z"}' "$1" "$2"; }
 dg_test_plan() { printf '{"schema":1,"plan":"docs/plans/demo/plan.md","slug":"demo","rows":[%s]}' "$1"; }
 dg_test_tasks() { mkdir -p "$1/docs/plans/demo" && printf '%s' "$2" > "$1/docs/plans/demo/tasks.json"; }
@@ -256,7 +288,7 @@ dg_check() {    # dg_check <name> <yes|no: needle expected in the last output> <
 }
 DG="$(mktemp -d "${TMPDIR:-/tmp}/devkit-dg.XXXXXX")"
 DGC="$DG/clean"; dg_test_repo "$DGC"
-SESS="${TMPDIR:-/tmp}/claude-devkit/citest"
+SESS="${TMPDIR:-/tmp}/harness-devkit/citest"
 rm -rf "$SESS"
 printf '%s' '{"session_id":"citest","tool_input":{"file_path":"/r/a.go","content":"x"}}' | bash "$HOOKS/session-tracker.sh" >/dev/null 2>&1
 expect_out "gate warns"       delivery-gate.sh "$(dg_test_payload citest "$DGC")" 0 yes
@@ -267,10 +299,10 @@ expect_out "gate satisfied"   delivery-gate.sh "$(dg_test_payload citest "$DGC")
 rm -rf "$SESS"
 
 # a docs-only session must never be gated
-rm -rf "${TMPDIR:-/tmp}/claude-devkit/citest2"
+rm -rf "${TMPDIR:-/tmp}/harness-devkit/citest2"
 printf '%s' '{"session_id":"citest2","tool_input":{"file_path":"/r/README.md","content":"x"}}' | bash "$HOOKS/session-tracker.sh" >/dev/null 2>&1
 expect_out "docs only"        delivery-gate.sh "$(dg_test_payload citest2 "$DGC")" 0 no
-rm -rf "${TMPDIR:-/tmp}/claude-devkit/citest2"
+rm -rf "${TMPDIR:-/tmp}/harness-devkit/citest2"
 
 # ── delivery-gate: clean state — break markers and in_progress rows (AC8, SEC-1, SEC-5, NFR-2) ──
 # Each row owns its session id and its fixture repo, so no row reads another's state.
@@ -386,7 +418,7 @@ pin_next_hook() {   # pin_next_hook <dir> — the bootstrap's next: for the one 
 i=0
 for tok in '—' '-' 'none' ''; do
     i=$((i + 1)); d="$PIN/t$i"; plan="$d/docs/plans/pin/plan.md"
-    mkdir -p "$d/docs/plans/pin" "$d/tmp/claude-devkit"
+    mkdir -p "$d/docs/plans/pin" "$d/tmp/harness-devkit"
     printf '%s\n' '# Pin' '' \
         '| ID | Task | Files | Test rows | Language | Tier | Depends on |' \
         '|---|---|---|---|---|---|---|' \
@@ -409,12 +441,12 @@ done
 rm -rf "$PIN"
 if [ "$pin_rc" = 0 ]; then pass=$((pass + 1)); else fail=1; fi
 
-rm -rf "$DG" "${TMPDIR:-/tmp}"/claude-devkit/dg* "${TMPDIR:-/tmp}"/claude-devkit/citest2 2>/dev/null
+rm -rf "$DG" "${TMPDIR:-/tmp}"/harness-devkit/dg* "${TMPDIR:-/tmp}"/harness-devkit/citest2 2>/dev/null
 
 # ── context-budget: the sensor behind the 80% ceiling ───────────────────────
 # Both thresholds are asserted against a synthetic transcript, so the case fails
 # if the parser, the arithmetic, or the fire-once latch breaks.
-CTX="${TMPDIR:-/tmp}/claude-devkit-ctxtest"
+CTX="${TMPDIR:-/tmp}/harness-devkit-ctxtest"
 rm -rf "$CTX"; mkdir -p "$CTX"
 mk_transcript() {   # mk_transcript <used-tokens>
     printf '{"type":"assistant","message":{"usage":{"input_tokens":2,"cache_read_input_tokens":%s,"cache_creation_input_tokens":0}}}\n' "$1" > "$CTX/t.jsonl"
@@ -425,7 +457,7 @@ ctx_msg() {         # ctx_msg <session> -> stdout of the hook
 }
 expect_ctx() {      # expect_ctx <name> <session> <substring|NONE>
     local name="$1" sess="$2" want="$3" out
-    rm -rf "${TMPDIR:-/tmp}/claude-devkit/$sess"
+    rm -rf "${TMPDIR:-/tmp}/harness-devkit/$sess"
     out=$(ctx_msg "$sess")
     if [ "$want" = "NONE" ]; then
         [ -z "$out" ] && pass=$((pass + 1)) || { echo "FAIL: $name — expected silence, got: $out"; fail=1; }
@@ -438,7 +470,7 @@ mk_transcript 30000;  expect_ctx "ctx quiet under warn"  ctxa NONE
 mk_transcript 65000;  expect_ctx "ctx warns at 60%"      ctxb "65% of the window"
 mk_transcript 85000;  expect_ctx "ctx ceiling at 80%"    ctxc "CEILING"
 # fires once per session, not on every tool call
-rm -rf "${TMPDIR:-/tmp}/claude-devkit/ctxd"; mk_transcript 85000
+rm -rf "${TMPDIR:-/tmp}/harness-devkit/ctxd"; mk_transcript 85000
 ctx_msg ctxd >/dev/null
 out=$(ctx_msg ctxd)
 [ -z "$out" ] && pass=$((pass + 1)) || { echo "FAIL: ctx ceiling repeats — got: $out"; fail=1; }
@@ -452,7 +484,7 @@ expect_ctx "ctx counts the last turn's output" ctxg "62% of the window"
 # Past 200k the window cannot be 200k: 300k used must read as 30% of 1M, not a
 # 150% CEILING that would fire from the first tool call of every long session.
 printf '{"type":"assistant","message":{"model":"claude-x","usage":{"input_tokens":0,"cache_read_input_tokens":300000,"cache_creation_input_tokens":0}}}\n' > "$CTX/t.jsonl"
-rm -rf "${TMPDIR:-/tmp}/claude-devkit/ctxh"
+rm -rf "${TMPDIR:-/tmp}/harness-devkit/ctxh"
 # Hermetic: a temp HOME and a fixture repo, so no real settings file can set the window.
 mkdir -p "$CTX/home" "$CTX/repo/.git"
 out=$(printf '{"session_id":"ctxh","transcript_path":"%s","cwd":"%s"}' "$CTX/t.jsonl" "$CTX/repo" \
@@ -474,7 +506,7 @@ expect "ctx disabled by id" context-budget.sh '{"session_id":"ctxf"}' 0 DEVKIT_D
 # must print, which differs between the candidate windows (300k → 83%, 1M → 25%, 200k → 30%).
 win_run() {   # win_run <session> <model> <used-tokens> <user-settings|-> [env...] -> stdout, exit = hook exit
     local sess="$1" model="$2" used="$3" user_settings="$4"; shift 4
-    rm -rf "$CTX/home" "${TMPDIR:-/tmp}/claude-devkit/$sess"
+    rm -rf "$CTX/home" "${TMPDIR:-/tmp}/harness-devkit/$sess"
     mkdir -p "$CTX/home/.claude" "$CTX/repo/.git"
     if [ "$user_settings" != "-" ]; then printf '%s\n' "$user_settings" > "$CTX/home/.claude/settings.json"; fi
     printf '{"type":"assistant","message":{"model":"%s","usage":{"input_tokens":0,"cache_read_input_tokens":%s,"cache_creation_input_tokens":0}}}\n' "$model" "$used" > "$CTX/w.jsonl"
@@ -505,13 +537,13 @@ expect_win "context-budget: compact window below 100000 is ignored" we NONE \
     "claude-x" 60000 '{"autoCompactWindow": 50000}'
 expect_win "context-budget: malformed settings.json falls back to inference" wf "85% of the window" \
     "claude-x[1m]" 850000 '{'
-rm -rf "$CTX" "${TMPDIR:-/tmp}/claude-devkit/ctx"* "${TMPDIR:-/tmp}"/claude-devkit/w[a-f]
+rm -rf "$CTX" "${TMPDIR:-/tmp}/harness-devkit/ctx"* "${TMPDIR:-/tmp}"/harness-devkit/w[a-f]
 
 # ── context-budget: the stride skips the transcript read between measurements (AC19) ──
 # Each case measures a quiet transcript first, which records its size, then grows it
 # and asserts whether the next call re-reads it. Growth is appended in exact byte
 # counts, so the stride boundary is what decides, not the fill.
-SD="${TMPDIR:-/tmp}/claude-devkit-stride"
+SD="${TMPDIR:-/tmp}/harness-devkit-stride"
 rm -rf "$SD"; mkdir -p "$SD"
 stride_run() {      # stride_run <session> [env...] -> stdout of the hook
     local sess="$1"; shift
@@ -528,14 +560,14 @@ grow_turn() {       # grow_turn <tokens> <bytes> -> appends one assistant turn o
 }
 # quiet baseline at 30% fill: records the measured size, warns nothing
 printf '{"type":"assistant","message":{"usage":{"input_tokens":2,"cache_read_input_tokens":30000,"cache_creation_input_tokens":0}}}\n' > "$SD/t.jsonl"
-rm -rf "${TMPDIR:-/tmp}/claude-devkit/strs"
+rm -rf "${TMPDIR:-/tmp}/harness-devkit/strs"
 stride_run strs >/dev/null
 grow_turn 85000 100
 out=$(stride_run strs)
 if [ -z "$out" ]; then pass=$((pass + 1)); else echo "FAIL: context-budget: small growth skips the read — got: $out"; fail=1; fi
 
 printf '{"type":"assistant","message":{"usage":{"input_tokens":2,"cache_read_input_tokens":30000,"cache_creation_input_tokens":0}}}\n' > "$SD/t.jsonl"
-rm -rf "${TMPDIR:-/tmp}/claude-devkit/strg"
+rm -rf "${TMPDIR:-/tmp}/harness-devkit/strg"
 stride_run strg >/dev/null
 grow_turn 85000 20000
 out=$(stride_run strg)
@@ -543,13 +575,13 @@ case "$out" in *"CEILING"*) pass=$((pass + 1)) ;;
     *) echo "FAIL: context-budget: growth past stride measures — expected CEILING, got: $out"; fail=1 ;; esac
 
 printf '{"type":"assistant","message":{"usage":{"input_tokens":2,"cache_read_input_tokens":30000,"cache_creation_input_tokens":0}}}\n' > "$SD/t.jsonl"
-rm -rf "${TMPDIR:-/tmp}/claude-devkit/strx"
+rm -rf "${TMPDIR:-/tmp}/harness-devkit/strx"
 stride_run strx DEVKIT_CONTEXT_STRIDE=abc >/dev/null
 grow_turn 85000 100
 out=$(stride_run strx DEVKIT_CONTEXT_STRIDE=abc)
 case "$out" in *"CEILING"*) pass=$((pass + 1)) ;;
     *) echo "FAIL: context-budget: invalid stride measures every call — expected CEILING, got: $out"; fail=1 ;; esac
-rm -rf "$SD" "${TMPDIR:-/tmp}/claude-devkit/strs" "${TMPDIR:-/tmp}/claude-devkit/strg" "${TMPDIR:-/tmp}/claude-devkit/strx"
+rm -rf "$SD" "${TMPDIR:-/tmp}/harness-devkit/strs" "${TMPDIR:-/tmp}/harness-devkit/strg" "${TMPDIR:-/tmp}/harness-devkit/strx"
 
 # ── precompact-snapshot + session-bootstrap: compaction with nobody watching ──
 # The loop that replaces "human opens a fresh session": snapshot before the
@@ -559,7 +591,7 @@ PC="$(mktemp -d "${TMPDIR:-/tmp}/devkit-pc.XXXXXX")"
 ( cd "$PC" && git init -q . && git config user.email t@t && git config user.name t \
   && git config commit.gpgsign false && echo a > a.txt && echo p > PROGRESS.md \
   && git add -A && git commit -qm "feat: first slice" && echo b > dirty.txt )
-pc_state="${TMPDIR:-/tmp}/claude-devkit/pcs"; rm -rf "$pc_state"; mkdir -p "$pc_state"
+pc_state="${TMPDIR:-/tmp}/harness-devkit/pcs"; rm -rf "$pc_state"; mkdir -p "$pc_state"
 sleep 1; : > "$pc_state/ctx-ceiling"; : > "$pc_state/ctx-warn"
 payload=$(printf '{"session_id":"pcs","cwd":"%s","hook_event_name":"PreCompact","trigger":"auto"}' "$PC")
 printf '%s' "$payload" | bash "$ABS_HOOKS/precompact-snapshot.sh" >/dev/null 2>&1; rc=$?
@@ -582,7 +614,7 @@ printf '{"session_id":"pcx","cwd":"/nonexistent-dir"}' | ( cd / && bash "$ABS_HO
 # Another session in the same directory compacting must not receive this one's state.
 out=$(printf '{"session_id":"pc-other","source":"compact","cwd":"%s"}' "$PC" | ( cd "$PC" && bash "$ABS_HOOKS/session-bootstrap.sh" ) 2>&1)
 case "$out" in *"pre-compaction snapshot"*) echo "FAIL: bootstrap handed another session's snapshot across"; fail=1 ;; *) pass=$((pass + 1)) ;; esac
-rm -rf "${TMPDIR:-/tmp}/claude-devkit/pc-other"
+rm -rf "${TMPDIR:-/tmp}/harness-devkit/pc-other"
 
 # A startup is not a resume: another session's snapshot must not leak in.
 out=$(printf '{"session_id":"pcs","source":"startup","cwd":"%s"}' "$PC" | ( cd "$PC" && bash "$ABS_HOOKS/session-bootstrap.sh" ) 2>&1)
@@ -593,7 +625,7 @@ case "$out" in *"pre-compaction snapshot"*"Do not ask the human"*)
     [ ! -f "$snap" ] && [ ! -f "$pc_state/ctx-ceiling" ] && [ ! -f "$pc_state/ctx-warn" ] \
         && pass=$((pass + 1)) || { echo "FAIL: bootstrap on compact left snapshot or latches behind"; fail=1; } ;;
     *) echo "FAIL: bootstrap on compact did not re-inject the snapshot — got: $out"; fail=1 ;; esac
-rm -rf "$PC" "$pc_state" "${TMPDIR:-/tmp}/claude-devkit/pcx"
+rm -rf "$PC" "$pc_state" "${TMPDIR:-/tmp}/harness-devkit/pcx"
 
 # ── session-bootstrap: SessionStart output stays within 9,500 characters ─────
 # Claude Code cuts SessionStart output at 10,000 characters. Every case measures
@@ -602,7 +634,7 @@ rm -rf "$PC" "$pc_state" "${TMPDIR:-/tmp}/claude-devkit/pcx"
 bs_check() { if [ "$2" = 0 ]; then pass=$((pass + 1)); else echo "FAIL: $1"; fail=1; fi; }
 BS="$(mktemp -d "${TMPDIR:-/tmp}/devkit-bs.XXXXXX")"
 # bs_dir <name> — a fresh project dir with a private TMPDIR, so the state dir is isolated
-bs_dir() { local d="$BS/$1"; rm -rf "$d"; mkdir -p "$d/tmp/claude-devkit/bs"; printf '%s' "$d"; }
+bs_dir() { local d="$BS/$1"; rm -rf "$d"; mkdir -p "$d/tmp/harness-devkit/bs"; printf '%s' "$d"; }
 # bs_run <dir> <source> — runs the hook inside <dir>; stdout lands in <dir>/out
 bs_run() {
     printf '{"session_id":"bs","source":"%s","cwd":"%s"}' "$2" "$1" \
@@ -642,13 +674,13 @@ bs_check "bootstrap: trims oldest entries" $?
 # snapshot whole after trim: a 2,000-char snapshot is kept whole, after PROGRESS, before the resume line
 d=$(bs_dir snapwhole); bs_entries 30 600 > "$d/PROGRESS.md"
 python3 -I -c 'import sys; sys.stdout.write("SNAP-START\n" + "s" * (2000 - len("SNAP-START\n") - len("SNAP-END\n")) + "SNAP-END\n")' > "$d/snap.expected"
-cp "$d/snap.expected" "$d/tmp/claude-devkit/bs/precompact.md"
+cp "$d/snap.expected" "$d/tmp/harness-devkit/bs/precompact.md"
 bs_run "$d" compact; bs_snap_ok "$d/out" "$d/snap.expected"
 bs_check "bootstrap: snapshot whole after trim" $?
 
 # oversized snapshot cut last: a 10,000-char snapshot alone breaks the cap, so PROGRESS goes and the snapshot is cut
 d=$(bs_dir oversize); printf '# Progress\n' > "$d/PROGRESS.md"; bs_entries 2 600 >> "$d/PROGRESS.md"
-python3 -I -c 'import sys; sys.stdout.write("".join("SNAPLINE %04d " % i + "z" * 85 + "\n" for i in range(100)))' > "$d/tmp/claude-devkit/bs/precompact.md"
+python3 -I -c 'import sys; sys.stdout.write("".join("SNAPLINE %04d " % i + "z" * 85 + "\n" for i in range(100)))' > "$d/tmp/harness-devkit/bs/precompact.md"
 bs_run "$d" compact
 [ "$(bs_len "$d/out")" -le 9500 ] && tail -n 1 "$d/out" | grep -q 'Do not ask the human to restart.' \
     && grep -qF "(snapshot truncated — see git status)" "$d/out" \
@@ -857,8 +889,8 @@ for i in range(1, 61):
     out.append("- Lessons: E%02d-lesson\n" % i)
     out.append("x" * 280 + "\n")
 sys.stdout.write("".join(out))' > "$d/PROGRESS.md"
-mkdir -p "$d/tmp/claude-devkit/bs"
-python3 -I -c 'import sys; sys.stdout.write("SNAP\n" + "s" * 3000 + "\n")' > "$d/tmp/claude-devkit/bs/precompact.md"
+mkdir -p "$d/tmp/harness-devkit/bs"
+python3 -I -c 'import sys; sys.stdout.write("SNAP\n" + "s" * 3000 + "\n")' > "$d/tmp/harness-devkit/bs/precompact.md"
 bs_run "$d" compact
 [ "$(bs_len "$d/out")" -le 9500 ] && [ "$(grep -cE '^\[p[0-9]\] ' "$d/out")" = 5 ] \
     && grep -qF '=== PROGRESS.md' "$d/out" && ! grep -qF 'could not be sized' "$d/out" \
@@ -896,7 +928,7 @@ bs_check "bootstrap: at most 5 plans, newest first" $?
 rm -rf "$BS"
 
 # ── dispatch-budget: counts subagents, warns once, never blocks ──────────────
-rm -rf "${TMPDIR:-/tmp}/claude-devkit/dsp"
+rm -rf "${TMPDIR:-/tmp}/harness-devkit/dsp"
 dsp() { printf '%s' '{"session_id":"dsp"}' | env DEVKIT_DISPATCH_BUDGET=3 bash "$HOOKS/dispatch-budget.sh" 2>&1; }
 for _ in 1 2 3; do dsp >/dev/null; done
 out=$(dsp)
@@ -905,12 +937,12 @@ case "$out" in *"dispatch-budget:"*) pass=$((pass + 1)) ;;
 out=$(dsp)
 [ -z "$out" ] && pass=$((pass + 1)) || { echo "FAIL: dispatch-budget repeated — got: $out"; fail=1; }
 expect "dispatch never blocks" dispatch-budget.sh '{"session_id":"dsp"}' 0 DEVKIT_DISPATCH_BUDGET=1
-rm -rf "${TMPDIR:-/tmp}/claude-devkit/dsp"
+rm -rf "${TMPDIR:-/tmp}/harness-devkit/dsp"
 
 # dispatch-budget: default budget is 20 — quiet through the 20th, warns on the 21st.
 # DEVKIT_DISPATCH_BUDGET is unset on purpose: this asserts the shipped default, so an
 # inherited override must not be able to pass it.
-rm -rf "${TMPDIR:-/tmp}/claude-devkit/dspd20"
+rm -rf "${TMPDIR:-/tmp}/harness-devkit/dspd20"
 d20() { printf '%s' '{"session_id":"dspd20"}' | env -u DEVKIT_DISPATCH_BUDGET bash "$HOOKS/dispatch-budget.sh" 2>&1; }
 d20_early=$(for _ in $(seq 1 20); do d20; done)
 d20_late=$(d20)
@@ -921,17 +953,17 @@ else
     echo "FAIL: dispatch-budget: default 20 — warned before the 21st: [$d20_early] · 21st: [$d20_late]"
     fail=1
 fi
-rm -rf "${TMPDIR:-/tmp}/claude-devkit/dspd20"
+rm -rf "${TMPDIR:-/tmp}/harness-devkit/dspd20"
 
 # dispatch-budget: the four files that state the budget all say 20, and none keeps the old 14.
 # A missing file fails the positive grep, so the negative check never passes on an absent doc.
 docs_ok=yes
-grep -qF 'Per session: 20 dispatches' plugins/coding-pipeline/CLAUDE.md || docs_ok=no
+grep -qF 'Per session: 20 dispatches' plugins/coding-pipeline/STANDARDS.md || docs_ok=no
 grep -qF 'default 20' README.md || docs_ok=no
 grep -qF '| Subagent dispatches | 20 per session' plugins/coding-pipeline/references/thresholds.md || docs_ok=no
 grep -qF 'DEVKIT_DISPATCH_BUDGET:-20}' plugins/coding-pipeline/hooks/dispatch-budget.sh || docs_ok=no
 stale=$(grep -lF -e 'default 14' -e '14 dispatches' -e '14 per session' \
-    plugins/coding-pipeline/CLAUDE.md README.md plugins/coding-pipeline/references/thresholds.md \
+    plugins/coding-pipeline/STANDARDS.md README.md plugins/coding-pipeline/references/thresholds.md \
     plugins/coding-pipeline/hooks/dispatch-budget.sh 2>/dev/null)
 [ -z "$stale" ] || docs_ok=no
 if [ "$docs_ok" = yes ]; then
@@ -950,7 +982,7 @@ import json
 print(json.dumps({'session_id': '$2', 'tool_input': {'prompt': $1}}))
 "
 }
-rm -rf "${TMPDIR:-/tmp}/claude-devkit/dspp1" "${TMPDIR:-/tmp}/claude-devkit/dspp2" "${TMPDIR:-/tmp}/claude-devkit/dspp3"
+rm -rf "${TMPDIR:-/tmp}/harness-devkit/dspp1" "${TMPDIR:-/tmp}/harness-devkit/dspp2" "${TMPDIR:-/tmp}/harness-devkit/dspp3"
 
 out=$(prompt_payload "'a' * 7000" dspp1 | bash "$HOOKS/dispatch-budget.sh" 2>&1)
 case "$out" in *split*) pass=$((pass + 1)) ;;
@@ -965,7 +997,7 @@ normal="'x' * 480 + ' see src/a.go and src/b.go'"
 out=$(prompt_payload "$normal" dspp3 | bash "$HOOKS/dispatch-budget.sh" 2>&1)
 case "$out" in *split*) echo "FAIL: dispatch-budget: normal prompt is silent — got: $out"; fail=1 ;;
     *) pass=$((pass + 1)) ;; esac
-rm -rf "${TMPDIR:-/tmp}/claude-devkit/dspp1" "${TMPDIR:-/tmp}/claude-devkit/dspp2" "${TMPDIR:-/tmp}/claude-devkit/dspp3"
+rm -rf "${TMPDIR:-/tmp}/harness-devkit/dspp1" "${TMPDIR:-/tmp}/harness-devkit/dspp2" "${TMPDIR:-/tmp}/harness-devkit/dspp3"
 
 # ── gate-filter + session-tracker: failures reach context, the full log stays on disk ──
 # A rewritten command is run for real against a fake `go` on PATH, so the assertions judge
@@ -1026,7 +1058,7 @@ print(shlex.split(c.split('} > ', 1)[1].split(' 2>&1;', 1)[0])[0])" "$1" 2>/dev/
 }
 
 # tracker: records gate after regex move — gates recorded word-bounded, tsconfig reads not
-TRK="${TMPDIR:-/tmp}/claude-devkit/trk1"; rm -rf "$TRK"
+TRK="${TMPDIR:-/tmp}/harness-devkit/trk1"; rm -rf "$TRK"
 for c in 'go test ./...' 'npx tsc --noEmit' 'cat tsconfig.json'; do
     python3 -c 'import json,sys; print(json.dumps({"session_id": "trk1", "tool_input": {"command": sys.argv[1]}}))' "$c" \
         | bash "$HOOKS/session-tracker.sh" >/dev/null 2>&1
@@ -1138,7 +1170,7 @@ expected = ("{ go test ./... ; } > " + q + " 2>&1; rc=$?; "
     'echo "[gate-filter] exit $rc · full output: ' + q + '"; '
     "(exit $rc)")
 assert c == expected, c
-assert "/claude-devkit/gf15/gate-" in path, path
+assert "/harness-devkit/gf15/gate-" in path, path
 PY
 gf_check "gate-filter: added surface is the listed set" $?
 
@@ -1146,7 +1178,7 @@ gf_check "gate-filter: added surface is the listed set" $?
 QP="$GF/with space's"; mkdir -p "$QP"
 out=$(gf_run gf16 'go test ./...' "TMPDIR=$QP"); cmd=$(gf_cmd "$out"); log=$(gf_log "$out")
 ( cd "$GF/cwd" && GO_STUB_FAIL=no PATH="$GF/bin:$NORTK" bash -c "$cmd" ) >/dev/null 2>&1
-[ -n "$log" ] && [ -f "$log" ] && case "$log" in "$QP/claude-devkit/gf16/gate-"*) ;; *) false ;; esac \
+[ -n "$log" ] && [ -f "$log" ] && case "$log" in "$QP/harness-devkit/gf16/gate-"*) ;; *) false ;; esac \
     && [ -z "$(ls -A "$GF/cwd")" ]
 gf_check "gate-filter: quoted path" $?
 
@@ -1164,7 +1196,7 @@ want=$( . "$HOOKS/hook-lib.sh"; devkit_state_dir "$gf_pl" )
 got=$(gf_log "$out")
 [ -n "$want" ] && case "$got" in "$want"/gate-*) true ;; *) false ;; esac
 gf_check "gate-filter: log under devkit_state_dir" $?
-rm -rf "${TMPDIR:-/tmp}/claude-devkit/gfxyz"
+rm -rf "${TMPDIR:-/tmp}/harness-devkit/gfxyz"
 
 # gate-filter: state dir failure runs unfiltered — an unwritable TMPDIR (a path under a
 # regular file): the command must still run, unfiltered: silent, exit 0
@@ -1174,7 +1206,277 @@ printf '%s' '{"session_id":"gf18","tool_input":{"command":"go test ./..."}}' \
 [ "$rc18" = 0 ] && [ ! -s "$GF/o18" ]
 gf_check "gate-filter: state dir failure runs unfiltered" $?
 
-rm -rf "$GF" "${TMPDIR:-/tmp}"/claude-devkit/gf* 2>/dev/null
+rm -rf "$GF" "${TMPDIR:-/tmp}"/harness-devkit/gf* 2>/dev/null
+
+# tmp_dir_renamed: hook state lands under ${TMPDIR}/harness-devkit/<session>, never under the
+# old name — a hook that still writes the old directory fails this check. The hook runs with
+# an isolated TMPDIR so the check reads only what this run wrote.
+TDR="$(mktemp -d "${TMPDIR:-/tmp}/devkit-tdr.XXXXXX")"
+printf '%s' '{"session_id":"tdr1","tool_input":{"file_path":"/r/a.go","content":"x"}}' \
+    | env TMPDIR="$TDR" bash "$HOOKS/session-tracker.sh" >/dev/null 2>&1
+if [ -d "$TDR/harness-devkit/tdr1" ] && [ ! -e "$TDR/claude-devkit" ]; then pass=$((pass + 1)); else echo "FAIL: tmp_dir_renamed — state dir not under harness-devkit/ (or old claude-devkit/ written)"; fail=1; fi
+rm -rf "$TDR"
+
+# ── apply_patch: Codex file edits reach the same write guards as Claude's (AC20) ──
+# Every fixture lives under one temp tree; the payload cwd points into it, so a relative
+# patch path resolves inside the fixture and never against the live checkout.
+# The fake key is assembled at runtime so no literal key shape sits in this file.
+AP="$(mktemp -d "${TMPDIR:-/tmp}/devkit-ap.XXXXXX")"
+mkdir -p "$AP/docs/plans/x"
+AP_KEY="AKIA$(printf '%s' 'IOSFODNN7EXAMPLE')"
+ap_json() { printf '{"cwd":"%s","tool_name":"apply_patch","tool_input":{"command":"%s"}}' "$AP" "$1"; }
+ap_expect() {     # ap_expect <name> <hook> <payload> <exit> <substring> -> exit <exit>, output names <substring>
+    local out got
+    out=$(printf '%s' "$3" | bash "$HOOKS/$2" 2>&1); got=$?
+    case "$out" in *"$5"*) : ;; *) echo "FAIL: $1 — output lacks '$5': $out"; fail=1; return ;; esac
+    if [ "$got" = "$4" ]; then pass=$((pass + 1)); else echo "FAIL: $1 — $2 returned $got, expected $4"; fail=1; fi
+}
+
+# A patch adding a file that holds a live AWS key id is blocked by the write guard.
+ap_expect "apply_patch_add_file_secret_blocked" secret-write-guard.sh \
+    "$(ap_json "*** Begin Patch\n*** Add File: a.py\n+key=\\\"$AP_KEY\\\"\n*** End Patch")" 2 "AWS access key id"
+
+# An Update File patch on docs/plans/x/tasks.json is blocked: tasks.json is tasks_state.py-only.
+ap_expect "apply_patch_update_file_path" tasks-state-guard.sh \
+    "$(ap_json '*** Begin Patch\n*** Update File: docs/plans/x/tasks.json\n@@\n-a\n+b\n*** End Patch')" 2 "BLOCKED"
+
+# sl1_apply_patch_leading_blank — leading blank lines before "*** Begin Patch" do not hide its paths.
+ap_expect "sl1_apply_patch_leading_blank" tasks-state-guard.sh \
+    "$(ap_json '\n*** Begin Patch\n*** Update File: docs/plans/x/tasks.json\n@@\n-a\n+b\n*** End Patch')" 2 "BLOCKED"
+
+# A secret added by an Update File patch is blocked. A secret that only appears on a removed
+# (-) line is not new content, so the same patch with the secret on a removed line passes.
+ap_expect "apply_patch_update_content_lines" secret-write-guard.sh \
+    "$(ap_json "*** Begin Patch\n*** Update File: a.py\n@@\n-old = 1\n+token = \\\"$AP_KEY\\\"\n*** End Patch")" 2 "AWS access key id"
+got=$(printf '%s' "$(ap_json "*** Begin Patch\n*** Update File: a.py\n@@\n-token = \\\"$AP_KEY\\\"\n+token = getenv(TOKEN)\n*** End Patch")" | bash "$HOOKS/secret-write-guard.sh" >/dev/null 2>&1; echo $?)
+if [ "$got" = 0 ]; then pass=$((pass + 1)); else echo "FAIL: apply_patch_update_content_lines — a removed secret line was scanned (exit $got, want 0)"; fail=1; fi
+
+# A payload that is not a patch (no Begin Patch line, no header) fails open on every guard.
+got=$(printf '%s' "$(ap_json "not a patch $AP_KEY")" | bash "$HOOKS/secret-write-guard.sh" >/dev/null 2>&1; echo $?)
+if [ "$got" = 0 ]; then pass=$((pass + 1)); else echo "FAIL: apply_patch_garbage_fails_open — unparseable patch gave $got (want 0)"; fail=1; fi
+got=$(printf '%s' "$(ap_json '*** Begin Patch\n*** End Patch')" | bash "$HOOKS/tasks-state-guard.sh" >/dev/null 2>&1; echo $?)
+if [ "$got" = 0 ]; then pass=$((pass + 1)); else echo "FAIL: apply_patch_garbage_fails_open — header-less patch gave $got (want 0)"; fail=1; fi
+rm -rf "$AP"
+
+# ── sl: the write guards judge every path of a patch, and cap the count ──────
+# A multi-file patch is judged in one pass: a guard that forks per path outruns the 3 s hook
+# timeout, and a timed-out hook does not block, so the unjudged paths pass. A patch over its
+# guard's cap (200 for tasks, 100 for go) is blocked outright, naming the cap, so no path goes
+# unjudged. Wall time is the child's span on python3's monotonic clock; a timed row runs three
+# times, all must hold.
+# Fixture sizes are derived from the guards' own limits, read from their source, so a changed PATH_CAP
+# or WORK_BUDGET keeps each row at its shape: "at budget" is exactly GO_BUDGET units of judged work,
+# "over" is GO_BUDGET + 1, and a cap row names exactly one path past its cap.
+GO_GUARD="$HOOKS/go-test-name-guard.sh"
+TASKS_GUARD="$HOOKS/tasks-state-guard.sh"
+GO_CAP="$(sed -n 's/^PATH_CAP=\([0-9][0-9]*\)$/\1/p' "$GO_GUARD")"
+GO_BUDGET="$(sed -n 's/^WORK_BUDGET=\([0-9][0-9]*\)$/\1/p' "$GO_GUARD")"
+TASKS_CAP="$(sed -n 's/^PATH_CAP=\([0-9][0-9]*\)$/\1/p' "$TASKS_GUARD")"
+for v in "$GO_CAP" "$GO_BUDGET" "$TASKS_CAP"; do
+    case "$v" in ''|*[!0-9]*|0) echo "FAIL: sl_ fixtures — a guard limit constant is missing or not a positive number"; exit 1 ;; esac
+done
+# sl_spread <total> <slots> <index> — slot <index> (0-based) of <slots> gets its share of <total>
+# units split as evenly as possible: total / slots, plus one for each of the first total % slots.
+sl_spread() { echo $(($1 / $2 + ($3 < $1 % $2 ? 1 : 0))); }
+# sl_sources <dir> <count> <prefix> — <count> empty sources <prefix>0.go .. in <dir>.
+sl_sources() {
+    local n=0
+    mkdir -p "$1"
+    while [ "$n" -lt "$2" ]; do : > "$1/$3$n.go"; n=$((n + 1)); done
+}
+
+SL="$(mktemp -d "${TMPDIR:-/tmp}/sl-test.XXXXXX")"
+mkdir -p "$SL/docs/plans/x" "$SL/gm"
+: > "$SL/gm/keep.go"
+
+# sl_payload <out> <cwd> <prefix> <suffix> <n> [path...] — an apply_patch payload with <n> paths
+# prefix<i>suffix, then the given paths in order, each as one Add File header.
+sl_payload() {
+    python3 -I -c '
+import json, sys
+out, cwd, prefix, suffix, n = sys.argv[1:6]
+paths = [prefix + str(i) + suffix for i in range(int(n))] + sys.argv[6:]
+text = "*** Begin Patch\n" + "".join("*** Add File: %s\n+x\n" % p for p in paths) + "*** End Patch"
+json.dump({"cwd": cwd, "tool_name": "apply_patch", "tool_input": {"command": text}}, open(out, "w"))
+' "$@"
+}
+
+# sl_run <hook> <payload-file> -> SL_RC exit code, SL_SECS wall seconds of the hook, SL_ERR stderr
+sl_run() {
+    local res
+    res="$(python3 -I -c '
+import subprocess, sys, time
+t0 = time.monotonic()
+p = subprocess.run(["bash", sys.argv[1]], stdin=open(sys.argv[2], "rb"), stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+sys.stdout.write("%d\n%.3f\n" % (p.returncode, time.monotonic() - t0))
+sys.stdout.write(p.stderr.decode("utf-8", "replace"))
+' "$HOOKS/$1" "$2")"
+    SL_RC="$(printf '%s\n' "$res" | sed -n 1p)"
+    SL_SECS="$(printf '%s\n' "$res" | sed -n 2p)"
+    SL_ERR="$(printf '%s\n' "$res" | sed -n '3,$p')"
+}
+
+# sl_expect <row> <hook> <payload-file> <want-exit> <needle> [runs] — the hook exits <want-exit>,
+# its stderr names <needle>, and each run finishes inside the 3 s bound.
+sl_expect() {
+    local row="$1" hook="$2" payload="$3" want="$4" needle="$5" runs="${6:-1}" n=0
+    while [ "$n" -lt "$runs" ]; do
+        n=$((n + 1))
+        sl_run "$hook" "$payload"
+        case "$SL_ERR" in *"$needle"*) ;; *) echo "FAIL: $row — stderr lacks '$needle': $SL_ERR"; fail=1; return ;; esac
+        if [ "$SL_RC" != "$want" ]; then echo "FAIL: $row — $hook exit $SL_RC (want $want)"; fail=1; return; fi
+        if ! awk -v s="$SL_SECS" 'BEGIN { exit !(s + 0 < 3) }'; then
+            echo "FAIL: $row — $hook took ${SL_SECS}s on run $n (bound 3 s)"; fail=1; return
+        fi
+        echo "$row run $n: exit $SL_RC in ${SL_SECS}s"
+    done
+    pass=$((pass + 1))
+}
+
+# sl_tasks_guard_many_paths: TASKS_CAP - 10 harmless paths (under the cap, so the cap is not what
+# blocks), the protected tasks.json last — blocked by the tasks.json reason within the bound. A guard
+# that forks python3 once per path overruns the bound here, so the row fails under that break.
+sl_payload "$SL/many-tasks.json" "$SL" notes/f .txt $((TASKS_CAP - 10)) docs/plans/x/tasks.json
+sl_expect "sl_tasks_guard_many_paths" tasks-state-guard.sh "$SL/many-tasks.json" 2 "tasks.json is written only by" 3
+# sl_go_guard_many_test_files: GO_CAP new *_test.go paths in ten directories, the last one unpaired —
+# blocked by its naming verdict within the bound. Test i pairs with source t<i>.go in its directory
+# (i % 10); the sources are GO_BUDGET - GO_CAP in all, so the patch is exactly at WORK_BUDGET and judged.
+for d in $(seq 0 9); do mkdir -p "$SL/gt/d$d"; done
+for idx in $(seq 0 $((GO_BUDGET - GO_CAP - 1))); do : > "$SL/gt/d$((idx % 10))/t${idx}.go"; done
+mg=()
+for i in $(seq 0 $((GO_CAP - 2))); do mg+=("gt/d$((i % 10))/t${i}_test.go"); done
+mg+=("gt/d$(((GO_CAP - 1) % 10))/orphan_test.go")
+sl_payload "$SL/many-go.json" "$SL" "" "" 0 "${mg[@]}"
+sl_expect "sl_go_guard_many_test_files" go-test-name-guard.sh "$SL/many-go.json" 2 "orphan_test.go" 3
+# sl_go_guard_sibling_heavy: ten directories holding sources that, with their 100 new unpaired tests,
+# make exactly GO_BUDGET + 1 units. The guard refuses the patch for a split on every run, and the
+# reason names the work budget. No verdict is judged.
+sh_paths=()
+for d in $(seq 0 9); do
+    sl_sources "$SL/sh/d$d" "$(sl_spread $((GO_BUDGET + 1 - 100)) 10 "$d")" s
+    for t in $(seq 0 9); do sh_paths+=("sh/d$d/new${t}_test.go"); done
+done
+sl_payload "$SL/sib-heavy.json" "$SL" "" "" 0 "${sh_paths[@]}"
+sh_ok=0
+for n in 1 2 3; do
+    sl_run go-test-name-guard.sh "$SL/sib-heavy.json"
+    case "$SL_ERR" in
+        *"work budget"*"split the patch"*) ;;
+        *) sh_ok=1 ;;
+    esac
+    [ "$SL_RC" = "2" ] || sh_ok=1
+    awk -v s="$SL_SECS" 'BEGIN { exit !(s + 0 < 3) }' || sh_ok=1
+done
+if [ "$sh_ok" = "0" ]; then pass=$((pass + 1)); else echo "FAIL: sl_go_guard_sibling_heavy — exit $SL_RC in ${SL_SECS}s: $SL_ERR"; fail=1; fi
+# sl_go_guard_platform_split_budget: one directory of platform-split sources p{k}_x{i}.go, spread over
+# 50 stems, and 50 new paired tests p{k}_test.go. The work is exactly GO_BUDGET units (50 tests plus
+# GO_BUDGET - 50 sources), so the patch is judged, and every test pairs with its platform split: exit 0
+# inside the bound on each of three runs.
+ps_paths=()
+for k in $(seq 0 49); do
+    sl_sources "$SL/ps" "$(sl_spread $((GO_BUDGET - 50)) 50 "$k")" "p${k}_x"
+    ps_paths+=("ps/p${k}_test.go")
+done
+sl_payload "$SL/platform.json" "$SL" "" "" 0 "${ps_paths[@]}"
+sl_expect "sl_go_guard_platform_split_budget" go-test-name-guard.sh "$SL/platform.json" 0 "" 3
+# sl_go_guard_non_go_paths_uncapped: the go guard's cap counts only the new test files it judges, so
+# GO_CAP + 1 ordinary files in one patch pass (the tasks guard keeps its own cap, tested below).
+sl_payload "$SL/txt-over-cap.json" "$SL" notes/f .txt $((GO_CAP + 1))
+sl_expect "sl_go_guard_non_go_paths_uncapped" go-test-name-guard.sh "$SL/txt-over-cap.json" 0 ""
+# sl_go_name_fork_free: go-test-name.sh forks nothing per path. Shims on PATH log every call to
+# dirname, basename, find, sed, sort, awk and grep; the paired, unpaired-with-candidates and
+# fallback cases of 50 paths each must log none. A fork per path overran the guard's 3 s bound.
+FF="$SL/ff"; FFSHIM="$FF/shim"; FFLOG="$FF/calls.log"
+FFGTN="$PWD/plugins/coding-pipeline/git-hooks/go-test-name.sh"
+mkdir -p "$FFSHIM" "$FF/pair" "$FF/cand"
+for t in dirname basename find sed sort awk grep; do
+    printf '#!/bin/sh\necho %s >> "%s"\nexit 0\n' "$t" "$FFLOG" > "$FFSHIM/$t"
+    chmod +x "$FFSHIM/$t"
+done
+ff_pair=(); ff_cand=(); ff_fall=()
+: > "$FF/cand/util.go"
+for i in $(seq 0 49); do
+    : > "$FF/pair/p$i.go"; : > "$FF/pair/p${i}_test.go"; ff_pair+=("pair/p${i}_test.go")
+    : > "$FF/cand/u${i}_test.go"; ff_cand+=("cand/u${i}_test.go")
+    mkdir -p "$FF/fall/f$i"; : > "$FF/fall/f$i/util.go"; : > "$FF/fall/f$i/f${i}_test.go"; ff_fall+=("fall/f$i/f${i}_test.go")
+done
+ff_ok=0
+( cd "$FF" && PATH="$FFSHIM:$PATH" bash "$FFGTN" "${ff_pair[@]}" >/dev/null 2>&1 ); [ $? -eq 0 ] || ff_ok=1
+( cd "$FF" && PATH="$FFSHIM:$PATH" bash "$FFGTN" "${ff_cand[@]}" >/dev/null 2>&1 ); [ $? -eq 1 ] || ff_ok=1
+( cd "$FF" && PATH="$FFSHIM:$PATH" bash "$FFGTN" "${ff_fall[@]}" >/dev/null 2>&1 ); [ $? -eq 1 ] || ff_ok=1
+[ ! -s "$FFLOG" ] || ff_ok=1
+if [ "$ff_ok" = "0" ]; then pass=$((pass + 1)); else echo "FAIL: sl_go_name_fork_free — shims logged: $(tr '\n' ' ' < "$FFLOG" 2>/dev/null)"; fail=1; fi
+# sl_go_guard_cap_worst_case: GO_CAP new unpaired *_test.go (the go guard's cap), each in its own
+# directory, with the sibling sources spread over those directories so the patch is exactly GO_BUDGET
+# units (GO_CAP tests + GO_BUDGET - GO_CAP sources). Judged, every path named, inside the bound on
+# each of three runs. The last path is the one the verdict names.
+wc_paths=()
+for i in $(seq 0 $((GO_CAP - 1))); do
+    sl_sources "$SL/wc/d$i" "$(sl_spread $((GO_BUDGET - GO_CAP)) "$GO_CAP" "$i")" s
+    wc_paths+=("wc/d$i/new${i}_test.go")
+done
+sl_payload "$SL/worst-go.json" "$SL" "" "" 0 "${wc_paths[@]}"
+sl_expect "sl_go_guard_cap_worst_case" go-test-name-guard.sh "$SL/worst-go.json" 2 "no new$((GO_CAP - 1)).go in wc/d$((GO_CAP - 1))" 3
+# sl_guard_path_cap: TASKS_CAP + 1 harmless paths are blocked by the tasks guard, the reason naming
+# its cap, and GO_CAP + 1 new test files are blocked by the go guard, naming its cap (the go cap
+# counts new test files only, see sl_go_guard_non_go_paths_uncapped). Reported, not judged.
+sl_payload "$SL/cap.json" "$SL" notes/f .txt $((TASKS_CAP + 1))
+sl_expect "sl_guard_path_cap" tasks-state-guard.sh "$SL/cap.json" 2 "${TASKS_CAP}-path cap"
+sl_payload "$SL/cap-go.json" "$SL" gc/c _test.go $((GO_CAP + 1))
+sl_expect "sl_guard_path_cap" go-test-name-guard.sh "$SL/cap-go.json" 2 "${GO_CAP}-path cap"
+# sl_tasks_guard_middle_path / sl_go_guard_middle_path: the protected path sits between two
+# harmless ones, so a guard that only reads the first or last path misses it.
+sl_payload "$SL/mid-tasks.json" "$SL" "" "" 0 notes.txt docs/plans/x/tasks.json other.txt
+sl_expect "sl_tasks_guard_middle_path" tasks-state-guard.sh "$SL/mid-tasks.json" 2 "BLOCKED"
+sl_payload "$SL/mid-go.json" "$SL" "" "" 0 notes.txt gm/orphan_test.go other.txt
+sl_expect "sl_go_guard_middle_path" go-test-name-guard.sh "$SL/mid-go.json" 2 "orphan_test.go"
+# sl_go_guard_dir_collision: q/a_test.go (inside cwd) and /q/b_test.go (outside it) land in one
+# relative directory from two real ones. Their siblings must not be merged, so the patch is
+# blocked for a split rather than judged on a mirror that mixes them.
+mkdir -p "$SL/cw/q"
+sl_payload "$SL/collide.json" "$SL/cw" "" "" 0 q/a_test.go /q/b_test.go
+sl_expect "sl_go_guard_dir_collision" go-test-name-guard.sh "$SL/collide.json" 2 "split the patch"
+# rm_go_guard_dotfile_source: the directory's only non-test source is a dotfile. The shared script
+# counts it (dotglob), so a new unpaired test there is a breach; the guard's mirror must carry the
+# dotfile too, or it reads the directory as test-only and waves the file through.
+mkdir -p "$SL/dot/i" && : > "$SL/dot/i/.only.go"
+sl_payload "$SL/dot.json" "$SL/dot" "" "" 0 i/q_test.go
+sl_expect "rm_go_guard_dotfile_source" go-test-name-guard.sh "$SL/dot.json" 2 "no q.go in"
+rm -rf "$SL"
+
+# ── guard block reasons reach stderr (T16) ───────────────────────────────────
+# Claude Code and Codex feed only stderr back to the model on exit 2. A reason printed to
+# stdout reaches nobody, and the model reads "No stderr output". Each check runs the hook
+# with the two streams captured apart: exit 2, the reason on stderr, no BLOCKED on stdout.
+SER="$(mktemp -d "${TMPDIR:-/tmp}/ser-test.XXXXXX")"
+SER_KEY="AKIA$(printf '%s' 'IOSFODNN7EXAMPLE')"
+ser_check() {    # ser_check <row> <hook> <payload> [env...]
+    local row="$1" hook="$2" payload="$3" got
+    shift 3
+    printf '%s' "$payload" | env "$@" bash "$HOOKS/$hook" >"$SER/out" 2>"$SER/err"; got=$?
+    if [ "$got" != 2 ]; then echo "FAIL: $row — $hook exit $got (want 2)"; fail=1; return; fi
+    if ! grep -q "BLOCKED" "$SER/err"; then echo "FAIL: $row — no BLOCKED reason on stderr: $(cat "$SER/err")"; fail=1; return; fi
+    if grep -q "BLOCKED" "$SER/out"; then echo "FAIL: $row — BLOCKED reason on stdout, which exit 2 does not feed back"; fail=1; return; fi
+    pass=$((pass + 1))
+}
+ser_check "guard_reason_on_stderr_destructive" destructive-guard.sh '{"tool_input":{"command":"git push --force origin main"}}'
+ser_check "guard_reason_on_stderr_env" env-guard.sh '{"tool_input":{"file_path":"/r/.env"}}'
+mkdir -p "$SER/repo" "$SER/home" "$SER/plugin"
+head -c 40000 /dev/zero | tr '\0' 'a' > "$SER/repo/big.txt"
+ser_check "guard_reason_on_stderr_read" read-guard.sh "{\"cwd\":\"$SER/repo\",\"tool_input\":{\"file_path\":\"$SER/repo/big.txt\"}}" HOME="$SER/home" CLAUDE_PLUGIN_ROOT="$SER/plugin" DEVKIT_READ_MAX_BYTES= DEVKIT_HOOK_PROFILE= DEVKIT_DISABLED_HOOKS=
+ser_check "guard_reason_on_stderr_secret_write" secret-write-guard.sh "{\"tool_input\":{\"content\":\"$SER_KEY\"}}"
+SERDG="$SER/clean"; dg_test_repo "$SERDG"
+rm -rf "${TMPDIR:-/tmp}/harness-devkit/serdg"
+printf '%s' '{"session_id":"serdg","tool_input":{"file_path":"/r/a.go","content":"x"}}' | bash "$HOOKS/session-tracker.sh" >/dev/null 2>&1
+ser_check "guard_reason_on_stderr_delivery_gate" delivery-gate.sh "$(dg_test_payload serdg "$SERDG")" DEVKIT_HOOK_PROFILE=strict
+rm -rf "${TMPDIR:-/tmp}/harness-devkit/serdg"
+# the clean-state block (a leftover break marker under strict) also puts the finding itself on stderr
+rm -rf "${TMPDIR:-/tmp}/harness-devkit/serdgc"
+printf '%s' '{"session_id":"serdgc","tool_input":{"file_path":"/r/a.go","content":"x"}}' | bash "$HOOKS/session-tracker.sh" >/dev/null 2>&1
+SERM="$SER/marker"; dg_test_repo "$SERM"; : > "$SERM/a.go.devkit-break"
+ser_check "guard_reason_on_stderr_delivery_gate" delivery-gate.sh "$(dg_test_payload serdgc "$SERM")" DEVKIT_HOOK_PROFILE=strict
+if grep -q "a.go.devkit-break" "$SER/err"; then pass=$((pass + 1)); else echo "FAIL: guard_reason_on_stderr_delivery_gate — clean-state finding missing from stderr: $(cat "$SER/err")"; fail=1; fi
+rm -rf "${TMPDIR:-/tmp}/harness-devkit/serdgc" "$SER"
 
 echo "hook tests: $pass passed, exit=$fail"
 exit $fail

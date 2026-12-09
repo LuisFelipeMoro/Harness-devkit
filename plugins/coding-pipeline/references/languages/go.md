@@ -155,7 +155,7 @@ Confirm the spelling of any API in this table against live docs via context7 bef
 `log/slog` (or `go.uber.org/zap`) structured, ERROR level in production paths · `request_id`/`trace_id` pulled from `ctx` on every error log · never log a token, password, PII, or full request body · OpenTelemetry spans across service boundaries with the context propagated, not reconstructed.
 
 ## Linting Commands
-`go vet ./...` · `staticcheck ./...` · `golangci-lint run` (with `gosec`, `errcheck`, `revive` enabled) · offered baseline for v2: `git-hooks/golangci.yml` (plugin-relative; flat install `~/.claude/git-hooks/golangci.yml`) — when the repo has no `.golangci.yml`, `cp <that path> .golangci.yml`. pre-commit runs `golangci-lint run --fast-only` on v2 and `--fast` on v1, and never passes `--config`.
+`go vet ./...` · `staticcheck ./...` · `golangci-lint run` (with `gosec`, `errcheck`, `revive` enabled) · offered baseline for v2: `git-hooks/golangci.yml` (plugin-relative) — when the repo has no `.golangci.yml`, `cp <that path> .golangci.yml`. pre-commit runs `golangci-lint run --fast-only` on v2 and `--fast` on v1, and never passes `--config`.
 
 ## Review Flags *(required linters: `go vet`, `staticcheck`, `golangci-lint` with `gosec`/`errcheck`)*
 | Issue | Severity |

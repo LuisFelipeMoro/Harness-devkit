@@ -17,7 +17,7 @@ keeps its Review log and resumes at the first phase whose output is missing.
 **If neither exists**: build the Goal, Requirements & ACs and Out of scope from the request. Include
 language context and security constraints. **Security ACs are mandatory for any change touching I/O,
 auth or data handling** — write `SEC-n` rows, or `none — {reason}` only when there is genuinely no
-such surface. Ask the user (AskUserQuestion, ≤ 4 per call) only for what the request and the code
+such surface. Ask the user (`ask-user`, ≤ 4 per call) only for what the request and the code
 cannot answer; each decision question offers at least 3 options with trade-offs, one `Recommended` —
 `references/grilling.md` § Decision questions.
 
@@ -29,8 +29,7 @@ The plan's Design is drawn from the requirements. Without this phase it is drawn
 were empty, which is where duplicated components originate: a plan that never saw the existing rate
 limiter specifies a new one, and no gate downstream compares the two.
 
-Run the procedure in `skills/map/references/map-procedure.md`: a **read-only** Explore subagent on
-`haiku` (no edits, no plan opinions) writes **`docs/plans/{slug}/codebase-map.md`** with the seven
+Run the procedure in `skills/map/references/map-procedure.md`: a **read-only** `explorer` subagent at tier `fast` (no edits, no plan opinions) writes **`docs/plans/{slug}/codebase-map.md`** with the seven
 sections — Blast radius · Reusable symbols · Prior art · Conventions · Extension points · Contracts in
 force · Test conventions — every entry cited `file:line`. Reuse an existing map only if its base sha
 is an ancestor of HEAD.
@@ -52,7 +51,7 @@ Show: `✓ docs/plans/{slug}/codebase-map.md`
 
 ## Phase 1 — Design (main session)
 
-Drafting runs in the main session (`sonnet`), not a dispatched agent. Read the codebase map before
+Drafting runs in the main session (tier `standard`), not a dispatched agent. Read the codebase map before
 designing anything, and open the files it cites; the map is a summary, not a substitute.
 
 Fill every section of `references/plan-template.md`, following its rules. The Design section carries
@@ -87,7 +86,7 @@ Show: `✓ docs/plans/{slug}/plan.md (draft — design)`
 
 ## Phase 2 — Stress the Plan (grill — offered every time)
 
-Ask (AskUserQuestion): "Grill the draft before review?" Recommend **Yes** for anything beyond a small,
+Ask (`ask-user`): "Grill the draft before review?" Recommend **Yes** for anything beyond a small,
 single-row change. On Yes, read `references/grilling.md` and grill the design + Tasks table inline in
 its rounds — the design tree's whole frontier per round, numbered, each question with your
 decision questions per `references/grilling.md` § Decision questions (at least 3 options with trade-offs, one `Recommended`), the frontier recomputed after every round: missing
@@ -110,7 +109,7 @@ Grilling interrogates the plan from inside the context that wrote it; it looks f
 audits the plan against the repository.
 Phase 2.5 adds the reader that does both: fresh eyes, codebase open.
 
-Dispatch `subagent_type: "plan-reviewer"`, `model: "sonnet"`, with only two paths — the plan and the
+Dispatch `plan-reviewer` (`dispatch-subagent plan-reviewer standard`), with only two paths — the plan and the
 codebase map. It reads the real code and reports PR1–PR11 findings — already exists · reuse not
 declared · contradicts existing code · convention breach · ambiguous AC · unfalsifiable Test Case row
 · untraced requirement · undecided question deferred into code · blast radius wrong or unmeasured ·
@@ -138,7 +137,7 @@ Present to the user:
 - Blast-radius total and the Reuse Map verdict (`{N}/{M} planned components reused or justified`)
 - Gaps found in the base file (if one was given)
 - **Open questions** the grill and the review could not resolve — ask the human to decide each
-  (AskUserQuestion, ≤ 4 per call; each with at least 3 options with trade-offs, one `Recommended` — `references/grilling.md` § Decision questions) and write every answer into the plan
+  (`ask-user`, ≤ 4 per call; each with at least 3 options with trade-offs, one `Recommended` — `references/grilling.md` § Decision questions) and write every answer into the plan
 - **Plan review result** — score, reuse verdict, and any `[OPEN QUESTION]` finding
 
 Ask: *"Does the design make sense? Any changes to libraries, strategies, or design? Approve / request

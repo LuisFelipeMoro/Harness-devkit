@@ -1,18 +1,43 @@
 # shellcheck shell=bash
 # ── release (AC14): the tag lands on a tree that carries its number and a bounded CHANGELOG ──
-check_release_manifests() {  # every plugin.json is 4.0.0 and the CHANGELOG has a ## [4.0.0] entry naming BREAKING
+check_release_manifests() {  # every plugin.json is 5.0.0 and the CHANGELOG has a ## [5.0.0] entry naming BREAKING
     local p bad=0
     for p in coding-pipeline pr-workflow devtools engineering; do
-        python3 -c 'import json,sys; sys.exit(0 if json.load(open(sys.argv[1])).get("version") == "4.0.0" else 1)' \
-            "$ROOT/plugins/$p/.claude-plugin/plugin.json" || { echo "$p plugin.json is not 4.0.0"; bad=1; }
+        python3 -c 'import json,sys; sys.exit(0 if json.load(open(sys.argv[1])).get("version") == "5.0.0" else 1)' \
+            "$ROOT/plugins/$p/.claude-plugin/plugin.json" || { echo "$p plugin.json is not 5.0.0"; bad=1; }
     done
-    grep -q '^## \[4\.0\.0\]' "$ROOT/CHANGELOG.md" || { echo "CHANGELOG has no ## [4.0.0] heading"; bad=1; }
-    awk '/^## \[4\.0\.0\]/{f=1;next} /^## /{f=0} f' "$ROOT/CHANGELOG.md" | grep -qF 'BREAKING' \
-        || { echo "## [4.0.0] does not name BREAKING"; bad=1; }
+    grep -q '^## \[5\.0\.0\]' "$ROOT/CHANGELOG.md" || { echo "CHANGELOG has no ## [5.0.0] heading"; bad=1; }
+    awk '/^## \[5\.0\.0\]/{f=1;next} /^## /{f=0} f' "$ROOT/CHANGELOG.md" | grep -qF 'BREAKING' \
+        || { echo "## [5.0.0] does not name BREAKING"; bad=1; }
     [ "$bad" = 0 ]
 }
 check_release_manifests; rc=$?
-check "release: v4.0.0 in every manifest and the CHANGELOG" 0 "$rc"
+check "release_manifests_5_0_0" 0 "$rc"
+
+check_readme_paths() {  # every relative link and plugins/ path in README resolves; all five keys and the matrix header are named
+    local bad=0 t k
+    while IFS= read -r t; do
+        [ -e "$ROOT/$t" ] || { echo "README path does not resolve: $t"; bad=1; }
+    done < <({ grep -oE '\]\([^)#: ]+\)' "$ROOT/README.md" | sed -E 's/^\]\(//; s/\)$//'
+               grep -oE '`plugins/[^` <]+`' "$ROOT/README.md" | tr -d '`'; } | sort -u)
+    for k in claude opencode codex deepseek generic; do
+        grep -qF -- "\`$k\`" "$ROOT/README.md" || { echo "README does not name harness key $k"; bad=1; }
+    done
+    grep -qF -- '| Harness | Key | Skills | Agents | Hooks | Bootstrap | Status |' "$ROOT/README.md" \
+        || { echo "README has no support matrix header"; bad=1; }
+    [ "$bad" = 0 ]
+}
+check_readme_paths; rc=$?
+check "readme_paths_resolve" 0 "$rc"
+
+check_no_claude_devkit() {  # no claude-devkit name in any shipped path; CHANGELOG history is exempt
+    local hits
+    hits=$(grep -rn 'claude-devkit' "$ROOT/README.md" "$ROOT/install.sh" "$ROOT/AGENTS.md" "$ROOT/CLAUDE.md" \
+        "$ROOT/.claude-plugin" "$ROOT/plugins" 2>/dev/null)
+    if [ -n "$hits" ]; then printf '%s\n' "$hits"; return 1; fi
+}
+check_no_claude_devkit; rc=$?
+check "no_claude_devkit_name_left" 0 "$rc"
 
 check_changelog_folded() {  # exactly five version headings, then one Earlier releases section of <= 25 lines carrying the credits
     local bad=0 n sec lines needle

@@ -671,3 +671,169 @@ PY
 ); rc=$?
 check "bench: caps follow headless defaults" 0 "$rc" "$out" "caps_ok=True"
 
+# ── drive: --harness routes the stages through that CLI (T10, AC13) ──
+# A fake codex on PATH is the only harness that runs; the claude spy must log no call.
+ds_new harness feat/x
+hx_bin="$W/drive-codex-bin"
+mkdir -p "$hx_bin"
+printf '#!/usr/bin/env bash\ntouch "$DRIVE_CODEX_MARK"\ncat "$DRIVE_CODEX_FIX"\n' > "$hx_bin/codex"
+chmod +x "$hx_bin/codex"
+printf '%s\n' '{"type":"thread.started","thread_id":"t1"}' \
+    '{"type":"item.completed","item":{"type":"agent_message","text":"Implemented alpha."}}' \
+    '{"type":"turn.completed"}' > "$W/codex-fixture.jsonl"
+rm -rf "$DS_SPY"; mkdir -p "$DS_SPY"; : > "$DS_GLOG"; rm -f "$W/codex-called"
+DS_OUT=$(cd "$DS_R" && PYTHONDONTWRITEBYTECODE=1 DRIVE_FIX="$DS_FIX" DRIVE_SPY="$DS_SPY" \
+    DRIVE_GIT_LOG="$DS_GLOG" DRIVE_REAL_GIT="$DS_REAL_GIT" DRIVE_GIT_FAIL_COMMIT="" \
+    DRIVE_CODEX_MARK="$W/codex-called" DRIVE_CODEX_FIX="$W/codex-fixture.jsonl" \
+    PATH="$hx_bin:$DS_BIN:$PATH" python3 "$DR_PY" --plan docs/plans/alpha/plan.md --harness codex 2>&1); DS_RC=$?
+[ -e "$W/codex-called" ] && [ "$(ds_calls)" = 0 ]; rc=$?
+check "drive_harness_flag_selects_runner" 0 "$rc" "$DS_OUT"
+
+r="$W/dr-harness"; dr_repo "$r" feat/x; dr_plan "$r" alpha approved
+dr_go "$r" --plan docs/plans/alpha/plan.md --harness nope
+check "drive_unknown_harness_exits_2" 2 "$DR_RC" "$DR_OUT" "is not one of claude, opencode, codex, deepseek"
+
+# ── H1 (AC2): --model is resolved through harness.json model_tiers before any stage runs ──
+# hd_run <cli> <repo> <drive args...> — a fake <cli> first on PATH records its argv one per line to
+# $W/hd-<cli>.argv and touches $W/hd-<cli>.mark. Sets HD_OUT and HD_RC; both files are cleared first.
+hd_run() {
+    local cli="$1" repo="$2" bin="$W/hd-$1-bin"
+    shift 2
+    mkdir -p "$bin"
+    cat > "$bin/$cli" <<'FAKE'
+#!/usr/bin/env bash
+printf '%s\n' "$@" > "$HD_ARGV"
+touch "$HD_MARK"
+FAKE
+    chmod +x "$bin/$cli"
+    rm -f "$W/hd-$cli.argv" "$W/hd-$cli.mark"
+    HD_OUT=$(cd "$repo" && PYTHONDONTWRITEBYTECODE=1 HD_ARGV="$W/hd-$cli.argv" HD_MARK="$W/hd-$cli.mark" \
+        PATH="$bin:$PATH" python3 "$DR_PY" "$@" 2>&1); HD_RC=$?
+}
+
+r="$W/hd-opencode"; dr_repo "$r" feat/x; dr_plan "$r" alpha approved
+hd_run opencode "$r" --plan docs/plans/alpha/plan.md --harness opencode --model sonnet
+awk 'prev == "-m" && $0 == "anthropic/claude-sonnet-5-5" { f = 1 } { prev = $0 } END { exit !f }' "$W/hd-opencode.argv" 2>/dev/null; rc=$?
+check "hd_drive_opencode_model_resolved" 0 "$rc"
+
+r="$W/hd-codex"; dr_repo "$r" feat/x; dr_plan "$r" alpha approved
+hd_run codex "$r" --plan docs/plans/alpha/plan.md --harness codex --model opus
+awk 'prev == "-c" && $0 == "model_reasoning_effort=high" { f = 1 } $0 == "-m" { m = 1 } { prev = $0 } END { exit !(f && !m) }' \
+    "$W/hd-codex.argv" 2>/dev/null; rc=$?
+check "hd_drive_codex_effort" 0 "$rc"
+
+r="$W/hd-unknown"; dr_repo "$r" feat/x; dr_plan "$r" alpha approved
+hd_run opencode "$r" --plan docs/plans/alpha/plan.md --harness opencode --model gpt9
+case "$HD_OUT" in *"'opencode'"*"haiku, opus, sonnet"*) named=1 ;; *) named=0 ;; esac
+[ "$HD_RC" = 2 ] && [ "$named" = 1 ] && [ ! -e "$W/hd-opencode.mark" ]; rc=$?
+check "hd_drive_unknown_alias_rejected" 0 "$rc"
+
+# The claude argv is the same with the flag and without it, and carries --model sonnet. The --add-dir
+# temp path differs per run, so it is normalised; every other token must match.
+# One repo for both runs: the prompt carries the repo path, so a second repo would differ in the prompt.
+r="$W/hd-claude-repo"; dr_repo "$r" feat/x; dr_plan "$r" alpha approved
+hd_run claude "$r" --plan docs/plans/alpha/plan.md --harness claude --model sonnet
+cp "$W/hd-claude.argv" "$W/hd-claude-explicit.argv" 2>/dev/null
+hd_run claude "$r" --plan docs/plans/alpha/plan.md --model sonnet
+cp "$W/hd-claude.argv" "$W/hd-claude-default.argv" 2>/dev/null
+out=$(PYTHONDONTWRITEBYTECODE=1 python3 -I - "$W/hd-claude-explicit.argv" "$W/hd-claude-default.argv" 2>&1 <<'PY'
+import sys
+def norm(path):
+    argv = open(path, encoding="utf-8").read().split("\n")
+    argv[argv.index("--add-dir") + 1] = "TMP"
+    return argv
+a, b = norm(sys.argv[1]), norm(sys.argv[2])
+print("same=" + str(a == b) + " model=" + a[a.index("--model") + 1])
+PY
+); rc=$?
+check "hd_drive_claude_argv_unchanged" 0 "$rc" "$out" "same=True model=sonnet"
+
+
+# ── H4 (AC5): a missing or unreadable harness.json is a usage error that names the file ──
+# drive.py reads harnesses/ beside its own scripts/, so each variant is a copy of scripts/ with a harnesses/
+# tree that lacks the file, holds bad JSON, or lacks model_tiers. The fake opencode from hd_run must not run.
+r="$W/hj-repo"; dr_repo "$r" feat/x; dr_plan "$r" alpha approved
+hj_bad=0
+for variant in missing invalid nokey; do
+    fx="$W/hj-$variant"; rm -rf "$fx"; mkdir -p "$fx/harnesses/opencode"
+    cp -R "$ROOT/plugins/coding-pipeline/scripts" "$fx/scripts"
+    case "$variant" in
+        invalid) printf '{not json' > "$fx/harnesses/opencode/harness.json" ;;
+        nokey) printf '{}' > "$fx/harnesses/opencode/harness.json" ;;
+    esac
+    rm -f "$W/hj-$variant.mark"
+    hj_out=$(cd "$r" && PYTHONDONTWRITEBYTECODE=1 HD_ARGV="$W/hj-$variant.argv" HD_MARK="$W/hj-$variant.mark" \
+        PATH="$W/hd-opencode-bin:$PATH" python3 "$fx/scripts/drive.py" --plan docs/plans/alpha/plan.md \
+        --harness opencode --model sonnet 2>&1); hj_rc=$?
+    case "$hj_out" in *"harnesses/opencode/harness.json"*) hj_named=1 ;; *) hj_named=0 ;; esac
+    case "$hj_out" in *Traceback*) hj_named=0 ;; esac
+    if [ "$hj_rc" = 2 ] && [ "$hj_named" = 1 ] && [ ! -e "$W/hj-$variant.mark" ]; then :; else hj_bad=1; fi
+done
+check "hd_drive_missing_harness_json_usage" 0 "$hj_bad"
+
+# ── S-L (review round 1, findings 1-3): harness.json shape, tier values, empty model_tiers ──
+# sl_run <name> <harness.json text> <model> — a copy of scripts/ whose harnesses/opencode/harness.json holds
+# <text>; drive.py runs against it with the fake opencode from hd_run. Sets SL_OUT, SL_RC; SL_MARK is touched
+# only if the runner is reached.
+sl_run() {
+    local name="$1" text="$2" model="$3" fx="$W/sl-$1" r="$W/sl-repo-$1"
+    rm -rf "$fx" "$r"; mkdir -p "$fx/harnesses/opencode"
+    cp -R "$ROOT/plugins/coding-pipeline/scripts" "$fx/scripts"
+    printf '%s' "$text" > "$fx/harnesses/opencode/harness.json"
+    dr_repo "$r" feat/x; dr_plan "$r" alpha approved
+    rm -f "$W/sl-$name.mark"
+    SL_OUT=$(cd "$r" && PYTHONDONTWRITEBYTECODE=1 HD_ARGV="$W/sl-$name.argv" HD_MARK="$W/sl-$name.mark" \
+        PATH="$W/hd-opencode-bin:$PATH" python3 "$fx/scripts/drive.py" --plan docs/plans/alpha/plan.md \
+        --harness opencode --model "$model" 2>&1); SL_RC=$?
+}
+
+# sl_drive_harness_json_bad_shape — a non-object top level or a non-object model_tiers is a usage error naming
+# the file, never an uncaught TypeError.
+bad_shape=0
+for variant in toplist tiersstring; do
+    case "$variant" in
+        toplist) text='[]' ;;
+        tiersstring) text='{"model_tiers": "abc"}' ;;
+    esac
+    sl_run "$variant" "$text" sonnet
+    case "$SL_OUT" in *"harnesses/opencode/harness.json"*) named=1 ;; *) named=0 ;; esac
+    case "$SL_OUT" in *Traceback*) named=0 ;; esac
+    if [ "$SL_RC" = 2 ] && [ "$named" = 1 ] && [ ! -e "$W/sl-$variant.mark" ]; then :; else bad_shape=1; fi
+done
+check "sl_drive_harness_json_bad_shape" 0 "$bad_shape"
+
+# sl_drive_tier_value_rejected — a tier value that is not a bare model name is a usage error that names the
+# alias, and no runner is reached. The value reaches argv, so it must be one token that cannot read as a flag.
+bad_value=0
+for value in "high -c sandbox_mode=x" "--x" ""; do
+    sl_run value "{\"model_tiers\": {\"sonnet\": \"$value\"}}" sonnet
+    case "$SL_OUT" in *"model_tiers['sonnet']"*) named=1 ;; *) named=0 ;; esac
+    case "$SL_OUT" in *Traceback*) named=0 ;; esac
+    if [ "$SL_RC" = 2 ] && [ "$named" = 1 ] && [ ! -e "$W/sl-value.mark" ]; then :; else bad_value=1; fi
+done
+check "sl_drive_tier_value_rejected" 0 "$bad_value"
+
+# sl_drive_deepseek_no_model — DeepSeek's model_tiers is empty, so the dsh argv carries no model flag and the
+# code stage still runs through it.
+r="$W/sl-deepseek"; dr_repo "$r" feat/x; dr_plan "$r" alpha approved
+sl_bin="$W/sl-deepseek-bin"; mkdir -p "$sl_bin"
+cat > "$sl_bin/dsh" <<'FAKE'
+#!/usr/bin/env bash
+printf '%s\n' "$@" > "$SL_ARGV"
+touch "$SL_MARK"
+FAKE
+chmod +x "$sl_bin/dsh"
+rm -f "$W/sl-dsh.argv" "$W/sl-dsh.mark"
+SL_OUT=$(cd "$r" && PYTHONDONTWRITEBYTECODE=1 SL_ARGV="$W/sl-dsh.argv" SL_MARK="$W/sl-dsh.mark" \
+    PATH="$sl_bin:$PATH" python3 "$DR_PY" --plan docs/plans/alpha/plan.md --harness deepseek --model haiku 2>&1); SL_RC=$?
+out=$(PYTHONDONTWRITEBYTECODE=1 python3 -I - "$W/sl-dsh.argv" "$r/docs/plans/alpha/run-state.json" 2>&1 <<'PY'
+import json, sys
+argv = open(sys.argv[1], encoding="utf-8").read().split("\n")
+state = json.load(open(sys.argv[2], encoding="utf-8"))
+no_model = not any(a in ("-m", "--model") or a.startswith("model") for a in argv) and "haiku" not in argv
+ran = any(s.get("stage") == "code" for s in state.get("stages", []))
+print(f"no_model={no_model} code_ran={ran}")
+PY
+); rc=$?
+[ -e "$W/sl-dsh.mark" ] || rc=1
+check "sl_drive_deepseek_no_model" 0 "$rc" "$out" "no_model=True code_ran=True"

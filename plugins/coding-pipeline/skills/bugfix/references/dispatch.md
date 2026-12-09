@@ -3,10 +3,8 @@
 ## Investigate — `bug-investigator` dispatch
 
 ```text
-Agent(
+dispatch-subagent bug-investigator standard
   description: "bug-investigator — root cause",
-  subagent_type: "bug-investigator",
-  model: "sonnet",
   prompt: """
 Symptom vs expected: [the user's answer, verbatim]
 Reproduction: [the user's answer, verbatim]
@@ -19,12 +17,11 @@ reproduce and minimise, rank 3–5 falsifiable hypotheses. Redact every secret y
 
 Return ONLY the CHECKPOINT block (or NO LOOP with what you tried and what you need).
 """
-)
 ```
 
 ## Continue — same investigator, after the checkpoint
 
-Continue the agent with SendMessage (its context is intact; this is not a new dispatch). Where
+Continue the agent with `resume-subagent` (its context is intact; this is not a new dispatch). Where
 continuation is unavailable, dispatch `bug-investigator` afresh with the template above plus the
 whole CHECKPOINT block pasted under `Checkpoint: done` — it counts toward the dispatch budget.
 
@@ -45,10 +42,8 @@ Return ONLY:
 ## Fix — `coder` dispatch
 
 ```text
-Agent(
+dispatch-subagent coder-backend | coder-frontend | coder fast   # by the bug's tier; the overlay loads agents/coder.md
   description: "coder — bug fix",
-  subagent_type: "coder-backend" | "coder-frontend" | "coder",   # the bug's tier; the overlay loads agents/coder.md
-  model: "haiku",
   prompt: """
 Language: [affected language — load only references/languages/<language>.md]
 RED test: [test file] :: [test name]   — or, on Seam: none, RED loop: [loop command]
@@ -62,7 +57,6 @@ You may ADD regression tests for edge cases the fix exposes; never weaken, delet
 
 Return ONLY: BUGFIX COMPLETE — [file:line — what changed, one sentence] + the RED → GREEN output.
 """
-)
 ```
 
 ## Verify: full gate set per detected stack

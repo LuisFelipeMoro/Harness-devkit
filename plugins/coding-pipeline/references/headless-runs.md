@@ -1,6 +1,6 @@
 # Headless runs — the answers contract
 
-Loaded only by a run where `AskUserQuestion` is unavailable (a non-interactive `claude -p` stage).
+Loaded only by a run where **ask the user** (`ask-user`) is unavailable (a non-interactive harness-CLI stage).
 An interactive run never reads this file; its questions go to the user as they always have.
 
 ## Answers line
@@ -58,7 +58,7 @@ The sentinel is the plain last line: no markdown, bold, backticks or blockquote 
 ## Driver
 
 `scripts/drive.py` runs `/code` → `/validate-code` → `/review-code` → `/security-audit` as four fresh
-`claude -p` sessions for one approved plan, then stops at `awaiting_push`. It is opt-in: the manual
+headless sessions of the harness CLI picked with `--harness` (default `claude`) for one approved plan, then stops at `awaiting_push`. It is opt-in: the manual
 skill flow is unchanged.
 
     python3 scripts/drive.py --plan docs/plans/{slug}/plan.md [--model sonnet] [--mode sequential] \

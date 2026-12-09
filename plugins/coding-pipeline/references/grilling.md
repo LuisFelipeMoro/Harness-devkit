@@ -16,7 +16,7 @@ that can be asked *now* without guessing at an answer not yet heard.
 - **Facts are looked up, never asked.** A frontier question that needs a fact about the environment
   (what the code does, which version is pinned, whether a symbol exists) is answered by you: the
   codebase map when there is one, then grep / read, then — for a wide question — one read-only
-  Explore subagent (`model: "haiku"`, prompt forbids mutation, returns ≤ 150 words). Do not block
+  `explorer` subagent (`dispatch-subagent explorer fast`; prompt forbids mutation, returns ≤ 150 words). Do not block
   on it: only the questions downstream of a pending lookup wait; ask the rest of the frontier now.
   The **decisions** are the user's: put each to them.
 

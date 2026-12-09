@@ -1,6 +1,6 @@
 {
   "name": "coding-pipeline",
-  "version": "4.0.0",
+  "version": "5.0.0",
   "description": "Manual spec-first coding skills (planning, code, validate, bugfix, map) with plan-reviewer, coder, qa, reviewer, stress and verdict agents",
   "author": {
     "name": "Luis Moro"

@@ -113,7 +113,7 @@ out=$(python3 -c "$JUDGE" "$limit" "${cwd:-$PWD}" "${HOME:-}" "${CLAUDE_PLUGIN_R
     "$range" "$target" "$command_text" 2>/dev/null)
 rc=$?
 if [ "$rc" = 2 ]; then
-    printf '%s\n' "$out"
+    printf '%s\n' "$out" >&2
     exit 2
 fi
 exit 0

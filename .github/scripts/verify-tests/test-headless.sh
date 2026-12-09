@@ -400,7 +400,7 @@ try:
     os.chmod(go, 0o755)
     seen = []
 
-    def capture(argv, cwd, *, timeout_s, env):
+    def capture(argv, cwd, *, timeout_s, env, stdin_text=None):
         seen.append(env["PATH"])
         return 0, "{}", ""
 
@@ -444,3 +444,271 @@ sys.exit(0 if argv[-2:] == extra and argv[:2] == ["claude", "-p"] else 1)
 PY
 check "headless: build_argv appends extra_args last" 0 "$?"
 
+# ── headless: HarnessCLI registry (T10, AC13) ──
+# Each non-Claude CLI normalises its stdout to the Claude-shaped payload; the fixtures follow the
+# event rules in the plan's headless runners section. No real opencode/codex/dsh is run here.
+out=$(hl_py <<'PY'
+from headless import CLIS
+want = ["claude", "-p", "p", "--output-format", "json", "--model", "m",
+        "--max-budget-usd", "1.50", "--permission-mode", "acceptEdits",
+        "--add-dir", "/t", "--allowedTools", "Read"]
+argv = CLIS["claude"].build_argv("p", "m", 1.5, "/t", "Read", None, None)
+print("same" if argv == want else f"differs={argv}")
+PY
+); rc=$?
+check "runner_claude_argv_unchanged" 0 "$rc" "$out" "same"
+
+out=$(hl_py <<'PY'
+import json
+from headless import CLIS
+lines = [
+    {"type": "step_start", "sessionID": "ses_1"},
+    {"type": "text", "sessionID": "ses_1", "part": {"text": "first"}},
+    {"type": "tool_use", "sessionID": "ses_2"},
+    {"type": "text", "sessionID": "ses_1", "part": {"text": "final answer"}},
+]
+p = CLIS["opencode"].to_payload("\n".join(json.dumps(l) for l in lines) + "\n")
+print(f"result={p['result']} session={p['session_id']}")
+PY
+); rc=$?
+check "runner_opencode_parses_json" 0 "$rc" "$out" "result=final answer session=ses_1"
+
+out=$(hl_py <<'PY'
+import json
+from headless import CLIS
+lines = [
+    {"type": "thread.started", "thread_id": "thr_1"},
+    {"type": "item.completed", "item": {"type": "agent_message", "text": "first message"}},
+    {"type": "item.completed", "item": {"type": "agent_message", "text": "second message"}},
+    {"type": "turn.completed"},
+    {"type": "item.completed", "item": {"type": "reasoning", "text": "private chain of thought"}},
+]
+p = CLIS["codex"].to_payload("\n".join(json.dumps(l) for l in lines) + "\n")
+print(f"result={p['result']} session={p['session_id']} turns={p['num_turns']}")
+PY
+); rc=$?
+check "runner_codex_parses_json" 0 "$rc" "$out" "result=second message session=thr_1 turns=1"
+
+out=$(hl_py <<'PY'
+import json
+from headless import CLIS
+lines = [
+    {"type": "session", "sessionId": "sess-9"},
+    {"type": "status", "phase": "turn_end"},
+    {"type": "final", "text": "done here"},
+]
+p = CLIS["deepseek"].to_payload("\n".join(json.dumps(l) for l in lines) + "\n")
+print(f"result={p['result']} session={p['session_id']} turns={p['num_turns']}")
+PY
+); rc=$?
+check "runner_deepseek_parses_json" 0 "$rc" "$out" "result=done here session=sess-9 turns=1"
+
+out=$(hl_py <<'PY'
+import os, tempfile
+from headless import CLIS, run_stage
+os.environ["PATH"] = tempfile.mkdtemp()  # an empty PATH: opencode cannot be found
+r = run_stage("code", "P", "sonnet", ".", budget_usd=1.0, tmp_dir=tempfile.mkdtemp(),
+              allowed_tools="Bash", cli=CLIS["opencode"])
+print(f"status={r.status} reason={r.reason}")
+PY
+); rc=$?
+check "runner_missing_binary_error" 0 "$rc" "$out" "status=error reason=opencode not found"
+
+hx_bin="$W/hl-codex-bin"
+mkdir -p "$hx_bin"
+printf '#!/bin/sh\necho "this is not json"\n' > "$hx_bin/codex"
+chmod +x "$hx_bin/codex"
+out=$(PATH="$hx_bin:$PATH" hl_py <<'PY'
+import tempfile
+from headless import CLIS, run_stage
+r = run_stage("code", "P", "sonnet", ".", budget_usd=1.0, tmp_dir=tempfile.mkdtemp(),
+              allowed_tools="Bash", cli=CLIS["codex"])
+print(f"status={r.status} subtype={r.subtype}")
+PY
+); rc=$?
+check "runner_unparseable_output_error" 0 "$rc" "$out" "status=error subtype=unparsable output"
+
+# ── sl1: a timed-out CLI takes its background children down with it ──
+# The fake CLI backgrounds a sleeper and records its pid; the timeout must kill the sleeper too.
+out=$(hl_py <<'PY'
+import os, signal, subprocess, tempfile, time
+import headless
+d = tempfile.mkdtemp()
+script = os.path.join(d, "fake_cli.sh")
+with open(script, "w") as f:
+    f.write('sleep 60 &\necho $! > "' + d + '/child.pid"\nsleep 60\n')
+try:
+    headless._subprocess_runner(["bash", script], d, timeout_s=3, env=dict(os.environ))
+    state = "no-timeout"
+except subprocess.TimeoutExpired:
+    state = "timeout"
+pid = int(open(os.path.join(d, "child.pid")).read().strip())
+dead, deadline = False, time.time() + 5
+while time.time() < deadline:
+    try:
+        os.kill(pid, 0)
+        time.sleep(0.05)
+    except ProcessLookupError:
+        dead = True
+        break
+if not dead:
+    os.kill(pid, signal.SIGKILL)
+print(f"state={state} child={'dead' if dead else 'alive'}")
+PY
+); rc=$?
+check "sl1_timeout_kills_group" 0 "$rc" "$out" "state=timeout child=dead"
+
+# ── rv1 (review round 1): prompt after `--`, error signals reach the record ──
+# rv1_opencode_prompt_after_separator — a prompt that starts with `-` must not parse as a flag (finding 4).
+out=$(hl_py <<'PY'
+from headless import CLIS
+fresh = CLIS["opencode"].build_argv("-rf /", "m", 1.0, "/t", "Bash", None, None)
+resumed = CLIS["opencode"].build_argv("-rf /", "m", 1.0, "/t", "Bash", "ses_1", None)
+ok = fresh[-2:] == ["--", "-rf /"] and resumed[-2:] == ["--", "-rf /"]
+print("sep" if ok else f"differs={fresh} {resumed}")
+PY
+); rc=$?
+check "rv1_opencode_prompt_after_separator" 0 "$rc" "$out" "sep"
+
+out=$(hl_py <<'PY'
+from headless import CLIS
+fresh = CLIS["codex"].build_argv("-rf /", "m", 1.0, "/t", "Bash", None, None)
+resumed = CLIS["codex"].build_argv("-rf /", "m", 1.0, "/t", "Bash", "thr_1", None)
+ok = fresh[-2:] == ["--", "-rf /"] and resumed[-2:] == ["--", "-rf /"]
+print("sep" if ok else f"differs={fresh} {resumed}")
+PY
+); rc=$?
+check "rv1_codex_prompt_after_separator" 0 "$rc" "$out" "sep"
+
+# rv1_clean_stream_stays_ok — a stream with no error signal still reads as ok (guards over-broad fixes).
+out=$(hl_py <<'PY'
+import json
+from headless import CLIS, run_stage
+lines = [{"type": "text", "sessionID": "ses_1", "part": {"text": "all good"}}]
+body = "\n".join(json.dumps(l) for l in lines) + "\n"
+r = run_stage("code", "P", "m", ".", budget_usd=1.0, tmp_dir=".", allowed_tools="Bash",
+              runner=lambda a, c: (0, body, ""), cli=CLIS["opencode"])
+print(f"status={r.status} subtype={r.subtype}")
+PY
+); rc=$?
+check "rv1_clean_stream_stays_ok" 0 "$rc" "$out" "status=ok subtype=success"
+
+# rv1_opencode_error_event — an error event fails the stage even though text parsed and exit was 0.
+out=$(hl_py <<'PY'
+import json
+from headless import CLIS, run_stage
+lines = [
+    {"type": "text", "sessionID": "ses_1", "part": {"text": "partial answer"}},
+    {"type": "error", "sessionID": "ses_1", "error": {"name": "APIError"}},
+]
+body = "\n".join(json.dumps(l) for l in lines) + "\n"
+r = run_stage("code", "P", "m", ".", budget_usd=1.0, tmp_dir=".", allowed_tools="Bash",
+              runner=lambda a, c: (0, body, ""), cli=CLIS["opencode"])
+print(f"status={r.status} subtype={r.subtype}")
+PY
+); rc=$?
+check "rv1_opencode_error_event" 0 "$rc" "$out" "status=error subtype=error"
+
+# rv1_codex_turn_failed — codex's turn.failed event fails the stage on exit 0.
+out=$(hl_py <<'PY'
+import json
+from headless import CLIS, run_stage
+lines = [
+    {"type": "thread.started", "thread_id": "thr_1"},
+    {"type": "item.completed", "item": {"type": "agent_message", "text": "half done"}},
+    {"type": "turn.failed"},
+]
+body = "\n".join(json.dumps(l) for l in lines) + "\n"
+r = run_stage("code", "P", "m", ".", budget_usd=1.0, tmp_dir=".", allowed_tools="Bash",
+              runner=lambda a, c: (0, body, ""), cli=CLIS["codex"])
+print(f"status={r.status} subtype={r.subtype}")
+PY
+); rc=$?
+check "rv1_codex_turn_failed" 0 "$rc" "$out" "status=error subtype=error"
+
+# rv1_failed_exit_subtype — a non-zero exit is recorded as an error subtype, not as "success".
+out=$(hl_py <<'PY'
+import json
+from headless import CLIS, run_stage
+lines = [{"type": "item.completed", "item": {"type": "agent_message", "text": "looks fine"}}]
+body = "\n".join(json.dumps(l) for l in lines) + "\n"
+r = run_stage("code", "P", "m", ".", budget_usd=1.0, tmp_dir=".", allowed_tools="Bash",
+              runner=lambda a, c: (1, body, ""), cli=CLIS["codex"])
+print(f"status={r.status} subtype={r.subtype}")
+PY
+); rc=$?
+check "rv1_failed_exit_subtype" 0 "$rc" "$out" "status=error subtype=error"
+
+
+# rv2_codex_nonfatal_error_ok — codex may emit a non-fatal `error` event (a reconnect notice) in a run that still
+# succeeds; only codex's turn.failed fails a codex stage, so this stage is ok (finding 1).
+out=$(hl_py <<'PY'
+import json
+from headless import CLIS, run_stage
+lines = [
+    {"type": "thread.started", "thread_id": "thr_1"},
+    {"type": "error", "message": "reconnecting to the model"},
+    {"type": "item.completed", "item": {"type": "agent_message", "text": "done"}},
+    {"type": "turn.completed"},
+]
+body = "\n".join(json.dumps(l) for l in lines) + "\n"
+r = run_stage("code", "P", "m", ".", budget_usd=1.0, tmp_dir=".", allowed_tools="Bash",
+              runner=lambda a, c: (0, body, ""), cli=CLIS["codex"])
+print(f"status={r.status} subtype={r.subtype}")
+PY
+); rc=$?
+check "rv2_codex_nonfatal_error_ok" 0 "$rc" "$out" "status=ok subtype=success"
+
+# rv2_deepseek_error_line_ignored — DeepSeek documents no `error` event type, so an error-typed line does not fail
+# a stage whose final text arrived (finding 1).
+out=$(hl_py <<'PY'
+import json
+from headless import CLIS, run_stage
+lines = [
+    {"type": "session", "sessionId": "sess-9"},
+    {"type": "error", "message": "unrelated notice"},
+    {"type": "final", "text": "done here"},
+]
+body = "\n".join(json.dumps(l) for l in lines) + "\n"
+r = run_stage("code", "P", "m", ".", budget_usd=1.0, tmp_dir=".", allowed_tools="Bash",
+              runner=lambda a, c: (0, body, ""), cli=CLIS["deepseek"])
+print(f"status={r.status} subtype={r.subtype}")
+PY
+); rc=$?
+check "rv2_deepseek_error_line_ignored" 0 "$rc" "$out" "status=ok subtype=success"
+
+# rv2_claude_exit1_subtype_kept — a Claude record that exits 1 with an empty subtype keeps that subtype, so drive's
+# halt message reads "exit 1" (finding 2). The override is for the non-Claude CLIs only.
+out=$(hl_py <<'PY'
+import json
+from headless import run_stage
+payload = json.dumps({"subtype": "", "result": "boom", "total_cost_usd": 0, "num_turns": 0, "session_id": "s"})
+r = run_stage("code", "P", "sonnet", ".", budget_usd=1.0, tmp_dir=".", allowed_tools="Bash",
+              runner=lambda a, c: (1, payload, ""))
+print(f"status={r.status} subtype={r.subtype!r}")
+PY
+); rc=$?
+check "rv2_claude_exit1_subtype_kept" 0 "$rc" "$out" "status=error subtype=''"
+
+# ── H1 (AC1, M1): OpenCode is built without an approve-all flag; the prompt stays after `--` ──
+out=$(hl_py <<'PY'
+from headless import CLIS
+fresh = CLIS["opencode"].build_argv("P", "m", 1.0, "/t", "Bash", None, None)
+resumed = CLIS["opencode"].build_argv("P", "m", 1.0, "/t", "Bash", "ses_1", None)
+ok = all("--auto" not in argv and argv[-2:] == ["--", "P"] for argv in (fresh, resumed))
+print(f"no_auto={ok}")
+PY
+); rc=$?
+check "hd_opencode_argv_no_auto" 0 "$rc" "$out" "no_auto=True"
+
+# ── S-L (review round 1, finding 3): a codex resume keeps the reasoning-effort override ──
+# sl_codex_resume_keeps_effort — the resumed argv names the session and carries the tier as the effort override.
+out=$(hl_py <<'PY'
+from headless import CLIS
+resumed = CLIS["codex"].build_argv("P", "high", 1.0, "/t", "Bash", "thr_1", None)
+ok = ("resume" in resumed and resumed[resumed.index("resume") + 1] == "thr_1"
+      and resumed[resumed.index("-c") + 1] == "model_reasoning_effort=high" and "-m" not in resumed)
+print("resume_effort=" + str(ok))
+PY
+); rc=$?
+check "sl_codex_resume_keeps_effort" 0 "$rc" "$out" "resume_effort=True"

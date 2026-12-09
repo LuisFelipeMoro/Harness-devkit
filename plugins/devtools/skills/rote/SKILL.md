@@ -18,7 +18,7 @@ Before calling any MCP server or CLI tool directly, run `rote flow search "<your
 
 ## Rule 2 — Check catalog before falling back out-of-band
 
-If `rote flow search` and `rote explore "<intent>"` both come up empty, check the installable catalog before any WebFetch/curl/direct MCP, using the `rote adapter catalog search` / `catalog info` / `adapter new` / `<id>_probe` / `<id>_call` sequence in `references/rote-reference.md`. If catalog has nothing → tell the user explicitly and wait for confirmation before falling back out-of-band.
+If `rote flow search` and `rote explore "<intent>"` both come up empty, check the installable catalog before any web fetch, curl or direct MCP call, using the `rote adapter catalog search` / `catalog info` / `adapter new` / `<id>_probe` / `<id>_call` sequence in `references/rote-reference.md`. If catalog has nothing → tell the user explicitly and wait for confirmation before falling back out-of-band.
 
 **Do not retry discovery after a hit.** A result from `catalog search` means advance to `catalog info` or `adapter new` — not another search.
 

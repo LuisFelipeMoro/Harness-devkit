@@ -1,0 +1,29 @@
+{
+  "key": "claude",
+  "name": "Claude Code",
+  "order": 1,
+  "detect": "claude",
+  "skills_dir": ".claude/skills",
+  "shared_skills": false,
+  "hooks": {
+    "shape": "settings",
+    "unsupported": [],
+    "unsupported_capabilities": []
+  },
+  "tool_names": {},
+  "model_tiers": {
+    "haiku": "haiku",
+    "sonnet": "sonnet",
+    "opus": "opus"
+  },
+  "headless": "claude",
+  "auth_env": ["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"],
+  "install": {
+    "npm": null,
+    "brew": null
+  },
+  "bootstrap": {
+    "kind": "include-line",
+    "target": ".claude/CLAUDE.md"
+  }
+}

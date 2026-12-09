@@ -75,7 +75,7 @@ Token budget per guide file, checked against that file's own size (chars / 3.6) 
 
 | Guide | Budget (tokens) |
 |---|---:|
-| coding-pipeline/CLAUDE.md | 6100 |
+| coding-pipeline/STANDARDS.md | 6100 |
 | coding-pipeline/agents/bug-investigator.md | 3900 |
 | coding-pipeline/agents/coder-backend.md | 1700 |
 | coding-pipeline/agents/coder-frontend.md | 2500 |

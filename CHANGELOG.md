@@ -1,5 +1,45 @@
 # Changelog
 
+## [5.0.0] — 2026-12-09
+
+**BREAKING**
+
+- **Standards file renamed.** `plugins/coding-pipeline/CLAUDE.md` is now `plugins/coding-pipeline/STANDARDS.md`, installed as `~/.claude/devkit/STANDARDS.md`. The `@` include line in `~/.claude/CLAUDE.md` must point at the new path; the installer does not rewrite it.
+- **Product renamed to harness-devkit.** Names and paths move from `claude-devkit` to `harness-devkit`: the managed clone is `~/.local/share/harness-devkit`, the plugin marketplace is `harness-devkit`, and hook state lives under `${TMPDIR}/harness-devkit/`. No migration: remove the old `~/.local/share/claude-devkit` clone and the old state directory by hand.
+- **Codex installer scripts removed.** `install-codex.sh` and `generate-codex-agents.sh` are deleted. Codex is installed with `harness_install.py --harness codex`, through `install.sh --harness codex`.
+- **New install-state file.** The ownership record lives at `~/.local/state/harness-devkit/install-state.json` (under `$XDG_STATE_HOME` when set). No migration: the 5.0 installer does not read or convert any older record.
+
+### Added
+
+- **Harness registry and adapters.** `plugins/coding-pipeline/harnesses/<key>/` holds a `harness.json` manifest, a `tools.md` action mapping and an `adapter.py` for `claude`, `opencode`, `codex`, `deepseek` and `generic`. `harness_install.py` is the stdlib-only install core: plan, apply, uninstall and `--check`.
+- **Installer harness selection.** `install.sh` offers an interactive multi-select, and takes `--harness claude,opencode`, `--all`, `--uninstall <key>`, `--check`, `--dry-run`, `--force` (replace user-modified files) and `--home` (a target home for tests).
+- **Uninstall.** `--uninstall <key>` removes exactly what the install state records for that harness, and releases any shared file another harness still references.
+- **Headless runners per harness.** `headless.py` drives each full harness's CLI (`claude`, `opencode`, `codex`, `deepseek`), so `drive.py` runs on any of the four.
+- **`scripts/smoke-harness.sh <key>`.** Installs a harness into a temporary home and drives its CLI through three prompts: the standards marker, a named skill load, and a destructive-command block. Credentials come from the environment (`ANTHROPIC_API_KEY`, or `CLAUDE_CODE_OAUTH_TOKEN` from `claude setup-token`).
+- **Neutral action vocabulary.** `references/harness-actions.md` names the actions skills use (`ask-user`, `dispatch-subagent`, `track-tasks`, and so on). Each harness maps them in `tools.md`.
+- **Contract checks.** `agent_frontmatter.py` validates agent frontmatter for every harness; `test-contracts.sh` and `test-harness-install.sh` pin the adapters and the installer.
+- **Codex `apply_patch` normalization.** Codex's `Edit`, `Write` and `MultiEdit` hook matchers map to `apply_patch` (`harnesses/codex/harness.json` `tool_names`), so the hook matchers name the tool Codex actually calls.
+- **OpenCode plugin.** `harnesses/opencode/harness-devkit.js` bridges the tool hooks and carries its own test file.
+- **Model tiers in `drive.py`.** `--model` resolves through the harness's `harness.json` `model_tiers` before any stage runs: OpenCode gets the provider/model string, and Codex gets `-c model_reasoning_effort=<tier>`. An unknown alias, a malformed `harness.json`, or an empty or flag-shaped tier value is a usage error (exit 2). The installer ships `harness.json` beside `tools.md`.
+
+### Changed
+
+- **Content is harness-neutral.** Skills, agent bodies and references name actions (`references/harness-actions.md`), not Claude tool names; each harness's `tools.md` carries the mapping.
+- **jscpd installs for every harness.** The duplication gate is not Claude-only (AC19).
+- **Codex guide moved** from `plugins/coding-pipeline/codex/harness-adapter.md` to `plugins/coding-pipeline/harnesses/codex/README.md`.
+- **README rewritten** as harness-devkit: how skills, agents, context, context rot, cost and run modes are managed, then install, the pipeline, gates, hooks and the support matrix.
+- **OpenCode headless stages drop `--auto`.** That flag approved every tool call. Stages now run under the user's OpenCode permission config, so deny rules hold, and an unanswered ask ends at the stage timeout.
+- **Write guards judge every path of a patch.** `tasks-state-guard` and `go-test-name-guard` judge all paths of a multi-file `apply_patch` in one pass. Above the cap the patch is blocked with the limit named: 200 paths, and for the Go guard 100 new test files. The Go guard also refuses a patch whose work exceeds 2500 units (new tests plus their directories' `.go` entries). `go-test-name.sh` forks no helper per path, so the guards finish inside the 3 s hook timeout.
+- **CI actions pinned by commit SHA**, with a contract check that fails on a tag-pinned `uses:` line.
+- **Tautology rule widened.** A test that mirrors the implementation, or tests internals rather than behaviour, is a MAJOR finding like an asserted literal or a mocked-away system under test. `qa` counts a surviving mutant on a changed line as a gap.
+
+### Known limits
+
+- `install.sh` is 691 lines: the machine bootstrap and selection UI. The install and uninstall logic lives in `harness_install.py`.
+- **Session guards fail open on timeout.** A hook that exceeds its 3 s timeout does not block. The caps and work budget keep the measured worst case near 1.5 s.
+- **Spawned CLIs inherit the full environment.** Headless runners pass `os.environ` through unchanged.
+- **No secret, SAST or workflow scanners run in this repo's CI** (gitleaks, semgrep, zizmor).
+
 ## [4.0.0] — 2026-12-06
 
 **BREAKING**
@@ -100,62 +140,11 @@ Multi-session `/code` runs resume from facts instead of prose. The design follow
 - `harness-metrics.py` read 0 of 0 for sensor escapes on real `PROGRESS.md` files. The sensor escape count now reads `- Failed:` bullets inside `## [` entries (AC9).
 - Final proof passes each row's `Language` to its FINAL-PROOF dispatch (one per Language or test suite), names prose evidence lines `wiring:`, and routes a test that does not fail to step 5 as `NOT FALSIFIED`.
 
-## [3.3.0] — 2026-11-18
-
-### Added
-
-- **Score Loop.** A scored validation whose overall score is below 8.0 goes back for a fix round, then a narrow re-check, until it reaches 8.0. It covers the plan review (`/planning`), `/validate-code`, `/review-code` and `/pr-fix`. Each round dispatches a fresh `coder` with the findings only. After 3 fix rounds the human decides: fix the remaining gaps, accept with known issues, or stop. The procedure is in `references/quality-gate-reference.md` § Score Loop; the numbers are in `references/thresholds.md`.
-- `/pr-fix` has a reviewer pass. After the picked comments are fixed and their gates are green, `reviewer` scores the fix diff only. A score below 8.0, or a CRITICAL finding, goes to a coder round.
-- `scripts/verify/lang-detect.sh` maps the languages in a diff to their rule files. `/review-code` runs it and passes the result to `reviewer`, which prints one `Language` line per detected language, so the review shows which rules it applied. A Next.js config at the root selects `nextjs` in place of `react`.
-- Go topic files `references/go-error-handling.md`, `references/go-safety.md` and `references/go-services.md`, linked from `references/languages/go.md`. They hold the error handling, defensive safety and service rules, plus the `os.Root` idiom for file access under a root (`go-services.md`, `go-modern-idioms.md`). Each rule's severity is written once, in `go.md`'s Review Flags.
-- `/planning` and `plan-reviewer` judge the plan against the Go patterns at design time. A design that contradicts the language rules is MAJOR under PR3.
-- `git-hooks/golangci.yml`, a golangci-lint v2 baseline, is offered, not forced. Adopt it with `cp ~/.claude/git-hooks/golangci.yml .golangci.yml`. Pre-commit keeps using the repo's own config.
-- Error handling rules for nine languages: Java, TypeScript, Rust, PHP, Flutter, React, Next.js, Kotlin and HTMX. Kotlin and HTMX carry a `## Error Handling` section; the other seven add their rule to the existing sections.
-
-### Changed
-
-- Session dispatch budget default 14 → 20 (`dispatch-budget.sh`, overridable with `DEVKIT_DISPATCH_BUDGET`).
-- Plan review allows 3 fix rounds after the first review, then the Score Loop question.
-- `/validate-code` and `/review-code` run up to 3 fix rounds under the Score Loop, each a `coder` dispatch with a narrow re-check.
-- Run-state schema 2: `StageResult` gains `reason`, which records why a stage did not run to an exit. Schema 1 files still read.
-- Per-stage caps live once in `headless.py`: `$8` budget (was $3) and 3600 s timeout (was 1800 s). `drive.py --budget-usd` defaults to `8`.
-- The headless answers for `validate_low_score` and `review_low_score` now read "after the Score Loop's 3 rounds".
-- Prose-only Test Case rows are marked `n/a — Markdown, wiring check` and get a wiring check instead of a break. `falsification.sh` counts them as `wiring-checked`, and QA treats a code row marked that way as MAJOR.
-
-### Fixed
-
-- `pre-commit` called `golangci-lint run --fast` on every Go commit. golangci-lint v2 rejects `--fast` with exit 3, which blocked every Go commit. It now uses `run --fast-only` on v2 and `run --fast` on v1.
-- `drive.py --resume-from validate|review` refuses when the recorded code stage did not end `ok`, and when HEAD no longer descends from the recorded base.
-- `drive.py` holds an exclusive lock on `docs/plans/{slug}/run-state.lock` for the whole run, so a second run on the same plan is refused. It also removes stale `run-state.json.*.tmp` files left by a killed write.
-- `drive.py` accepts `.env.example`, `.env.sample` and `.env.template` in a commit. Every other deny-list match is still refused.
-- `StageResult.reason` carries the stop reason, and `drive` reports `stage error: {reason}`.
-- The usage-limit stop matches only a limit message that opens a line, so ordinary text that mentions the limit no longer stops a run.
-- The run-state reader checks field types and rejects a malformed file loudly.
-- `dup-gate.sh` prunes `.git`, `node_modules`, `vendor`, `dist`, `build`, `target`, `.worktrees` and `testdata` from its search, so it never descends into them.
-- `gate-filter.sh` writes its log under the devkit state directory, the same one the other hooks use. It still fails open.
-- `go-test-name.sh` matches the platform-split source name literally, so glob characters in a test file name can no longer fake a pairing.
-
-### Removed
-
-- The 3.2.0 Known issues are closed: the `go-test-name.sh` glob match, and the `drive.py` run-state race and stale temp files.
-
-
-### Measured
-
-- Bench run `bench/results/20261119T112324Z` (arm B-sonnet: code, validate and review on sonnet; 6 fixtures × 1 rep; total cost $4.32, median $0.77 per run): gates green on 5 of 6 fixtures (pass rate 0.83), review score median 8.0 (7.0–8.0), no fixture flipped.
-- Per fixture: doc-cosmetic pass (cosmetic, no verdict) · go-concurrency pass, NOT READY 8.0 · go-gap pass, NOT READY 8.0 · go-simple pass, NOT READY 8.0 · ts-validator pass, NOT READY 7.0 · ts-handler NOT READY, stopped at the code stage with `NEEDS_USER`.
-- Every NOT READY came from the environment, not from a gate or a score: `security-scan` reported `UNMEASURED — uncommitted changes are outside the diff` inside the driver's validate stage, and an UNMEASURED gate is reported, never looped on (Score Loop). The same pattern as the 3.2.0 run.
-- ts-handler: the fixture plan names its rows `it("…")`, while `spec-coverage.sh` extracts the bare string from `it("…")`, so checkpoint M reports the rows missing; the coder asked rather than rename the frozen rows. Pre-existing (neither file changed in 3.3.0); it passed in the 3.2.0 run.
-
-### Known issues
-
-- `bench/fixtures/ts-handler/plan.md` row names (`it("…")`) do not match what `spec-coverage.sh` extracts, so the fixture can stop at checkpoint M.
-- In the driver's validate stage `security-scan.sh` reports UNMEASURED on the uncommitted working tree, so a headless run cannot reach `PRODUCTION READY` yet.
-
 ## Earlier releases
 
 3.2.0 and older, folded. Full text is in git history (`git log -p -- CHANGELOG.md`).
 
+- **3.3.0**: the Score Loop (a scored validation below 8.0 goes back for up to 3 fix rounds, then you decide) across plan review, `/validate-code`, `/review-code` and `/pr-fix`, a reviewer pass on `/pr-fix` fixes, `lang-detect.sh`, the Go topic files, error-handling rules for nine languages, and the dispatch budget default raised to 20.
 - **3.2.0**: opt-in `gate-filter.sh` (`DEVKIT_GATE_FILTER=1`), Go test-file naming enforced at plan, code and commit time, the headless answers contract, `headless.py` and the opt-in `drive.py` driver with `run-state.json`, and the `bench/` golden set.
 - **3.1.x**: new files must be justified (CD8), the Go test-file pairing rule, the front-end floor (WCAG 2.2 AA, zoom not blocked) with the `ui-rows` check, and guide corrections.
 - **3.0.0** (breaking): skills are started by you, do one job, never call another skill and end by suggesting the next one. Spec-first and falsification, CD1-CD7, the quality gates and the language files were unchanged.

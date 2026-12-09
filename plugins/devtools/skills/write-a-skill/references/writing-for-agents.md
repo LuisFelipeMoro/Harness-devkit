@@ -24,7 +24,7 @@ one sentence saying what the skill does, plus `Usage:`. The coding pipeline's si
 ## The two loads
 
 - **Context load** — what always-loaded material costs the agent's window every turn, fired or not: `CLAUDE.md` lines, a model-invoked description, an agent's full body when dispatched.
-- **Cognitive load** — what the human must remember: which skills exist and when to type each. A manual skill moves its cost here; the devkit's Skills table in `CLAUDE.md` and each skill's `Next:` line are how that load is paid down.
+- **Cognitive load** — what the human must remember: which skills exist and when to type each. A manual skill moves its cost here; the devkit's Skills table in `STANDARDS.md` and each skill's `Next:` line are how that load is paid down.
 
 Material behind a pointer escapes context load for the price of the pointer's line. That is the whole
 economy of the load-on-demand tables.
