@@ -1090,5 +1090,103 @@ r=0
 check "dr_claude_dry_run_refuses_user_edits" "first install exit=$irc, dry-run exit=$rc (want 1), the home changed, or the refusal does not name agents/qa.md as modified: $out" $r
 rm -rf "$H" "$W"
 
+# ── quiet re-runs: per-harness notes ─────────────────────────────────────────
+# A re-run that changes nothing must not repeat every harness's notes; they print on a first install, a run
+# that writes, or --verbose. The Codex hooks-flag hint names a step the user still owes, so it prints every run.
+QN="$(newhome)"; QW="$(newhome)"
+qn_notes='unsupported (no-op)|need review before they run|not bridged|skipped: PreCompact'
+has_all_notes() {   # has_all_notes <output>: every one of the four note kinds is present
+    printf '%s' "$1" | grep -qF 'unsupported (no-op)' && printf '%s' "$1" | grep -qF 'need review before they run' \
+        && printf '%s' "$1" | grep -qF 'not bridged' && printf '%s' "$1" | grep -qF 'skipped: PreCompact'
+}
+
+# qn_notes_on_first_install — the first install is when the user has to learn each harness's limits.
+out="$( cd "$QW" && python3 -I "$HI" --harness codex,opencode,deepseek --home "$QN" 2>&1 )"; rc=$?
+if [ "$rc" = 0 ] && has_all_notes "$out"; then r=0; else r=1; fi
+check "qn_notes_on_first_install" "install exit=$rc, or a note kind is missing: $out" $r
+
+# qn_quiet_when_up_to_date — the reported noise: an up-to-date re-run prints its status line and no notes.
+out="$( cd "$QW" && python3 -I "$HI" --harness codex,opencode,deepseek --home "$QN" 2>&1 )"; rc=$?
+if [ "$rc" = 0 ] && ! printf '%s' "$out" | grep -qE "$qn_notes" \
+    && [ "$(printf '%s\n' "$out" | grep -cE '^(codex|opencode|deepseek): up to date at ')" = 3 ]; then r=0; else r=1; fi
+check "qn_quiet_when_up_to_date" "re-run exit=$rc, a note printed, or not all three said up to date: $out" $r
+
+# qn_verbose_shows_notes — the notes stay reachable on demand.
+out="$( cd "$QW" && python3 -I "$HI" --harness codex,opencode,deepseek --home "$QN" --verbose 2>&1 )"; rc=$?
+if [ "$rc" = 0 ] && has_all_notes "$out"; then r=0; else r=1; fi
+check "qn_verbose_shows_notes" "verbose re-run exit=$rc, or a note kind is missing: $out" $r
+
+# qn_notes_when_files_change — a run that rewrites codex's hooks must say they need trusting again.
+rm "$QN/.codex/hooks.json"
+out="$( cd "$QW" && python3 -I "$HI" --harness codex --home "$QN" 2>&1 )"; rc=$?
+if [ "$rc" = 0 ] && printf '%s' "$out" | grep -qF 'need review before they run'; then r=0; else r=1; fi
+check "qn_notes_when_files_change" "re-run after deleting hooks.json exit=$rc, or no trust note: $out" $r
+
+# qn_codex_hint_persists — while config.toml lacks the hooks flag, an up-to-date run still says so; once set, it stops.
+out1="$( cd "$QW" && python3 -I "$HI" --harness codex --home "$QN" 2>&1 )"; rc1=$?
+printf '[features]\nhooks = true\n' > "$QN/.codex/config.toml"
+out2="$( cd "$QW" && python3 -I "$HI" --harness codex --home "$QN" 2>&1 )"; rc2=$?
+if [ "$rc1" = 0 ] && [ "$rc2" = 0 ] && printf '%s' "$out1" | grep -q '^codex: up to date' \
+    && printf '%s' "$out1" | grep -qF 'hooks stay off until' && ! printf '%s' "$out2" | grep -qF 'hooks stay off until'; then
+    r=0; else r=1; fi
+check "qn_codex_hint_persists" "exits=$rc1/$rc2, the up-to-date run lacks the hint, or the hint survives the flag: [$out1] [$out2]" $r
+
+# qn_install_sh_verbose — the wrapper passes --verbose through instead of swallowing it.
+out="$( cd "$QW" && bash "$REPO/install.sh" --harness codex --no-deps --verbose --home "$QN" </dev/null 2>&1 )"; rc=$?
+if [ "$rc" = 0 ] && printf '%s' "$out" | grep -qF 'need review before they run'; then r=0; else r=1; fi
+check "qn_install_sh_verbose" "install.sh --verbose exit=$rc, or no trust note on an up-to-date home: $out" $r
+rm -rf "$QN" "$QW"
+
+# qn_generic_reference_quiet — the generic harness's "reference from your harness instructions" line is a note too:
+# it prints on the first install and not on an up-to-date re-run.
+H="$(newhome)"; W="$(newhome)"
+out1="$( cd "$W" && python3 -I "$HI" --harness generic --home "$H" 2>&1 )"; rc1=$?
+out2="$( cd "$W" && python3 -I "$HI" --harness generic --home "$H" 2>&1 )"; rc2=$?
+if [ "$rc1" = 0 ] && [ "$rc2" = 0 ] && printf '%s' "$out1" | grep -qF 'reference from your harness instructions' \
+    && ! printf '%s' "$out2" | grep -qF 'reference from your harness instructions'; then r=0; else r=1; fi
+check "qn_generic_reference_quiet" "exits=$rc1/$rc2, the first install lacks the line, or the re-run repeats it: [$out1] [$out2]" $r
+rm -rf "$H" "$W"
+
+# qn_restart_only_when_settings_change — "Restart Claude Code" is for a changed settings.json: the first claude
+# install wires the hooks and says it; an up-to-date re-run changes nothing and stays quiet.
+H="$(newhome)"; W="$(newhome)"
+out1="$( cd "$W" && bash "$REPO/install.sh" --harness claude --yes --no-deps --no-claude-mem --home "$H" </dev/null 2>&1 )"; rc1=$?
+out2="$( cd "$W" && bash "$REPO/install.sh" --harness claude --yes --no-deps --no-claude-mem --home "$H" </dev/null 2>&1 )"; rc2=$?
+if [ "$rc1" = 0 ] && [ "$rc2" = 0 ] && printf '%s' "$out1" | grep -qF 'Restart Claude Code' \
+    && ! printf '%s' "$out2" | grep -qF 'Restart Claude Code'; then r=0; else r=1; fi
+check "qn_restart_only_when_settings_change" "exits=$rc1/$rc2, the first install lacks the notice, or the re-run repeats it: [$out1] [$out2]" $r
+rm -rf "$H" "$W"
+
+# qn_restart_when_settings_rewired — the complement: when a re-run rewrites settings.json (here the hooks key is
+# removed, so the wiring re-adds it), the notice must return. Without this row a cksum compare that never fires
+# after the first run would still pass qn_restart_only_when_settings_change.
+H="$(newhome)"; W="$(newhome)"
+( cd "$W" && bash "$REPO/install.sh" --harness claude --yes --no-deps --no-claude-mem --home "$H" </dev/null >/dev/null 2>&1 ); irc=$?
+python3 -I - "$H/.claude/settings.json" <<'PY'
+import json, sys
+path = sys.argv[1]
+data = json.load(open(path, encoding="utf-8"))
+data.pop("hooks", None)
+json.dump(data, open(path, "w", encoding="utf-8"), indent=2)
+PY
+out="$( cd "$W" && bash "$REPO/install.sh" --harness claude --yes --no-deps --no-claude-mem --home "$H" </dev/null 2>&1 )"; rc=$?
+if [ "$irc" = 0 ] && [ "$rc" = 0 ] && printf '%s' "$out" | grep -qF 'Restart Claude Code'; then r=0; else r=1; fi
+check "qn_restart_when_settings_rewired" "install exit=$irc, re-run exit=$rc, or no 'Restart Claude Code' after the hooks key was removed: $out" $r
+rm -rf "$H" "$W"
+
+# qn_uninstall_counts_shared — an uninstall that leaves shared files for another harness says how many in one line,
+# not one line per file (it printed 167 per harness); --verbose still lists each path.
+H="$(newhome)"; W="$(newhome)"
+( cd "$W" && python3 -I "$HI" --harness codex,opencode --home "$H" >/dev/null 2>&1 ); irc=$?
+out1="$( cd "$W" && python3 -I "$HI" --uninstall opencode --home "$H" 2>&1 )"; rc1=$?
+( cd "$W" && python3 -I "$HI" --harness opencode --home "$H" >/dev/null 2>&1 )
+out2="$( cd "$W" && python3 -I "$HI" --uninstall opencode --home "$H" --verbose 2>&1 )"; rc2=$?
+if [ "$irc" = 0 ] && [ "$rc1" = 0 ] && [ "$rc2" = 0 ] \
+    && printf '%s\n' "$out1" | grep -qE '^  [0-9]+ kept \(used by another harness\)$' \
+    && ! printf '%s' "$out1" | grep -qF '.agents/harness-devkit/STANDARDS.md' \
+    && printf '%s' "$out2" | grep -qF '.agents/harness-devkit/STANDARDS.md'; then r=0; else r=1; fi
+check "qn_uninstall_counts_shared" "exits=$irc/$rc1/$rc2, no count line, paths listed without --verbose, or missing with it: [$(printf '%s' "$out1" | head -5)] [$(printf '%s' "$out2" | head -5)]" $r
+rm -rf "$H" "$W"
+
 echo "harness install tests: $pass passed, exit=$fail"
 exit $fail

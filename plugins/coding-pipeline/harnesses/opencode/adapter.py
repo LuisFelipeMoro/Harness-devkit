@@ -103,16 +103,12 @@ def _config_op(spec: HarnessSpec, core: Path, home: Path, notes: list[str]) -> F
 
 def adapter_opencode(spec: HarnessSpec, src: Path, home: Path, opts: InstallOptions) -> list[FileOp]:
     core = src / "plugins" / "coding-pipeline"
-    notes: list[str] = []
-    ops = [
+    return [
         *copy_skills(spec, src, home),
         *copy_devkit_home(src, home),
         tools_md_op(src, home, spec.key),
         harness_json_op(src, home, spec.key),
         *_agent_ops(spec, core, home),
         read_op(f"{PLUGIN_DIR}/{PLUGIN_FILE}", core / "harnesses" / spec.key / PLUGIN_FILE, home, "whole"),
-        _config_op(spec, core, home, notes),
+        _config_op(spec, core, home, opts.notes),
     ]
-    for note in notes:
-        print(f"{spec.key}: {note}")
-    return ops
