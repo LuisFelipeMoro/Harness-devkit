@@ -1157,6 +1157,23 @@ if [ "$rc1" = 0 ] && [ "$rc2" = 0 ] && printf '%s' "$out1" | grep -qF 'Restart C
 check "qn_restart_only_when_settings_change" "exits=$rc1/$rc2, the first install lacks the notice, or the re-run repeats it: [$out1] [$out2]" $r
 rm -rf "$H" "$W"
 
+# qn_restart_when_settings_rewired — the complement: when a re-run rewrites settings.json (here the hooks key is
+# removed, so the wiring re-adds it), the notice must return. Without this row a cksum compare that never fires
+# after the first run would still pass qn_restart_only_when_settings_change.
+H="$(newhome)"; W="$(newhome)"
+( cd "$W" && bash "$REPO/install.sh" --harness claude --yes --no-deps --no-claude-mem --home "$H" </dev/null >/dev/null 2>&1 ); irc=$?
+python3 -I - "$H/.claude/settings.json" <<'PY'
+import json, sys
+path = sys.argv[1]
+data = json.load(open(path, encoding="utf-8"))
+data.pop("hooks", None)
+json.dump(data, open(path, "w", encoding="utf-8"), indent=2)
+PY
+out="$( cd "$W" && bash "$REPO/install.sh" --harness claude --yes --no-deps --no-claude-mem --home "$H" </dev/null 2>&1 )"; rc=$?
+if [ "$irc" = 0 ] && [ "$rc" = 0 ] && printf '%s' "$out" | grep -qF 'Restart Claude Code'; then r=0; else r=1; fi
+check "qn_restart_when_settings_rewired" "install exit=$irc, re-run exit=$rc, or no 'Restart Claude Code' after the hooks key was removed: $out" $r
+rm -rf "$H" "$W"
+
 # qn_uninstall_counts_shared — an uninstall that leaves shared files for another harness says how many in one line,
 # not one line per file (it printed 167 per harness); --verbose still lists each path.
 H="$(newhome)"; W="$(newhome)"
