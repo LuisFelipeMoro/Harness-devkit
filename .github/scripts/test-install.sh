@@ -672,14 +672,16 @@ print(d["model"] if "model" in d else "absent")' "$1" 2>/dev/null
 H="$(newhome)"; WORK="$(newhome)"
 out="$(printf 'y\n' | ( cd "$WORK" && DEVKIT_FORCE_TTY=1 PATH="$SHADOW" "$BASH" "$REPO/install.sh" --harness claude --no-deps --home "$H" ) 2>&1)"; rc=$?
 [ "$rc" = 0 ] && printf '%s' "$out" | grep -qF 'Use Sonnet for the main session?' && [ "$(model_of "$H/.claude/settings.json")" = sonnet ]
-check "install: a yes writes sonnet" "exit=$rc, no question, or model is $(model_of "$H/.claude/settings.json"): $out" $?
+r=$?
+check "install: a yes writes sonnet" "exit=$rc, no question, or model is $(model_of "$H/.claude/settings.json"): $out" $r
 rm -rf "$H" "$WORK"
 
 # install: enter keeps the model unset — an empty answer is silence, not consent
 H="$(newhome)"; WORK="$(newhome)"
 out="$(printf '\n' | ( cd "$WORK" && DEVKIT_FORCE_TTY=1 PATH="$SHADOW" "$BASH" "$REPO/install.sh" --harness claude --no-deps --home "$H" ) 2>&1)"; rc=$?
 [ "$rc" = 0 ] && [ "$(model_of "$H/.claude/settings.json")" = absent ]
-check "install: enter keeps the model unset" "exit=$rc or a model was written: $(model_of "$H/.claude/settings.json")" $?
+r=$?
+check "install: enter keeps the model unset" "exit=$rc or a model was written: $(model_of "$H/.claude/settings.json")" $r
 rm -rf "$H" "$WORK"
 
 # install: yes flag never sets the model — --yes prints both ways to apply it and writes no model
