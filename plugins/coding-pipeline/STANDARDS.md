@@ -78,8 +78,8 @@ Rules:
 - **3 sub-agents** — only when 3 tasks are clearly independent, time-critical, and cannot share context. Justify before spawning. (writers; read-only fan-out below)
 - **Never spawn 4+ writers** in a single turn; read-only subagents are capped separately, below.
 - **Read-only fan-out** — subagents whose agent type cannot edit files
-  (Explore, Plan: the checkable case). The dispatching session attests that each prompt forbids
-  mutation and that no shell command mutates state. Such subagents may fan out wider, up to the
+  (Explore, Plan: the checkable case); `explorer` always runs at tier `fast`. The dispatching
+  session attests that no prompt or command mutates state. They may fan out wider, up to the
   read-only width in `references/thresholds.md`, each returning its capped summary or one table.
   Freeze the shared contract (questions, return shape, scope per worker) before fanning out;
   workers never coordinate with each other. Read-only dispatches may run in the background;

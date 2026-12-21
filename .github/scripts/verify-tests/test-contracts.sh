@@ -1450,3 +1450,82 @@ test_ci_actions_sha_pinned() {  # the real ci.yml pins every uses: to a SHA, and
 }
 test_ci_actions_sha_pinned; rc=$?
 check "hd_ci_actions_sha_pinned" 0 "$rc"
+
+# ── guides: T4 cost wording and the go tidy gate (devkit-cost-and-go-checks T4, AC7 · AC14 · AC19): prose rows ──
+pin_lines() {  # pin_lines <rel-to-plugin> <present|absent> <lines> — each non-empty line is, as a whole line, present or absent
+    local rel="$1" want="$2" line bad=0
+    while IFS= read -r line; do
+        [ -n "$line" ] || continue
+        if [ "$want" = present ]; then
+            grep -qxF -- "$line" "$ROOT/plugins/coding-pipeline/$rel" || { echo "$rel: missing '$line'"; bad=1; }
+        else
+            grep -qxF -- "$line" "$ROOT/plugins/coding-pipeline/$rel" && { echo "$rel: still has '$line'"; bad=1; }
+        fi
+    done <<< "$3"
+    [ "$bad" = 0 ]
+}
+test_guide_cost_pins() {  # every T4 wording line is in its guide, every replaced line is gone, STANDARDS.md within 6,098 tokens
+    local bad=0 std_on std_off fe_on fe_off rote_on rote_off qg_on pl_on pl_off va_on va_off tok
+    std_on=$(cat <<'EOF2'
+  (Explore, Plan: the checkable case); `explorer` always runs at tier `fast`. The dispatching
+  session attests that no prompt or command mutates state. They may fan out wider, up to the
+EOF2
+)
+    std_off=$(cat <<'EOF2'
+  (Explore, Plan: the checkable case). The dispatching session attests that each prompt forbids
+  mutation and that no shell command mutates state. Such subagents may fan out wider, up to the
+EOF2
+)
+    fe_on=$(cat <<'EOF2'
+the whole index. For any web stack (JS/TS · React · Next.js · HTMX · HTML/CSS),
+read `references/frontend-hardening-reference.md` by section, before the edit that triggers it:
+§3 any test · §4 a validator · §5 a regex · §9 rendered UI · §1, §2, §6–§8 a lint, test or CI config.
+| Any web-stack row — only the sections its edits trigger (list at the top) | `references/frontend-hardening-reference.md` |
+EOF2
+)
+    fe_off=$(cat <<'EOF2'
+the whole index. For any web stack (JS/TS · React · Next.js · HTMX · HTML/CSS)
+`references/frontend-hardening-reference.md` is mandatory, not conditional on the row touching
+visual surface — read it before the first edit (see the table at the end).
+| Any web-stack row — before the first edit (mandatory) | `references/frontend-hardening-reference.md` |
+EOF2
+)
+    rote_on='model: haiku'; rote_off='model: sonnet'
+    qg_on='| Tidy | `rtk go mod tidy -diff` | No diff *(needs Go ≥ 1.23; older toolchain: report `tidy: skipped (toolchain < 1.23)`)* |'
+    pl_on=$(cat <<'EOF2'
+**Rules**: no design without the codebase map · nothing reaches the human that `plan-reviewer` has not read · every AC and SEC row lands in a Test Case row, every Test Case row in exactly one Tasks row · every Tasks row is independently testable and reviewable · `Language` comes from the Technology decisions, never inferred · questions the plan cannot answer go to the human, never into the code. Load each reference only at the step that names it, and only the section named: `grep -n '^## '`, then a ranged read.
+Next: `/code docs/plans/{slug}/plan.md`. Claude asks first: run it now / you run it later / stop — recommending later, in a fresh `standard`-tier session (this one carries the planning context into every `/code` turn), and printing the exact line to run there: `/model sonnet`, then `/code docs/plans/{slug}/plan.md`. Autopilot, a script rather than a skill: `python3 scripts/drive.py --plan docs/plans/{slug}/plan.md` runs code → validate → review → security headless and stops before any push (`references/headless-runs.md`).
+EOF2
+)
+    pl_off=$(cat <<'EOF2'
+**Rules**: no design without the codebase map · nothing reaches the human that `plan-reviewer` has not read · every AC and SEC row lands in a Test Case row, every Test Case row in exactly one Tasks row · every Tasks row is independently testable and reviewable · `Language` comes from the Technology decisions, never inferred · questions the plan cannot answer go to the human, never into the code. Load each reference only at the step that names it.
+Next: `/code docs/plans/{slug}/plan.md`. Claude asks first: run it now / you run it later / stop. Autopilot, a script rather than a skill: `python3 scripts/drive.py --plan docs/plans/{slug}/plan.md` runs code → validate → review → security headless and stops before any push (`references/headless-runs.md`).
+EOF2
+)
+    va_on='**Rules**: every gate must pass before a change counts as done — a single failing gate blocks; duplication (≤ 3% introduced) runs once for the whole repo regardless of stack, because a duplicate passes every other gate; tests + coverage is the mandatory sensor and coverage is a floor, never the goal; exit 2 from any sensor is UNENFORCED, never a pass; an unmitigated CRITICAL security finding is always NOT READY; depth only ever escalates — `classify-diff.sh` sets the floor, `--full` raises it, nothing lowers it, and an unmeasured classification is full depth. Load each reference only at the step that names it, and only the section named: `grep -n '"'"'^## '"'"'`, then a ranged read.'
+    va_off='**Rules**: every gate must pass before a change counts as done — a single failing gate blocks; duplication (≤ 3% introduced) runs once for the whole repo regardless of stack, because a duplicate passes every other gate; tests + coverage is the mandatory sensor and coverage is a floor, never the goal; exit 2 from any sensor is UNENFORCED, never a pass; an unmitigated CRITICAL security finding is always NOT READY; depth only ever escalates — `classify-diff.sh` sets the floor, `--full` raises it, nothing lowers it, and an unmeasured classification is full depth. Load each reference only at the step that names it.'
+    pin_lines STANDARDS.md present "$std_on" || bad=1
+    pin_lines STANDARDS.md absent "$std_off" || bad=1
+    pin_lines agents/coder-frontend.md present "$fe_on" || bad=1
+    pin_lines agents/coder-frontend.md absent "$fe_off" || bad=1
+    pin_lines agents/rote-analytics.md present "$rote_on" || bad=1
+    pin_lines agents/rote-analytics.md absent "$rote_off" || bad=1
+    pin_lines references/quality-gate-reference.md present "$qg_on" || bad=1
+    pin_lines skills/planning/SKILL.md present "$pl_on" || bad=1
+    pin_lines skills/planning/SKILL.md absent "$pl_off" || bad=1
+    pin_lines skills/validate-code/SKILL.md present "$va_on" || bad=1
+    pin_lines skills/validate-code/SKILL.md absent "$va_off" || bad=1
+    tok=$(python3 "$ROOT/plugins/coding-pipeline/scripts/estimate-run.py" --guides --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["always_on"])') || return 1
+    [ "$tok" -le 6098 ] || { echo "STANDARDS.md $tok tokens > 6098"; bad=1; }
+    [ "$bad" = 0 ]
+}
+test_guide_cost_pins; rc=$?
+check "guides: cost rules are pinned" 0 "$rc"
+
+test_go_tidy_gate_listed() {  # the Go gate table names the tidy gate with its command and the Go 1.23 floor
+    local row
+    row=$(grep -F -- 'go mod tidy -diff' "$ROOT/plugins/coding-pipeline/references/quality-gate-reference.md") || return 1
+    case "$row" in *1.23*) ;; *) return 1 ;; esac
+}
+test_go_tidy_gate_listed; rc=$?
+check "guides: go tidy gate is listed" 0 "$rc"
