@@ -1484,7 +1484,7 @@ rm -rf "${TMPDIR:-/tmp}/harness-devkit/serdgc" "$SER"
 # advisory text, so a stray second object, a plain-text line or an empty message fails.
 T1D="$(mktemp -d "${TMPDIR:-/tmp}/t1-json.XXXXXX")"
 HK_ABS="$(cd "$HOOKS" && pwd)"
-t1_json() {    # t1_json <name> <stdout-file> <event> <needle>... — one object, right event, every needle in the text
+t1_check_json() {    # t1_check_json <name> <stdout-file> <event> <needle>... — one object, right event, every needle in the text
     local name="$1" file="$2" event="$3" verdict
     shift 3
     verdict=$(python3 -I -c '
@@ -1516,10 +1516,10 @@ t1_ctx() {           # t1_ctx <session> <used-tokens> <stdout-file>
     rm -rf "${TMPDIR:-/tmp}/harness-devkit/$sess"
 }
 t1_ctx t1ceil 85000 "$T1D/ceil.out"
-t1_json "hook json: context ceiling reaches the model" "$T1D/ceil.out" PostToolUse CEILING
-t1_json "hook text: ceiling does not order a push" "$T1D/ceil.out" PostToolUse "push only if the user has asked for pushes"
+t1_check_json "hook json: context ceiling reaches the model" "$T1D/ceil.out" PostToolUse CEILING
+t1_check_json "hook text: ceiling does not order a push" "$T1D/ceil.out" PostToolUse "push only if the user has asked for pushes"
 t1_ctx t1warn 65000 "$T1D/warn.out"
-t1_json "hook json: context warn reaches the model" "$T1D/warn.out" PostToolUse "65% of the window"
+t1_check_json "hook json: context warn reaches the model" "$T1D/warn.out" PostToolUse "65% of the window"
 
 # PR comments: a fixture repo on a named branch, a stub gh that reports the comment count.
 T1PR="$T1D/pr"; mkdir -p "$T1PR/repo" "$T1PR/bin"
@@ -1533,7 +1533,7 @@ t1_push() {          # t1_push <stdout-file> — a git push payload, run from th
         | env PATH="$T1PR/bin:$PATH" bash "$HK_ABS/pr-review-responder.sh" >"$1" 2>/dev/null)
 }
 t1_gh 2; t1_push "$T1D/pr2.out"
-t1_json "hook json: PR comments message reaches the model" "$T1D/pr2.out" PostToolUse "/pr-fix"
+t1_check_json "hook json: PR comments message reaches the model" "$T1D/pr2.out" PostToolUse "/pr-fix"
 t1_gh 0; t1_push "$T1D/pr0.out"
 if [ ! -s "$T1D/pr0.out" ]; then pass=$((pass + 1)); else echo "FAIL: hook json: no PR comments prints nothing — got: $(cat "$T1D/pr0.out")"; fail=1; fi
 
@@ -1545,7 +1545,7 @@ rm -rf "${TMPDIR:-/tmp}/harness-devkit/t1dsp"
 t1_dispatch t1dsp '{"session_id":"t1dsp"}' "$T1D/dsp0.out"
 big=$(python3 -I -c 'import json; print(json.dumps({"session_id": "t1dsp", "tool_input": {"prompt": "a" * 7000}}))')
 t1_dispatch t1dsp "$big" "$T1D/dsp1.out"
-t1_json "hook json: two dispatch warnings make one object" "$T1D/dsp1.out" PreToolUse "split the task" "(budget 1)"
+t1_check_json "hook json: two dispatch warnings make one object" "$T1D/dsp1.out" PreToolUse "split the task" "(budget 1)"
 rm -rf "${TMPDIR:-/tmp}/harness-devkit/t1dsp" "$T1D"
 
 echo "hook tests: $pass passed, exit=$fail"
