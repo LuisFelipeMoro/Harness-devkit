@@ -31,6 +31,9 @@ Divergent Change → PE2 · Grab-bag Module → PE2. The smell label is for what
 | **Divergent Change** | One file or module edited for several unrelated reasons | Split it so each module changes for one reason |
 | **Speculative Generality** | Abstraction, parameters or hooks added for needs the spec does not have | Delete it; inline back until a real need shows |
 | **Message Chains** | Long `a.b().c().d()` navigation the caller should not depend on | Hide the walk behind one method on the first object |
+| **Redundant State** | A value stored or cached beside the thing it derives from, so the two must be kept in step | Derive it where it is read; keep one source |
+| **Needless Work** | The same query, parse, read or allocation repeated per loop or per call, or a copy nothing mutates | Hoist it, batch it, or pass the original |
+| **Dead Parameter** | A parameter every caller passes the same value, or the body never reads | Drop it and its argument at every call site |
 | **Middle Man** | A class or function that mostly just delegates onward | Cut it; call the real target directly |
 | **Refused Bequest** | A subclass or implementer that ignores or overrides most of what it inherits | Drop the inheritance; use composition |
 | **Grab-bag Module** | A `utils`/`helpers`/`common` module (or generic service) collecting unrelated responsibilities that every feature imports | Move each function to the module whose domain it serves; delete the empty grab-bag |

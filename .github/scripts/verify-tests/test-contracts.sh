@@ -428,7 +428,13 @@ RC="$ROOT/plugins/pr-workflow/skills/review-code"
 out=$(cat "$RC/references/posting.md")
 check "review voice: posting.md leads with what breaks" 0 0 "$out" "Start with what actually breaks, then say how to fix it."
 check "review voice: seriousness is carried by wording" 0 0 "$out" "this needs to change before merge because"
-check "review voice: a skipped sensor is still stated in the summary" 0 0 "$out" "a sensor that did not run or a review with no spec is always stated"
+test_unrun_gates_out_of_pr() {  # the posted summary never names an unrun gate: the old 'always stated' sentence and 'I couldn't run' are gone
+    grep -qF -- 'never reaches the PR' "$RC/references/posting.md" &&
+        ! grep -qF -- 'a sensor that did not run or a review with no spec is always stated' "$RC/references/posting.md" &&
+        ! grep -qF -- "I couldn't run" "$RC/references/posting.md"
+}
+test_unrun_gates_out_of_pr; rc=$?
+check "review voice: unrun gates stay out of the PR" 0 "$rc"
 check "review voice: severity still decides the review event" 0 0 "$out" '`event`: `REQUEST_CHANGES` if any CRITICAL or hard-gate FAIL, else `COMMENT`'
 LC_ALL=C grep -qE '\[Standards\]|\[Spec\]|\[OWASP|Terse|Conventional Comments|score \{X\}|CRITICAL \{a\}|\xF0\x9F\x9F|\xF0\x9F\x94\xB4' "$RC/references/posting.md"; rc=$?
 check "review voice: posting.md has no label, emoji, old style or score template" 1 "$rc"
@@ -1529,3 +1535,26 @@ test_go_tidy_gate_listed() {  # the Go gate table names the tidy gate with its c
 }
 test_go_tidy_gate_listed; rc=$?
 check "guides: go tidy gate is listed" 0 "$rc"
+
+# --- /review-code simplify lens (T8, AC20–AC22): findings only, never applied
+test_reviewer_simplify_lens() {  # the lens names its four reads and the no-finding rule; the closing line and the three new smells are present
+    local R="$ROOT/plugins/coding-pipeline"
+    grep -qF -- 'Simplify lens' "$R/agents/reviewer.md" &&
+        grep -qF -- '**reuse**' "$R/agents/reviewer.md" && grep -qF -- '**simplification**' "$R/agents/reviewer.md" &&
+        grep -qF -- '**efficiency**' "$R/agents/reviewer.md" && grep -qF -- '**altitude**' "$R/agents/reviewer.md" &&
+        grep -qF -- 'no simpler form, no finding' "$R/agents/reviewer.md" &&
+        grep -qF -- 'Simplify: reuse {R} · simplification {S} · efficiency {E} · altitude {A}' "$R/agents/reviewer.md" &&
+        grep -qF -- '| **Redundant State** |' "$R/references/code-smells.md" &&
+        grep -qF -- '| **Needless Work** |' "$R/references/code-smells.md" &&
+        grep -qF -- '| **Dead Parameter** |' "$R/references/code-smells.md"
+}
+test_reviewer_simplify_lens; rc=$?
+check "review lens: reviewer carries the simplify lens" 0 "$rc"
+
+test_review_code_never_applies() {  # the Rules line, not elsewhere in the file, says the lens is in the Standards axis and is never applied
+    local rules
+    rules=$(grep -F -- '**Rules**' "$ROOT/plugins/pr-workflow/skills/review-code/SKILL.md") || return 1
+    case "$rules" in *'simplify lens'*'never applies them'*) ;; *) return 1 ;; esac
+}
+test_review_code_never_applies; rc=$?
+check "review lens: review-code says it never applies" 0 "$rc"

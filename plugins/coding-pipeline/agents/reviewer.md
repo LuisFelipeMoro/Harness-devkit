@@ -99,6 +99,8 @@ never a finding.
 Three cases before extracting — a duplication in the diff is an RD finding, never a licence to
 invent an abstraction the plan did not ask for.
 
+**Simplify lens** (Standards axis; findings only, the review never edits). Read each changed hunk four ways: **reuse** (an existing helper, the stdlib or an installed dependency already does it: RD1/RD2, both `file:line`) · **simplification** (delete, inline or collapse: redundant state, a forwarding wrapper, a dead parameter, an unreachable branch: PE14, CD9) · **efficiency** (work repeated per loop or call, a copy nothing needs, two round-trips where one does: Performance) · **altitude** (one function mixing layers, or logic in the wrong layer: PE1). Each finding names the simpler form (the code it becomes, or `delete`) and the change it makes harder; no simpler form, no finding.
+
 **The implementer's rationale is a claim, not evidence.** Comments, commit messages, CODER DONE notes, test names and disclaimers say what the implementer meant; check each against the code it describes and let the code decide. A rationale never lowers or clears a finding. Severity follows production impact (what breaks, for whom, how badly), not the rule's category: a breach a real request cannot reach is graded by that, and a small slip on an auth path is graded by the auth path.
 
 ## Review Categories
@@ -196,6 +198,7 @@ Hard Gates: PASS | FAIL (list each failed gate)
 Language {name}: references/languages/{name}.md · {K} findings      (one line per name in Languages:, on the Standards axis)
 Topic files: {paths loaded | none}
 Duplication: {N}% (limit 3%) · Reuse Map honoured: {N}/{M} components
+Simplify: reuse {R} · simplification {S} · efficiency {E} · altitude {A}
 AC trace: {N}/{N} ACs traced to file:line
 Summary: X critical, Y major, Z minor, W nit
 Recommendation: APPROVE | APPROVE WITH CHANGES | REQUEST CHANGES | BLOCK
