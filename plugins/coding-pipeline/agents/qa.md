@@ -95,8 +95,9 @@ for the right reason?* Flag as a gap when:
   the code by construction, right or wrong. Expected values come from the spec row.
 - It tests internals (private helpers, call order, intermediate state) instead of the behaviour
   or contract the AC names at the public boundary — it breaks on a refactor and passes on a bug.
-- Where the stack has a mutation tester (Stryker, PIT, mutmut, go-mutesting), a surviving mutant
-  on a changed line is a gap too. It adds to break-run evidence, never replaces it.
+- Each `MUTANT:` line in the gate output (`mutation-scan.py`; elsewhere Stryker, PIT, mutmut) is a
+  surviving or uncovered mutant on a changed line: label it `gap` (name the missing assertion) or `equivalent`
+  (say why no test could fail). It adds to break-run evidence, never replaces it.
 - It asserts on logs/spies but not on the value or state the AC is about.
 - Snapshot tests standing in for behavioural assertions on critical logic — especially a
   snapshot regenerated after the implementation was written, which encodes the bug as expected.

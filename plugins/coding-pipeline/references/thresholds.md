@@ -69,6 +69,7 @@ has not resolved must never ship.
 | Auto-compact window (flat install) | 300000 — Claude Code `autoCompactWindow`, code.claude.com/docs/en/model-config#set-the-auto-compact-window · written by `scripts/wire-claude-settings.py` only when absent |
 | Read guard limit | 32768 bytes (≈ 9k tokens at 3.6 chars/token) — `DEVKIT_READ_MAX_BYTES`, inclusive; non-numeric → default — a Read with neither `offset` nor `limit`, or a Bash `cat`/`less`/`more`, of a larger text file is blocked · best-effort nudge: the Bash judge recognises only a bare `cat`/`less`/`more` with no pipe, redirect, `;` or `$(`, other readers pass · sensor: `hooks/read-guard.sh` |
 | Go edit check | 15 s shared by all commands (`DEVKIT_GO_CHECK_TIMEOUT`) · 3 packages · 1,500 characters — sensor: `hooks/go-edit-check.sh` |
+| Mutation scan | 5 minutes (`DEVKIT_MUTATION_TIMEBOX`) — evidence only; revisit as a gate after 10 real runs, promote if fewer than 1 in 5 mutants were `equivalent` — sensor: `scripts/verify/mutation-scan.py` |
 
 ## Guide budgets
 

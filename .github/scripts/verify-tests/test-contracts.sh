@@ -1223,7 +1223,7 @@ check "verify parts: the moved suite passes unchanged" 0 "$rc"
 # hide in a file the runner never discovers or run twice.
 rc=0
 for part in bench break-run checkpoint-m classify-diff contracts debt-ledger diff-lib drive \
-    estimate-run falsification harness-metrics headless lang-detect security-scan spec-coverage \
+    estimate-run falsification harness-metrics headless lang-detect mutation-scan security-scan spec-coverage \
     tasks-state tautology-scan verdict; do
     [ -f "$ROOT/.github/scripts/verify-tests/test-$part.sh" ] || rc=1
 done

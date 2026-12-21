@@ -1,0 +1,113 @@
+# shellcheck shell=bash
+# ── mutation-scan.py: surviving mutants on changed Go lines ─────────────────
+# The scan feeds qa the lines no test protects, so a path mismatch, a failed run or an
+# expired time limit that read as "clean" would hide exactly the gaps it exists to find.
+# selene is not installed here: a stub `selene` on PATH writes a fixture database.
+MS="$V/mutation-scan.py"
+MSB="$W/ms-bin"
+mkdir -p "$MSB"
+cat > "$MSB/selene" <<'STUB'
+#!/usr/bin/env bash
+# Stub of selene's CLI: honours -db, records that it started, then plays the scenario in SEL_*.
+db=""
+while [ $# -gt 0 ]; do
+    case "$1" in -db) db="$2"; shift ;; esac
+    shift
+done
+[ -z "${SEL_MARK:-}" ] || : > "$SEL_MARK"
+[ "${SEL_EXIT:-0}" = 0 ] || { echo "baseline failed" >&2; exit "$SEL_EXIT"; }
+python3 - "$db" "${SEL_ROWS:-}" "${SEL_NOTABLE:-}" <<'PY'
+import sqlite3, sys
+db, rows, notable = sys.argv[1:4]
+con = sqlite3.connect(db)
+table = "other" if notable else "selene"
+con.execute(f"CREATE TABLE {table} (id INTEGER, mutator TEXT, file TEXT, package TEXT, function_name TEXT, line INTEGER, col INTEGER, status TEXT, killed_by TEXT)")
+for row in filter(None, rows.split(";")):
+    status, f, line, mutator, fn = row.split("|")
+    con.execute(f"INSERT INTO {table} VALUES (1, ?, ?, 'p', ?, ?, 1, ?, '')", (mutator, f, fn, int(line), status))
+con.commit()
+PY
+if [ "${SEL_EXPIRED:-}" = 1 ]; then echo '{"timebox_expired": true}'; else echo '{"timebox_expired": false}'; fi
+STUB
+chmod +x "$MSB/selene"
+
+mkgit() {   # mkgit <dir> — repo with main and a feat branch checked out
+    mkdir -p "$1" && ( cd "$1" && git init -q -b main && git -c user.email=t@t -c user.name=t commit -q --allow-empty -m base )
+}
+gcommit() { ( cd "$1" && git add -A && git -c user.email=t@t -c user.name=t commit -q -m "$2" ); }
+
+# main holds lines 1-4 of p/a.go; feat adds lines 5-8.
+ms1="$W/ms1"; mkgit "$ms1"
+mkdir -p "$ms1/p"
+printf 'package p\n\nfunc A() int {\n\treturn 1\n' > "$ms1/p/a.go"
+gcommit "$ms1" "old"
+( cd "$ms1" && git checkout -q -b feat/x )
+printf '}\n\nfunc B() int {\n\treturn 2\n}\n' >> "$ms1/p/a.go"
+gcommit "$ms1" "new"
+
+run_ms() {   # run_ms <repo> <rows> — stub on PATH, results in out/rc
+    out=$(cd "$1" && PATH="$MSB:$PATH" SEL_ROWS="$2" python3 "$MS" --diff main 2>&1); rc=$?
+}
+
+run_ms "$ms1" "survived|p/a.go|6|conditionals|B"
+check "mutation-scan: names a survivor on a changed line" 1 "$rc" "$out" "MUTANT: SURVIVED p/a.go:6 conditionals B"
+run_ms "$ms1" "uncovered|p/a.go|8|arithmetic|B"
+check "mutation-scan: names an uncovered mutant on a changed line" 1 "$rc" "$out" "MUTANT: UNCOVERED p/a.go:8 arithmetic B"
+run_ms "$ms1" "survived|p/a.go|4|arithmetic|A;killed|p/a.go|6|x|B"
+check "mutation-scan: ignores a survivor on an old line" 0 "$rc" "$out" ""
+case "$out" in *MUTANT*) pass=$((pass - 1)); echo "FAIL: mutation-scan: ignores a survivor on an old line — printed '$out'"; fail=1 ;; esac
+
+# Module in a subfolder: selene records module-relative or absolute paths, never the repo-relative one.
+ms2="$W/ms2"; mkgit "$ms2"
+mkdir -p "$ms2/mod/p"
+printf 'module m\n\ngo 1.24\n' > "$ms2/mod/go.mod"
+printf 'package p\n' > "$ms2/mod/p/a.go"
+gcommit "$ms2" "old"
+( cd "$ms2" && git checkout -q -b feat/x )
+printf 'func A() int {\n\treturn 1\n}\n\nfunc B() int {\n\treturn 2\n}\n' >> "$ms2/mod/p/a.go"
+gcommit "$ms2" "new"
+ms2abs="$(cd "$ms2" && pwd -P)"
+run_ms "$ms2" "survived|p/a.go|3|conditionals|A;survived|$ms2abs/mod/p/a.go|7|arithmetic|B"
+check "mutation-scan: matches module-relative paths as well as absolute ones" 1 "$rc" "$out" "MUTANT: SURVIVED mod/p/a.go:3 conditionals A"
+case "$out" in *"MUTANT: SURVIVED mod/p/a.go:7 arithmetic B"*) ;; *) pass=$((pass - 1)); echo "FAIL: mutation-scan: matches module-relative paths as well as absolute ones — absolute form not reported"; fail=1 ;; esac
+
+# Missing tool: the installed PATH has no selene, and nothing here may install one.
+out=$(cd "$ms1" && python3 "$MS" --diff main 2>&1); rc=$?
+check "mutation-scan: a missing tool is unmeasured" 2 "$rc" "$out" "go install github.com/danicat/selene"
+
+# A time limit that expired: the partial mutants first, then UNMEASURED.
+out=$(cd "$ms1" && PATH="$MSB:$PATH" SEL_EXPIRED=1 SEL_ROWS="survived|p/a.go|6|conditionals|B" python3 "$MS" --diff main 2>&1); rc=$?
+check "mutation-scan: an expired time limit is unmeasured" 2 "$rc" "$out" "MUTANT: SURVIVED p/a.go:6 conditionals B
+MUTATION: UNMEASURED"
+
+out=$(cd "$ms1" && PATH="$MSB:$PATH" SEL_EXIT=1 python3 "$MS" --diff main 2>&1); rc=$?
+check "mutation-scan: a selene failure is unmeasured" 2 "$rc" "$out" "MUTATION: UNMEASURED"
+
+out=$(cd "$ms1" && PATH="$MSB:$PATH" SEL_NOTABLE=1 python3 "$MS" --diff main 2>&1); rc=$?
+check "mutation-scan: an unreadable database is unmeasured" 2 "$rc" "$out" "MUTATION: UNMEASURED"
+
+# Uncommitted edit to a changed Go file: base...HEAD line numbers would no longer match the file.
+ms3="$W/ms3"; cp -R "$ms1" "$ms3"
+printf '// edited\n' >> "$ms3/p/a.go"
+mark="$W/ms3-started"
+out=$(cd "$ms3" && PATH="$MSB:$PATH" SEL_MARK="$mark" python3 "$MS" --diff main 2>&1); rc=$?
+[ ! -e "$mark" ] || rc=97   # selene must never have started
+check "mutation-scan: uncommitted Go changes are unmeasured" 2 "$rc" "$out" "MUTATION: UNMEASURED"
+
+ms4="$W/ms4"; mkgit "$ms4"
+( cd "$ms4" && git checkout -q -b feat/x && printf 'x\n' > README.md )
+gcommit "$ms4" "docs"
+out=$(cd "$ms4" && PATH="$MSB:$PATH" python3 "$MS" --diff main 2>&1); rc=$?
+check "mutation-scan: a diff without Go is unmeasured" 2 "$rc" "$out" "MUTATION: UNMEASURED"
+
+mark="$W/ms5-started"
+out=$(cd "$ms1" && PATH="$MSB:$PATH" SEL_MARK="$mark" python3 "$MS" --diff --output=x 2>&1); rc=$?
+[ ! -e "$mark" ] || rc=97   # selene must never have started
+check "mutation-scan: refuses an option-like base" 2 "$rc" "$out" "UNMEASURED"
+
+# ── validate-code wires the scan as evidence ────────────────────────────────
+rc=0
+grep -qF 'scripts/verify/mutation-scan.py --diff $BASE` — evidence for qa, never in `--hard-gate-fail`' "$ROOT/plugins/coding-pipeline/skills/validate-code/SKILL.md" || rc=1
+grep -qF 'Each `MUTANT:` line in the gate output (`mutation-scan.py`' "$ROOT/plugins/coding-pipeline/agents/qa.md" || rc=1
+[ -f "$V/mutation-scan.py" ] || rc=1
+check "validate-code: mutation scan is wired as evidence" 0 "$rc"
