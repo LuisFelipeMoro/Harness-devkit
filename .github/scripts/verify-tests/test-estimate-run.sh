@@ -105,6 +105,44 @@ MD
 out=$(python3 "$ER" --plan "$W/est-append.md" 2>&1); rc=$?
 check "estimate-run: a plain claim still clashes with an append claim" 0 "$rc" "$out" "T2 — shares pins.py with T1"
 
+# ── Run mode weighted by the main session's price (AC5, AC6) ─────────────────
+# Inline runs every row's work in the main session, so it is priced at the main tier; a coder
+# runs at fast. One row, 2 files, 3 tests: Inline is 36.2k main tokens, Sequential is 137k
+# coder tokens plus 5k main. Weights are the dated MAIN_PRICE constant in estimate-run.py.
+cat > "$W/est-one.md" <<'MD'
+## Tasks
+| ID | Task | Files | Test rows | Language | Tier | Depends on |
+|---|---|---|---|---|---|---|
+| T1 | money | `a/money.go`, `a/money_test.go` | TestA, TestB, TestC | Go 1.26 | Backend | — |
+MD
+cat > "$W/est-three.md" <<'MD'
+## Tasks
+| ID | Task | Files | Test rows | Language | Tier | Depends on |
+|---|---|---|---|---|---|---|
+| T1 | a | `a.go` | TestA | Go 1.26 | Backend | — |
+| T2 | b | `b.go` | TestB | Go 1.26 | Backend | — |
+| T3 | c | `c.go` | TestC | Go 1.26 | Backend | — |
+MD
+out=$(python3 "$ER" --plan "$W/est-one.md" --main-tier deep 2>&1); rc=$?
+check "estimate-run: deep main session prefers a coder for one small row" 0 "$rc" "$out" "Sequential coders (recommended)"
+out=$(python3 "$ER" --plan "$W/est-one.md" --main-tier standard 2>&1); rc=$?
+check "estimate-run: standard main session keeps inline for one small row" 0 "$rc" "$out" "Inline (recommended)"
+out=$(python3 "$ER" --plan "$W/est-three.md" --main-tier fast 2>&1); rc=$?
+bad=0
+[ "$rc" = 0 ] || bad=1
+case "$out" in *"Inline (recommended)"*) bad=1 ;; esac
+check "estimate-run: price never unlocks inline past the size rule" 0 "$bad"
+out=$(python3 "$ER" --plan "$W/est-one.md" 2>&1); rc=$?
+bad=0
+[ "$rc" = 0 ] || bad=1
+case "$out" in *"Inline (recommended)"*) ;; *) bad=1 ;; esac
+case "$out" in *"price not considered"*) ;; *) bad=1 ;; esac
+check "estimate-run: no main tier keeps the token rule" 0 "$bad"
+out=$(python3 "$ER" --plan "$W/est-one.md" --main-tier gpt 2>&1); rc=$?
+check "estimate-run: unknown main tier is a usage error" 2 "$rc" "$out" "unknown --main-tier 'gpt'"
+out=$(python3 "$ER" --plan "$W/est-one.md" 2>&1); rc=$?
+check "estimate-run: names the final proof dispatch" 0 "$rc" "$out" "Final proof adds at least 1 coder dispatch"
+
 # ── Measured $ column: median code cost per run mode, from run-state.json ──
 # The run-state reader is headless.load_runs, read from the working directory. A fixture
 # run-state.json is written in the schema headless.py checks, so the reader is the real one.
