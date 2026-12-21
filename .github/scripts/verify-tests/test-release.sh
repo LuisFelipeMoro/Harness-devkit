@@ -1,18 +1,20 @@
 # shellcheck shell=bash
 # ── release (AC14): the tag lands on a tree that carries its number and a bounded CHANGELOG ──
-check_release_manifests() {  # every plugin.json is 5.0.0 and the CHANGELOG has a ## [5.0.0] entry naming BREAKING
-    local p bad=0
+check_release_manifests_5_1_0() {  # every plugin.json is 5.1.0 and the CHANGELOG has a ## [5.1.0] entry crediting godoctor and selene
+    local p bad=0 sec
     for p in coding-pipeline pr-workflow devtools engineering; do
-        python3 -c 'import json,sys; sys.exit(0 if json.load(open(sys.argv[1])).get("version") == "5.0.0" else 1)' \
-            "$ROOT/plugins/$p/.claude-plugin/plugin.json" || { echo "$p plugin.json is not 5.0.0"; bad=1; }
+        python3 -c 'import json,sys; sys.exit(0 if json.load(open(sys.argv[1])).get("version") == "5.1.0" else 1)' \
+            "$ROOT/plugins/$p/.claude-plugin/plugin.json" || { echo "$p plugin.json is not 5.1.0"; bad=1; }
     done
-    grep -q '^## \[5\.0\.0\]' "$ROOT/CHANGELOG.md" || { echo "CHANGELOG has no ## [5.0.0] heading"; bad=1; }
-    awk '/^## \[5\.0\.0\]/{f=1;next} /^## /{f=0} f' "$ROOT/CHANGELOG.md" | grep -qF 'BREAKING' \
-        || { echo "## [5.0.0] does not name BREAKING"; bad=1; }
+    grep -q '^## \[5\.1\.0\]' "$ROOT/CHANGELOG.md" || { echo "CHANGELOG has no ## [5.1.0] heading"; bad=1; }
+    sec=$(awk '/^## \[5\.1\.0\]/{f=1;next} /^## /{f=0} f' "$ROOT/CHANGELOG.md")
+    for needle in godoctor selene; do
+        printf '%s\n' "$sec" | grep -qiF -- "$needle" || { echo "## [5.1.0] does not credit $needle"; bad=1; }
+    done
     [ "$bad" = 0 ]
 }
-check_release_manifests; rc=$?
-check "release_manifests_5_0_0" 0 "$rc"
+check_release_manifests_5_1_0; rc=$?
+check "release_manifests_5_1_0" 0 "$rc"
 
 check_readme_paths() {  # every relative link and plugins/ path in README resolves; all five keys and the matrix header are named
     local bad=0 t k
