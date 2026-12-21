@@ -156,7 +156,7 @@ Lean guides: the devkit measures what its guides cost and what they buy, and the
 
 3.4.0 and older, folded. Full text is in git history (`git log -p -- CHANGELOG.md`).
 
-- **3.4.0**: row state in `tasks.json` (`scripts/tasks_state.py`, checksum in the same file), the Resume protocol and Final proof, the `delivery-gate` clean-state check, and the auto-compact window (`autoCompactWindow` 300k).
+- **3.4.0**: row state in `tasks.json` (`scripts/tasks_state.py`, checksum in the same file), the Resume protocol and Final proof, the `delivery-gate` clean-state check, and the auto-compact window (`autoCompactWindow` 300k), after the effective-harnesses-for-long-running-agents paper; gate runs time out under `DEVKIT_GATE_TIMEOUT`.
 
 - **3.3.0**: the Score Loop (a scored validation below 8.0 goes back for up to 3 fix rounds, then you decide) across plan review, `/validate-code`, `/review-code` and `/pr-fix`, a reviewer pass on `/pr-fix` fixes, `lang-detect.sh`, the Go topic files, error-handling rules for nine languages, and the dispatch budget default raised to 20.
 - **3.2.0**: opt-in `gate-filter.sh` (`DEVKIT_GATE_FILTER=1`), Go test-file naming enforced at plan, code and commit time, the headless answers contract, `headless.py` and the opt-in `drive.py` driver with `run-state.json`, and the `bench/` golden set.

@@ -793,8 +793,8 @@ check "languages: error handling gaps filled" 0 "$rc"
 
 check_changelog_340() {  # the 3.4.0 section names the source paper and the resume protocol
     local sec bad=0 n
-    sec=$(awk '/^## \[3\.4\.0\]/{f=1;next} /^## \[/{f=0} f' "$ROOT/CHANGELOG.md")
-    [ -n "$sec" ] || { echo "no ## [3.4.0] section"; return 1; }
+    sec=$(grep -F -- '- **3.4.0**' "$ROOT/CHANGELOG.md")  # folded into Earlier releases since 5.1.0
+    [ -n "$sec" ] || { echo "no 3.4.0 line in Earlier releases"; return 1; }
     for n in effective-harnesses-for-long-running-agents tasks.json Resume; do
         printf '%s\n' "$sec" | grep -qF -- "$n" || { echo "[3.4.0] does not name $n"; bad=1; }
     done
@@ -825,7 +825,7 @@ check_gate_timeout_docs() {  # check_gate_timeout_docs <row> — the stall rule 
     miss="$miss$(gate_timeout_missing "$R/plugins/coding-pipeline/skills/code/references/loop.md" '`</dev/null`' '10 minutes is a stall')"
     miss="$miss$(gate_timeout_missing "$R/plugins/coding-pipeline/skills/validate-code/references/execution-and-report.md" '`</dev/null`' '10 minutes is a stall')"
     miss="$miss$(gate_timeout_missing "$R/plugins/coding-pipeline/references/thresholds.md" '`DEVKIT_GATE_TIMEOUT`, positive integer; unset or invalid → 900' '10 s per line (`DEVKIT_PUSH_STDIN_TIMEOUT`' 'Background run stall | 10 minutes with no change to its output file')"
-    sec=$(awk '/^## \[3\.4\.0\]/{f=1;next} /^## \[/{f=0} f' "$R/CHANGELOG.md")
+    sec=$(grep -F -- '- **3.4.0**' "$R/CHANGELOG.md")
     printf '%s\n' "$sec" | grep -qF -- 'DEVKIT_GATE_TIMEOUT' || miss="${miss}[CHANGELOG [3.4.0]: DEVKIT_GATE_TIMEOUT] "
     miss="$miss$(gate_timeout_missing "$R/README.md" 'DEVKIT_GATE_TIMEOUT')"
     if [ -z "$miss" ]; then pass=$((pass + 1)); else echo "FAIL: $row — missing: $miss"; fail=1; fi

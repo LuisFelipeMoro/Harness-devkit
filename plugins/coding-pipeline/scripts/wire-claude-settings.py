@@ -36,9 +36,9 @@ import sys
 # plugins/coding-pipeline/references/thresholds.md ("Auto-compact window (flat install)").
 AUTO_COMPACT_WINDOW = 300000
 
-# A model alias or id: letters, digits and . _ - [ ] only. Anything else (spaces, a leading dash,
-# shell metacharacters) is refused, because the value is written into a config file.
-MAIN_MODEL_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._\[\]-]{0,63}")
+# A model alias or id: lower-case letters, digits, . and -, optionally ending in [1m]. Anything else
+# (spaces, a leading dash, shell metacharacters) is refused, because the value is written into a config file.
+MAIN_MODEL_RE = re.compile(r"[a-z][a-z0-9.-]{0,39}(\[1m\])?")
 
 
 def load_hook_graph(plugin_dir, hooks_home):
