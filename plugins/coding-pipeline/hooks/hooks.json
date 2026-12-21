@@ -71,6 +71,12 @@
         ]
       },
       {
+        "matcher": "Write|Edit|MultiEdit",
+        "hooks": [
+          { "type": "command", "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/go-edit-check.sh\"", "timeout": 20 }
+        ]
+      },
+      {
         "hooks": [
           { "type": "command", "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/context-budget.sh\"", "timeout": 5 }
         ]
