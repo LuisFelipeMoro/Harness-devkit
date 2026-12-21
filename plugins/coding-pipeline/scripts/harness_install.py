@@ -1028,6 +1028,8 @@ def main(argv: list[str] | None = None) -> int:
                       help="install into these harnesses (comma list or repeated flag)")
     mode.add_argument("--uninstall", action="append", metavar="KEYS",
                       help="remove what these harnesses own (comma list or repeated flag)")
+    mode.add_argument("--state-dir", action="store_true",
+                      help="print the folder the install state lives in; never writes")
     parser.add_argument("--home", type=Path, default=None,
                         help="target home; without it the state follows $XDG_STATE_HOME (default: $HOME)")
     parser.add_argument("--src", type=Path, default=REPO_ROOT, help="source checkout (default: this repo)")
@@ -1044,6 +1046,10 @@ def main(argv: list[str] | None = None) -> int:
     home = (args.home or Path.home()).resolve()
     state_file = state_path(None if args.home is None else home)
     src = args.src.resolve()
+
+    if args.state_dir:
+        print(state_file.parent)
+        return 0
 
     if args.check:
         return _run_check(home, state_file, source_commit(src))

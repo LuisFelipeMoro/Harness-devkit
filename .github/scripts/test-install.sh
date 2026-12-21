@@ -612,6 +612,139 @@ chmod +x "$FAKE/npm" "$FAKE/npx"
 check "claude_deps_only_with_claude" "exit=$rc, the jscpd gate did not run, Claude Code was installed, or claude-mem preflight ran" $?
 rm -rf "$H" "$WORK" "$FAKE"
 
+# ── wire-claude-settings: DEVKIT_MAIN_MODEL (T2) ─────────────────────────────
+# wire-settings: writes the main model when absent — the saving is one variable away
+H="$(newhome)"
+DEVKIT_MAIN_MODEL=sonnet python3 "$WIRE" "$PLUGIN" --home "$H" >/dev/null 2>&1
+python3 -c '
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d.get("model") == "sonnet", "model is not sonnet"
+assert d.get("hooks"), "hooks not written"
+' "$H/.claude/settings.json" 2>/dev/null
+check "wire-settings: writes the main model when absent" "model missing or not sonnet, or hooks dropped" $?
+rm -rf "$H"
+
+# wire-settings: keeps an existing main model — a user's model choice is never overwritten
+H="$(newhome)"; mkdir -p "$H/.claude"
+printf '{"model": "opus"}\n' > "$H/.claude/settings.json"
+DEVKIT_MAIN_MODEL=sonnet python3 "$WIRE" "$PLUGIN" --home "$H" >/dev/null 2>&1
+python3 -c '
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d.get("model") == "opus", "existing model overwritten"
+' "$H/.claude/settings.json" 2>/dev/null
+check "wire-settings: keeps an existing main model" "existing model opus was overwritten by DEVKIT_MAIN_MODEL" $?
+rm -rf "$H"
+
+# wire-settings: no variable writes no model — an upgrade must not change a teammate's model
+H="$(newhome)"
+env -u DEVKIT_MAIN_MODEL python3 "$WIRE" "$PLUGIN" --home "$H" >/dev/null 2>&1
+python3 -c '
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert "model" not in d, "a model key was written with no variable set"
+' "$H/.claude/settings.json" 2>/dev/null
+check "wire-settings: no variable writes no model" "a model key was written with DEVKIT_MAIN_MODEL unset" $?
+rm -rf "$H"
+
+# wire-settings: refuses a malformed main model — the value lands in a config file, so a bad one exits 1 untouched
+H="$(newhome)"; mkdir -p "$H/.claude"
+printf '{"permissions": {"allow": ["Bash(ls:*)"]}}\n' > "$H/.claude/settings.json"
+before="$(cksum < "$H/.claude/settings.json")"
+DEVKIT_MAIN_MODEL='--x y' python3 "$WIRE" "$PLUGIN" --home "$H" >/dev/null 2>&1; rc=$?
+after="$(cksum < "$H/.claude/settings.json")"
+if [ "$rc" = 1 ] && [ "$before" = "$after" ]; then r=0; else r=1; fi
+check "wire-settings: refuses a malformed main model" "exit=$rc (want 1), or settings.json changed" $r
+rm -rf "$H"
+
+# ── main-session model suggestion (T2) ───────────────────────────────────────
+# A Sonnet main session is the operator's choice: the installer asks once, never decides, and
+# writes "model" only on a yes, through the one validated path (DEVKIT_MAIN_MODEL).
+model_of() {   # model_of <settings.json>: the model value, or "absent"
+    python3 -I -c '
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+print(d["model"] if "model" in d else "absent")' "$1" 2>/dev/null
+}
+
+# install: a yes writes sonnet — Claude selected, no model key, an interactive run, answer y
+H="$(newhome)"; WORK="$(newhome)"
+out="$(printf 'y\n' | ( cd "$WORK" && DEVKIT_FORCE_TTY=1 PATH="$SHADOW" "$BASH" "$REPO/install.sh" --harness claude --no-deps --home "$H" ) 2>&1)"; rc=$?
+[ "$rc" = 0 ] && printf '%s' "$out" | grep -qF 'Use Sonnet for the main session?' && [ "$(model_of "$H/.claude/settings.json")" = sonnet ]
+check "install: a yes writes sonnet" "exit=$rc, no question, or model is $(model_of "$H/.claude/settings.json"): $out" $?
+rm -rf "$H" "$WORK"
+
+# install: enter keeps the model unset — an empty answer is silence, not consent
+H="$(newhome)"; WORK="$(newhome)"
+out="$(printf '\n' | ( cd "$WORK" && DEVKIT_FORCE_TTY=1 PATH="$SHADOW" "$BASH" "$REPO/install.sh" --harness claude --no-deps --home "$H" ) 2>&1)"; rc=$?
+[ "$rc" = 0 ] && [ "$(model_of "$H/.claude/settings.json")" = absent ]
+check "install: enter keeps the model unset" "exit=$rc or a model was written: $(model_of "$H/.claude/settings.json")" $?
+rm -rf "$H" "$WORK"
+
+# install: yes flag never sets the model — --yes prints both ways to apply it and writes no model
+H="$(newhome)"; WORK="$(newhome)"
+out="$( cd "$WORK" && PATH="$SHADOW" "$BASH" "$REPO/install.sh" --harness claude --yes --no-deps --home "$H" </dev/null 2>&1 )"; rc=$?
+printf '%s' "$out" | grep -qF 'DEVKIT_MAIN_MODEL=sonnet bash install.sh' && printf '%s' "$out" | grep -qF '/model sonnet'
+r1=$?
+if [ "$rc" = 0 ] && [ "$r1" = 0 ] && [ "$(model_of "$H/.claude/settings.json")" = absent ]; then r=0; else r=1; fi
+check "install: yes flag never sets the model" "exit=$rc, both ways missing from the output, or a model was written: $out" $r
+rm -rf "$H" "$WORK"
+
+# install: keeps an existing opus model — a model the operator set is named and left as it is
+H="$(newhome)"; WORK="$(newhome)"; mkdir -p "$H/.claude"
+printf '{"model": "opusplan"}\n' > "$H/.claude/settings.json"
+out="$( cd "$WORK" && PATH="$SHADOW" "$BASH" "$REPO/install.sh" --harness claude --yes --no-deps --home "$H" </dev/null 2>&1 )"; rc=$?
+printf '%s' "$out" | grep -qF 'opusplan' && [ "$(model_of "$H/.claude/settings.json")" = opusplan ] && [ "$rc" = 0 ]
+check "install: keeps an existing opus model" "exit=$rc, opusplan not named, or the value changed: $out" $?
+rm -rf "$H" "$WORK"
+
+# install: a sonnet model id gets no suggestion — a full Sonnet id is already the cheap choice
+H="$(newhome)"; WORK="$(newhome)"; mkdir -p "$H/.claude"
+printf '{"model": "claude-sonnet-5-5"}\n' > "$H/.claude/settings.json"
+out="$( cd "$WORK" && PATH="$SHADOW" "$BASH" "$REPO/install.sh" --harness claude --yes --no-deps --home "$H" </dev/null 2>&1 )"; rc=$?
+! printf '%s' "$out" | grep -qF 'Main session model' && [ "$(model_of "$H/.claude/settings.json")" = claude-sonnet-5-5 ] && [ "$rc" = 0 ]
+check "install: a sonnet model id gets no suggestion" "exit=$rc, suggestion printed, or the value changed: $out" $?
+rm -rf "$H" "$WORK"
+
+# install: a sonnet[1m] or haiku model gets no suggestion — case-insensitive on both sides, two runs
+H="$(newhome)"; WORK="$(newhome)"; mkdir -p "$H/.claude"
+ok_both=0
+for m in 'sonnet[1m]' 'HAIKU'; do
+    printf '{"model": "%s"}\n' "$m" > "$H/.claude/settings.json"
+    out="$( cd "$WORK" && PATH="$SHADOW" "$BASH" "$REPO/install.sh" --harness claude --yes --no-deps --home "$H" </dev/null 2>&1 )"; rc=$?
+    if [ "$rc" = 0 ] && ! printf '%s' "$out" | grep -qF 'Main session model' && [ "$(model_of "$H/.claude/settings.json")" = "$m" ]; then :; else ok_both=1; fi
+done
+check "install: a sonnet[1m] or haiku model gets no suggestion" "a run printed the suggestion, changed the value, or failed (last exit=$rc): $out" "$ok_both"
+rm -rf "$H" "$WORK"
+
+# install: suggestion shows once — first run answered no; the second run, also interactive, is silent
+H="$(newhome)"; WORK="$(newhome)"
+out1="$(printf 'n\n' | ( cd "$WORK" && DEVKIT_FORCE_TTY=1 PATH="$SHADOW" "$BASH" "$REPO/install.sh" --harness claude --no-deps --home "$H" ) 2>&1)"; rc1=$?
+out2="$(printf 'n\n' | ( cd "$WORK" && DEVKIT_FORCE_TTY=1 PATH="$SHADOW" "$BASH" "$REPO/install.sh" --harness claude --no-deps --home "$H" ) 2>&1)"; rc2=$?
+printf '%s' "$out1" | grep -qF 'Use Sonnet for the main session?' && ! printf '%s' "$out2" | grep -qF 'Main session model' \
+    && [ -f "$H/.local/state/harness-devkit/main-model-suggested" ] && [ "$rc1" = 0 ] && [ "$rc2" = 0 ]
+check "install: suggestion shows once" "first run did not ask, second run printed the suggestion, no marker, or exit $rc1/$rc2" $?
+rm -rf "$H" "$WORK"
+
+# install: failed install leaves no marker — the core exits 1 on a corrupt install state (a real failure, no stub);
+# the answer was not applied, so the suggestion must show again next run
+H="$(newhome)"; WORK="$(newhome)"; mkdir -p "$H/.local/state/harness-devkit"
+printf '{not json' > "$H/.local/state/harness-devkit/install-state.json"
+out="$( cd "$WORK" && PATH="$SHADOW" "$BASH" "$REPO/install.sh" --harness claude --yes --no-deps --home "$H" </dev/null 2>&1 )"; rc=$?
+if [ "$rc" = 1 ] && [ ! -e "$H/.local/state/harness-devkit/main-model-suggested" ]; then r=0; else r=1; fi
+check "install: failed install leaves no marker" "exit=$rc (want 1), or the marker was written: $out" $r
+rm -rf "$H" "$WORK"
+
+# install: dry run records nothing — the suggestion shows on every dry run and no marker is written
+H="$(newhome)"; WORK="$(newhome)"
+out1="$( cd "$WORK" && PATH="$SHADOW" "$BASH" "$REPO/install.sh" --harness claude --dry-run --yes --no-deps --home "$H" </dev/null 2>&1 )"; rc1=$?
+out2="$( cd "$WORK" && PATH="$SHADOW" "$BASH" "$REPO/install.sh" --harness claude --dry-run --yes --no-deps --home "$H" </dev/null 2>&1 )"; rc2=$?
+printf '%s' "$out1" | grep -qF 'Main session model' && printf '%s' "$out2" | grep -qF 'Main session model' \
+    && [ ! -e "$H/.local/state/harness-devkit/main-model-suggested" ] && [ "$rc1" = 0 ] && [ "$rc2" = 0 ]
+check "install: dry run records nothing" "a dry run lacked the suggestion, wrote the marker, or exit $rc1/$rc2" $?
+rm -rf "$H" "$WORK"
+
 rm -rf "$SHADOW_ROOT"
 
 echo "install tests: $pass passed, exit=$fail"
