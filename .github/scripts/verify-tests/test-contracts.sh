@@ -1558,3 +1558,13 @@ test_review_code_never_applies() {  # the Rules line, not elsewhere in the file,
 }
 test_review_code_never_applies; rc=$?
 check "review lens: review-code says it never applies" 0 "$rc"
+
+# --- /improve-codebase-architecture simplify lens (T9, AC23): each finding names the simpler form
+test_arch_simplify_lens() {  # the rank step names the simpler form, the medium impact row names redundant state, the map prompt has list 10
+    local D="$ROOT/plugins/devtools/skills/improve-codebase-architecture"
+    grep -qF -- 'simpler form' "$D/SKILL.md" &&
+        grep -F -- '| medium |' "$D/SKILL.md" | grep -qF -- 'redundant state' &&
+        grep -qF -- '10. Simplify:' "$D/references/arch-report-reference.md"
+}
+test_arch_simplify_lens; rc=$?
+check "review lens: architecture findings name the simpler form" 0 "$rc"
