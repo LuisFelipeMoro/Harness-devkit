@@ -106,10 +106,17 @@ devkit treats this as an engineering limit, not a matter of willpower:
 - **The cheapest model that can do the job.** `haiku` for the coder and for mapping, `sonnet` for planning and
   every judge, `opus` only for a hard design call. Escalating one tier needs a stated reason. A skill asks for
   a tier (`fast`, `standard`, `deep`), and each harness maps it to its own models.
+- **A cheaper main session.** The main session is the one model the devkit does not pick: the harness uses its own
+  default, often the most expensive tier, and pays that rate on every turn. The installer suggests Sonnet for it
+  (see [Install](#install)). To set it yourself, use `/model sonnet` in Claude Code (a plugin install has no
+  installer step), or the model switch of your own harness. Run the execution skills (`/code`,
+  `/validate-code`, `/review-code`) in a fresh Sonnet session: `/planning` ends by printing the two commands to run
+  there.
 - **Estimates before you choose.** `/code` runs `scripts/estimate-run.py`, which prints a token range for each
-  run mode and the median cost measured on earlier runs. You pick the mode with the numbers in front of you.
+  run mode and the median cost measured on earlier runs. With `--main-tier fast|standard|deep` it also prices the
+  main session, so a deep main session is shown the cheaper coder route. You pick the mode with the numbers in front of you.
 - **A dispatch budget.** Each subagent dispatch is a separate request with its own prompt. `dispatch-budget.sh`
-  counts them and warns once past 20 per session.
+  counts them, Final proof included, and warns once past 20 per session.
 - **Ceremony scales with the change; standards do not.** A typo gets gates only, and an auth change gets the
   full roster. The gates run at every size.
 - **Smaller tool output.** The opt-in `gate-filter.sh` shows only the failure lines of a test or lint run.
@@ -172,6 +179,13 @@ Re-running is the normal case: a harness whose recorded commit already matches t
 | Ownership | Every file the installer writes is recorded in `~/.local/state/harness-devkit/install-state.json` (under `$XDG_STATE_HOME` when set). Updates and uninstalls act only on recorded files. |
 | Claude hooks | Merges the hook graph into `~/.claude/settings.json` and checks every shipped hook is referenced. Your `model`, `permissions`, `env` and non-devkit hooks are kept; invalid JSON aborts rather than being rewritten. |
 | claude-mem | Optional (`npx claude-mem install`, Node 20+). Never fails the run. |
+
+**Main session model (Claude Code only).** When Claude Code is selected and `settings.json` sets no `model`,
+`install.sh` explains that the main session pays its own rate on every turn and asks once per machine whether to
+use Sonnet for it. Enter keeps the model unset. A yes writes `sonnet`. With `--yes`, a dry run or no terminal, it
+prints both ways to apply the suggestion (`DEVKIT_MAIN_MODEL=sonnet bash install.sh`, or `/model sonnet` in Claude
+Code) and writes nothing; `--yes` is never consent to change the model. A `model` already set to something other
+than Sonnet or Haiku is named and left alone. The suggestion is not shown again after it has been shown once.
 
 **As a Claude Code plugin instead:**
 
@@ -251,8 +265,8 @@ The core skills are below. `/devkit-help` lists all of them, read live from the 
 |---|---|
 | `/planning [notes.md]` | You want a reviewed plan in `docs/plans/{slug}/plan.md`. Writes no code. |
 | `/code [plan.md or task text]` | You have an approved plan or a small task. One `coder` dispatch per Tasks row: spec, implement, test, falsify. |
-| `/validate-code [--full]` | Code is written and you want the verdict. Gates, then `qa` and `stress`; a score below 8.0 or a hard-gate FAIL runs the Score Loop, up to 3 fix rounds, then you decide. |
-| `/review-code [PR# or branch]` | You want a second pair of eyes on a diff or PR, scored on two axes: Standards and Spec. Asks before posting. |
+| `/validate-code [--full]` | Code is written and you want the verdict. Gates, then `qa` and `stress`; for Go changes, a mutation scan as evidence for `qa`. A score below 8.0 or a hard-gate FAIL runs the Score Loop, up to 3 fix rounds, then you decide. |
+| `/review-code [PR# or branch]` | You want a second pair of eyes on a diff or PR, scored on two axes: Standards and Spec. The Standards axis includes a simplify lens (reuse, simplification, efficiency, altitude), reported as findings only; the skill never applies them. Asks before posting. |
 | `/pr [base]` | The branch is ready: atomic commits, push and a PR, only after you approve the commits and the body. |
 | `/pr-fix` | A PR has open comments: triage, fix, gates, replies drafted. Asks before posting or pushing. |
 | `/bugfix` | Something is broken: root cause, RED test, minimal fix. |
@@ -281,6 +295,12 @@ What is enforced, in short ([full rules](plugins/coding-pipeline/STANDARDS.md)):
 - **Go test files are paired.** `foo.go` is tested by `foo_test.go`; `checkpoint-m.sh` fails a new test file that breaks this.
 - **Front-end work is tested for reach.** Rendered UI needs real-browser reflow, axe and keyboard rows, with WCAG 2.2 AA as the floor; `checkpoint-m.sh` fails a change that omits them or blocks zoom.
 - **Implementer is not the validator.** `coder` builds; `qa`, `reviewer` and `stress` have no edit tool.
+- **Go edits are checked as you make them.** The `go-edit-check` hook reports `gofmt` and `go vet` findings after each
+  `.go` write. It never edits or blocks. The gate table adds `go mod tidy -diff` (skipped below Go 1.23).
+- **Mutation evidence for Go.** At standard and full depth, `/validate-code` runs `mutation-scan.py` on Go changes:
+  surviving and uncovered mutants on lines the branch added are listed for `qa`. This is evidence, not a gate, and
+  an unmeasured result is never a pass. It needs selene, which the devkit never installs:
+  `go install github.com/danicat/selene@v0.4.0` (optional; without it the scan reports `MUTATION: UNMEASURED`).
 - **Duplication is measured.** `jscpd` gates at 3% introduced, on every harness; pre-existing debt is reported, never blocking.
 - **Security first.** OWASP Web and LLM Top 10, secrets never read or written, parameterized queries only.
 - **80% context ceiling.** A hook measures it; at 80% the session checkpoints to `PROGRESS.md`.
@@ -316,7 +336,8 @@ Depth only escalates.
 ## Hooks
 
 Session hooks are deterministic: regex and exit codes, with no model in the loop. Each one is covered by
-`.github/scripts/test-hooks.sh`, and each fails open on a payload it cannot parse.
+`.github/scripts/test-hooks.sh`, and each fails open on a payload it cannot parse. A hook's advisory reaches the model
+only as `additionalContext` JSON; plain stdout never does.
 
 Each harness wires them its own way:
 - Claude Code through `settings.json`.
@@ -336,12 +357,17 @@ ids is [`references/session-hooks.md`](plugins/coding-pipeline/references/sessio
 | `secret-write-guard.sh` | PreToolUse(Write/Edit) | Blocks writing a recognisable live credential |
 | `tasks-state-guard.sh` | PreToolUse(Write/Edit) | Blocks hand edits of a plan's `tasks.json`; only `scripts/tasks_state.py` writes it. Judges every path of a multi-file patch |
 | `go-test-name-guard.sh` | PreToolUse(Write) | Blocks creating a `*_test.go` with no same-named source beside it. Judges every new test of a multi-file patch, within a path cap and a work budget |
+| `go-edit-check.sh` | PostToolUse(Write/Edit) | After a `.go` write, reports `gofmt` and `go vet` findings for the file and its package. Never blocks or edits. A timeout (`DEVKIT_GO_CHECK_TIMEOUT`, 15 s) or a missing toolchain is reported as `not checked`, never as a finding. Hard limit 20 s |
 | `dispatch-budget.sh` | PreToolUse(Agent) | Warns once past the session dispatch budget (default 20) |
 | `session-tracker.sh` | PostToolUse | Records changed source files and whether a gate ran |
 | `context-budget.sh` | PostToolUse | Warns at 60% context and calls the 80% ceiling |
-| `pr-review-responder.sh` | PostToolUse(Bash) | After `git push`, says how many PR comments are open and suggests `/pr-fix` |
+| `pr-review-responder.sh` | PostToolUse(Bash) | After `git push`, says how many PR comments are open and suggests `/pr-fix`; silent when none are open |
 | `precompact-snapshot.sh` | PreCompact | Records branch, dirty files and recent commits before compaction |
 | `delivery-gate.sh` | Stop | Refuses to call a session done when source changed and no test, lint or type-check ran; reports rows still `in_progress` |
+
+Known limits: `go-edit-check` reports `not checked` on a cold build cache, when `go vet` outruns its budget. Once the
+cache is warm, the next edit is checked in full. Per harness, OpenCode drops PostToolUse output and Codex has no
+dispatch hook (see [Harness support](#harness-support)).
 
 The `strict` profile blocks a given session only once: a Stop hook that blocks forever traps the
 operator rather than the mistake.
@@ -424,6 +450,9 @@ Some limits differ by harness:
 - **OpenCode permissions:** OpenCode headless stages pass no approve-all flag, so tools run under your OpenCode
   permission config ([permissions](https://opencode.ai/docs/permissions)). A `deny` rule holds in a headless run,
   and an `ask` that nobody answers waits until the stage timeout stops it.
+- **Hook output:** OpenCode's plugin discards PostToolUse output, so `go-edit-check`, the context advisories and the
+  PR-comment prompt do not reach the model there. Codex has no dispatch hook, so `dispatch-budget` never runs under it.
+- **DeepSeek:** the bridge's handling of hook output is not verified. Treat its advisories as unconfirmed until checked.
 
 Per-harness notes: [Claude Code](plugins/coding-pipeline/harnesses/claude/tools.md) ·
 [OpenCode](plugins/coding-pipeline/harnesses/opencode/tools.md) ·
@@ -477,8 +506,11 @@ All settings are environment variables. None is required. Numbers are single-sou
 
 | Variable | Effect |
 |---|---|
+| `DEVKIT_MAIN_MODEL` | Claude Code only. A model name such as `sonnet`, written as `model` in `settings.json` once, when the key is absent. An existing `model` is never changed. A malformed value exits 1 and leaves `settings.json` untouched |
+| `DEVKIT_GO_CHECK_TIMEOUT=15` | Seconds shared by the `go-edit-check` commands, before its findings are reported as `not checked` |
+| `DEVKIT_MUTATION_TIMEBOX=5m` | Time limit of selene's run in `mutation-scan.py`, a Go duration such as `5m`. Expiry is reported as unmeasured |
 | `DEVKIT_HOOK_PROFILE` | `off`: every guard is inert. `standard` (default): guards block, `delivery-gate` warns. `strict`: `delivery-gate` blocks once per session |
-| `DEVKIT_DISABLED_HOOKS=id,id` | Disables single hooks: `pre:read:env-guard`, `pre:read:read-guard`, `pre:bash:destructive-guard`, `pre:bash:gate-filter`, `pre:write:secret-guard`, `pre:write:go-test-name`, `pre:write:tasks-state`, `post:session-tracker`, `stop:delivery-gate` |
+| `DEVKIT_DISABLED_HOOKS=id,id` | Disables single hooks: `pre:read:env-guard`, `pre:read:read-guard`, `pre:bash:destructive-guard`, `pre:bash:gate-filter`, `pre:write:secret-guard`, `pre:write:go-test-name`, `pre:write:tasks-state`, `post:session-tracker`, `post:write:go-edit-check`, `stop:delivery-gate` |
 | `DEVKIT_READ_MAX_BYTES` | Size above which `read-guard.sh` blocks a whole read. Default 32768 |
 | `DEVKIT_GATE_FILTER=1` | Turns on `gate-filter.sh` (off by default) |
 | `DEVKIT_GATE_TIMEOUT=900` | Seconds before `checkpoint-m.sh --gates` and `break-run.sh` kill a gate that never ends. `DEVKIT_PUSH_STDIN_TIMEOUT=10` bounds `pre-push`'s read of git's ref lines |
@@ -541,7 +573,7 @@ bash .github/scripts/test-install.sh
 bash .github/scripts/test-harness-install.sh
 bash .github/scripts/test-dup-attribution.sh
 python3 .github/scripts/validate-wiring.py    # manifests, hooks, links, skills table, skill invocation rules
-python3 plugins/coding-pipeline/scripts/estimate-run.py --guides   # token cost of the guides
+python3 plugins/coding-pipeline/scripts/estimate-run.py --guides --check   # token cost of the guides; exits 1 over a guide budget
 ```
 
 `DEVKIT_VERIFY_JOBS=n` sets how many verify parts run at once (default 4; `1` runs them one at a time).

@@ -1,5 +1,39 @@
 # Changelog
 
+## [5.1.0] — 2026-12-21
+
+A cheaper main session, compiler feedback after each Go edit, mutation evidence for Go changes, and a simplify lens in the two review skills. Not breaking: the installer changes the main-session model only on a yes, and nothing else in an existing install moves.
+
+### Added
+
+- **Main-session model suggestion.** When Claude Code has no `model` set, `install.sh` asks once per machine whether to use Sonnet for the main session, and says why. A yes writes `sonnet` through `DEVKIT_MAIN_MODEL`. `--yes`, a dry run and a non-interactive run print both ways to apply it and write nothing. `wire-claude-settings.py` writes `DEVKIT_MAIN_MODEL` only when `model` is absent.
+- **`estimate-run.py --main-tier <fast|standard|deep>`.** Prices the main session, so the run-mode recommendation weighs the main session's rate against the coder's. Without it the output says `price not considered`. The estimate and the dispatch-budget derivation count the Final proof coder dispatch.
+- **`go-edit-check` hook** (`post:write:go-edit-check`). After a `.go` write it runs `gofmt -l` on the file and `go vet` on its package, and reports findings to the model. It never blocks or edits. It runs with `GOPROXY=off` and `GOTOOLCHAIN=local`. A timeout, a missing toolchain or an environment problem is reported as `not checked`, never as a finding.
+- **`go mod tidy -diff` gate.** Check-only, skipped below Go 1.23.
+- **`scripts/verify/mutation-scan.py`.** Names surviving and uncovered selene mutants on lines the branch added. `/validate-code` runs it at standard and full depth when the diff has Go. It is evidence for `qa`, not a hard gate. An unmeasured result is never a pass.
+- **Simplify lens.** `reviewer` and `/review-code`'s Standards axis read every changed hunk for reuse, simplification, efficiency and altitude, and name the simpler form. `/improve-codebase-architecture` shows the same lens per finding. Both are findings only; neither edits code.
+- **Fresh-session commands.** `/planning` prints the `/model sonnet` line and the `/code` line to run in a fresh standard-tier session.
+
+### Changed
+
+- **Advisories reach the model.** `context-budget`, `dispatch-budget` and `pr-review-responder` now emit their message as `additionalContext` JSON. Plain stdout never reached the model. A dispatch that trips both the prompt-size and the session warning gets one object with both messages.
+- **The 80% ceiling text** tells the model to commit the branch, and to push only when the user has asked.
+- **`pr-review-responder` is silent with no open comments.** It used to suggest `/pr-fix` at 0, which triggers a run with nothing to fix.
+- **Guide wording is trimmed** within each guide's token budget (`references/thresholds.md`). `STANDARDS.md` does not grow.
+- **Unrun gates stay out of PR text.** A comment `/review-code` posts never names a gate or sensor the review could not run; those lines stay in the terminal output.
+
+### Known limits
+
+- OpenCode discards PostToolUse output, so `go-edit-check` and the context advisories do not reach the model there.
+- Codex has no dispatch hook, so `dispatch-budget` never runs there.
+- The DeepSeek bridge's output handling is unverified.
+- `go-edit-check` reports `not checked` on a cold build cache when `go vet` runs past its 15 s budget.
+- The mutation scan is evidence only; its 5-minute timebox and the rule for promoting it to a gate are in `references/thresholds.md`.
+
+### Credits
+
+- Ideas, paraphrased (no code copied): **godoctor**, for compiler feedback after each edit and for mutation testing as a sensor, and **danicat/selene** (`github.com/danicat/selene`, pinned at v0.4.0), the optional mutation tester. The devkit never installs selene. Check each project's licence before taking any code from it.
+
 ## [5.0.0] — 2026-12-09
 
 **BREAKING**
@@ -118,37 +152,11 @@ Lean guides: the devkit measures what its guides cost and what they buy, and the
 - `connascence.md` no longer maps Type and Value to reviewer rows that do not describe them.
 - Step 4 of `/improve-codebase-architecture` cites the impact table by its current name. Step 2 is split into bullets, so the credential rule (cite by `file:symbol`, never quote the value) stands on its own line.
 
-## [3.4.0] — 2026-11-22
-
-Multi-session `/code` runs resume from facts instead of prose. The design follows Anthropic, "Effective harnesses for long-running agents" (https://www.anthropic.com/research/effective-harnesses-for-long-running-agents) and its companion quickstart (https://github.com/anthropics/claude-quickstarts/tree/main/autonomous-coding): a JSON row list where only the status may change, a fixed resume ritual at session start, and a final proof before the run is called done.
-
-### Added
-
-- **Row state in `tasks.json`.** `scripts/tasks_state.py` (`init`, `set`, `status`, `verify`) keeps one row per Tasks row in `docs/plans/{slug}/tasks.json`, with a checksum embedded in the same file (`sum`), so rows and stamp are one atomic write. Only the allowed status transitions are accepted, so a row cannot be edited into a state the tool did not write (AC1–AC4).
-- **`hooks/tasks-state-guard.sh`** (id `pre:write:tasks-state`, PreToolUse on Write/Edit) blocks direct writes to `tasks.json`, resolving a symlinked plan directory and ignoring case. Row state changes only through `tasks_state.py` (AC5).
-- **Bootstrap row status.** `session-bootstrap.sh` prints one `tasks_state` status line before the PROGRESS block. When it drops old entries to fit the cap, it keeps their `- Lessons:` lines (AC6, AC7).
-- **`/code` § Resume and § Final proof.** Resume: `tasks_state.py init` runs before the first dispatch, each row is set `in_progress` and then `done`, and a resumed session continues from the rows still `todo` or `in_progress`. Final proof: once every row is `done`, falsification and the full gates run once after the last row (AC11, AC17).
-- **`delivery-gate` clean-state check.** The Stop hook resolves the repo root from the payload `cwd` (AC8) and reports rows still `in_progress`, so a session cannot end silently on half-finished row state.
-- **Gates line in the plan header.** `references/plan-template.md` gains `Gates: {command}` on a second header line, and planning Phase 4 fills it (AC12).
-- **Auto-compact window.** The flat install (`scripts/install-global.sh`) sets `autoCompactWindow` to 300000 in `~/.claude/settings.json` when the key is absent, and never overwrites an existing value. `context-budget.sh` reads the compact window from the environment and settings, so the checkpoint fires before compaction. Plugin installs write no settings; the README and `references/context-budget.md` say to run `/autocompact 300k` (AC15).
-- **Decision questions.** A question put to the user offers at least three options, each with its trade-off (AC16).
-
-### Changed
-
-- `references/progress-file.md` documents the entry format the hooks and the real `PROGRESS.md` use (AC10).
-- Pipeline skills (`/map`, `/planning`, `/code`, `/validate-code`, `/review-code`, `/bugfix`) are model-invocable behind a question: at a `Next:` step Claude asks run now / you run it later / stop, and `validate-wiring.py` enforces the split (AC24).
-- Falsification and the full gates run once per run, after the last row (Final proof), not after every row. Per-row checks remain the coder's `break-run.sh` evidence (AC17).
-
-### Fixed
-
-- **Gate runs can no longer wait forever.** A background gate sweep hung 2h38m in `pre-push`'s `cat` on a stdin pipe that never closed. `pre-push` now reads git's ref lines with a bounded loop (`DEVKIT_PUSH_STDIN_TIMEOUT`, default 10 s per line) and falls back to base resolution when none arrive. `checkpoint-m.sh --gates` and `break-run.sh` run their command with stdin from `/dev/null` under a `DEVKIT_GATE_TIMEOUT` watchdog (default 900 s): the process tree is killed, `break-run.sh` restores the file, and the run exits 2. `/code` and `/validate-code` state that background runs close stdin and that an output file unchanged for 10 minutes is a stall (AC19).
-- A crash between the two writes of `tasks.json` and its checksum could wedge a plan. The checksum now lives inside `tasks.json`, so one atomic write cannot leave rows and stamp apart; `status` also refuses a file changed outside the tool, the guard resolves symlinked plan directories and case variants, and evidence strips Unicode line separators and bidi controls.
-- `harness-metrics.py` read 0 of 0 for sensor escapes on real `PROGRESS.md` files. The sensor escape count now reads `- Failed:` bullets inside `## [` entries (AC9).
-- Final proof passes each row's `Language` to its FINAL-PROOF dispatch (one per Language or test suite), names prose evidence lines `wiring:`, and routes a test that does not fail to step 5 as `NOT FALSIFIED`.
-
 ## Earlier releases
 
-3.2.0 and older, folded. Full text is in git history (`git log -p -- CHANGELOG.md`).
+3.4.0 and older, folded. Full text is in git history (`git log -p -- CHANGELOG.md`).
+
+- **3.4.0**: row state in `tasks.json` (`scripts/tasks_state.py`, checksum in the same file), the Resume protocol and Final proof, the `delivery-gate` clean-state check, and the auto-compact window (`autoCompactWindow` 300k).
 
 - **3.3.0**: the Score Loop (a scored validation below 8.0 goes back for up to 3 fix rounds, then you decide) across plan review, `/validate-code`, `/review-code` and `/pr-fix`, a reviewer pass on `/pr-fix` fixes, `lang-detect.sh`, the Go topic files, error-handling rules for nine languages, and the dispatch budget default raised to 20.
 - **3.2.0**: opt-in `gate-filter.sh` (`DEVKIT_GATE_FILTER=1`), Go test-file naming enforced at plan, code and commit time, the headless answers contract, `headless.py` and the opt-in `drive.py` driver with `run-state.json`, and the `bench/` golden set.
