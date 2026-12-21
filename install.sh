@@ -610,6 +610,97 @@ run_core() {   # run_core <--check|--harness|--uninstall> [comma-list]
     "$@"
 }
 
+# ── main-session model suggestion ───────────────────────────────────────────
+# Sonnet for the main session saves money on every turn, but the choice is the operator's: this only
+# asks, once per machine. A yes exports DEVKIT_MAIN_MODEL=sonnet, which wire-claude-settings.py
+# validates and writes only when settings.json has no model key. --yes and a missing terminal print
+# the suggestion and both ways to apply it, and never write the model. The marker is written only
+# after the harness core succeeds, so a failed run shows the suggestion again.
+MAIN_MODEL_MARKER="main-model-suggested"
+MAIN_MODEL_SUGGESTED=0
+MAIN_MODEL_FOLDER=""
+
+state_folder() {   # prints the folder the install core keeps its state in; non-zero when it cannot say
+    if [ "$HOME_GIVEN" = 1 ]; then
+        python3 -I "$SOURCE_DIR/plugins/$PLUGIN_NAME/scripts/harness_install.py" --state-dir --home "$TARGET_HOME"
+    else
+        python3 -I "$SOURCE_DIR/plugins/$PLUGIN_NAME/scripts/harness_install.py" --state-dir
+    fi
+}
+
+settings_model_state() {   # prints none | ok | other<TAB>value | unreadable, for settings.json's model key
+    python3 -I - "$CLAUDE_DIR/settings.json" <<'PY'
+import json, re, sys
+try:
+    with open(sys.argv[1], encoding="utf-8") as fh:
+        settings = json.load(fh)
+except FileNotFoundError:
+    print("none"); sys.exit(0)
+except (OSError, ValueError):
+    print("unreadable"); sys.exit(0)
+if not isinstance(settings, dict):
+    print("unreadable"); sys.exit(0)
+if "model" not in settings:
+    print("none"); sys.exit(0)
+value = str(settings["model"])
+if "sonnet" in value.lower() or "haiku" in value.lower():
+    print("ok"); sys.exit(0)
+print("other\t" + re.sub(r"[^A-Za-z0-9._\[\]-]", "?", value)[:64])
+PY
+}
+
+suggest_main_model() {   # called just before run_core --harness; sets MAIN_MODEL_SUGGESTED when it shows one
+    local kind value reply
+    MAIN_MODEL_SUGGESTED=0
+    has_harness claude || return 0
+    [ -z "${DEVKIT_MAIN_MODEL:-}" ] || return 0
+    if ! MAIN_MODEL_FOLDER="$(state_folder)"; then
+        warn "could not read the install state folder; the main-model suggestion is skipped"
+        return 0
+    fi
+    [ -e "$MAIN_MODEL_FOLDER/$MAIN_MODEL_MARKER" ] && return 0
+    IFS=$'\t' read -r kind value <<EOF
+$(settings_model_state)
+EOF
+    case "$kind" in
+        none)
+            MAIN_MODEL_SUGGESTED=1
+            say ""
+            say "  Main session model: not set, so Claude Code picks its default (Opus on most plans)."
+            say "  devkit skills run their agents on Haiku and Sonnet, but the main session pays its own rate on every turn."
+            say "  Suggested: Sonnet for everyday work, and /model opus before /planning a hard design."
+            if [ "$DRY_RUN" = 1 ] || [ "$ASSUME_YES" = 1 ] || ! interactive_tty; then
+                say "  To apply it: DEVKIT_MAIN_MODEL=sonnet bash install.sh   or, in Claude Code, /model sonnet"
+            else
+                printf '  Use Sonnet for the main session? [y/N] '
+                read -r reply || reply=""
+                case "$reply" in
+                    [yY]*) export DEVKIT_MAIN_MODEL=sonnet
+                           ok "main session model: sonnet (written with the hooks)" ;;
+                    *)     warn "main session model left unset" ;;
+                esac
+            fi
+            ;;
+        other)
+            MAIN_MODEL_SUGGESTED=1
+            say ""
+            say "  Main session model: settings.json sets \"$value\", so the main session stays on it. Left unchanged."
+            say "  Execution skills (/code, /validate-code, /review-code) run well in a Sonnet session."
+            say "  In Claude Code, run: /model sonnet   or start the run in a fresh Sonnet session."
+            ;;
+        *) ;;   # ok: already Sonnet or Haiku. unreadable: the core refuses settings.json and says why.
+    esac
+}
+
+record_main_model_suggestion() {   # called only after run_core succeeded
+    [ "$MAIN_MODEL_SUGGESTED" = 1 ] || return 0
+    [ "$DRY_RUN" = 1 ] && return 0
+    if mkdir -p "$MAIN_MODEL_FOLDER" && : > "$MAIN_MODEL_FOLDER/$MAIN_MODEL_MARKER"; then
+        return 0
+    fi
+    warn "could not record the main-model suggestion; it will show again next run"
+}
+
 # The test suite sources this file to exercise the detection helpers without
 # running an install. Nothing else sets DEVKIT_LIB_ONLY.
 if [ "${DEVKIT_LIB_ONLY:-0}" = "1" ]; then
@@ -677,7 +768,9 @@ else
 fi
 
 step "3/4  harness installs → $TARGET_HOME"
+suggest_main_model
 run_core --harness "$SELECTED" || die "harness install failed — see above"
+record_main_model_suggestion
 settings_after="$(cksum "$CLAUDE_DIR/settings.json" 2>/dev/null || true)"
 offer_cli_installs
 

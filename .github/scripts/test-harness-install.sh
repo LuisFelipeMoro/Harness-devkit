@@ -1188,5 +1188,17 @@ if [ "$irc" = 0 ] && [ "$rc1" = 0 ] && [ "$rc2" = 0 ] \
 check "qn_uninstall_counts_shared" "exits=$irc/$rc1/$rc2, no count line, paths listed without --verbose, or missing with it: [$(printf '%s' "$out1" | head -5)] [$(printf '%s' "$out2" | head -5)]" $r
 rm -rf "$H" "$W"
 
+# harness core: prints the state folder — --state-dir names the folder the install state lives in, under --home
+# and under $XDG_STATE_HOME, and writes nothing; the marker and the state file share that folder
+H="$(newhome)"; X="$(newhome)"
+want_home="$(cd -P "$H" && pwd)/.local/state/harness-devkit"
+got_home="$(python3 -I "$HI" --state-dir --home "$H" 2>/dev/null)"; rc1=$?
+got_xdg="$(XDG_STATE_HOME="$X" python3 -I "$HI" --state-dir 2>/dev/null)"; rc2=$?
+want_xdg="$(printf '%s' "$X" | tr -s /)/harness-devkit"   # pathlib collapses '//' (TMPDIR may end in '/')
+if [ "$rc1" = 0 ] && [ "$rc2" = 0 ] && [ "$got_home" = "$want_home" ] && [ "$got_xdg" = "$want_xdg" ] \
+    && [ -z "$(ls -A "$H")" ] && [ -z "$(ls -A "$X")" ]; then r=0; else r=1; fi
+check "harness core: prints the state folder" "exit $rc1/$rc2, got '$got_home' (want '$want_home') and '$got_xdg' (want '$want_xdg'), or a directory was written" $r
+rm -rf "$H" "$X"
+
 echo "harness install tests: $pass passed, exit=$fail"
 exit $fail
