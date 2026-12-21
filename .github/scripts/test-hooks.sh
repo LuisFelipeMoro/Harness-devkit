@@ -1548,5 +1548,18 @@ t1_dispatch t1dsp "$big" "$T1D/dsp1.out"
 t1_check_json "hook json: two dispatch warnings make one object" "$T1D/dsp1.out" PreToolUse "split the task" "(budget 1)"
 rm -rf "${TMPDIR:-/tmp}/harness-devkit/t1dsp" "$T1D"
 
+# ── dispatch-budget derivation: the Final proof dispatch is counted (AC6) ─────
+# The derivation sums to 17 with Final proof, in the hook comment and in thresholds.md, and the
+# old 16 is gone from both. The positive greps fail on a missing file, so the negative never passes on an absent doc.
+fp_check() { if [ "$2" = 0 ]; then pass=$((pass + 1)); else echo "FAIL: $1"; fail=1; fi; }
+fp_bad=0
+for f in plugins/coding-pipeline/hooks/dispatch-budget.sh plugins/coding-pipeline/references/thresholds.md; do
+    grep -qF 'Final proof' "$f" || fp_bad=1
+    grep -qF '= 17, + slack = 20' "$f" || fp_bad=1
+    if grep -qF '= 16, + slack' "$f"; then fp_bad=1; fi
+done
+grep -qF 'Final proof' plugins/coding-pipeline/skills/code/SKILL.md || fp_bad=1
+fp_check "dispatch budget: derivation counts final proof" "$fp_bad"
+
 echo "hook tests: $pass passed, exit=$fail"
 exit $fail

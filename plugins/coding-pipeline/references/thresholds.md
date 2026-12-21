@@ -55,7 +55,7 @@ has not resolved must never ship.
 |---|---|
 | Context ceiling | 80% of window (warn at 60%) — sensor: `hooks/context-budget.sh` |
 | SessionStart output | ≤ 9,500 characters (Claude Code cuts at 10,000); PROGRESS.md gives way first, oldest `## [` entries first — sensor: `hooks/session-bootstrap.sh` |
-| Subagent dispatches | 20 per session, advisory — derived: plan (1 map + 2 reviews) 3 + `/code` (1 `coder` per Tasks row, 5-row run) 5 + `/validate-code` 2 + one score round 3 + `/review-code` 1 + one score round 2 = 16, + slack = 20. Shape: `/planning` (1 map + 1 `plan-reviewer` per round, max 3 fix rounds) + `/code` (1 `coder` per Tasks row) + `/validate-code` (0–2, by depth) + `/review-code` (1). Sensor: `hooks/dispatch-budget.sh` |
+| Subagent dispatches | 20 per session, advisory — derived: plan (1 map + 2 reviews) 3 + `/code` (1 `coder` per Tasks row, 5-row run) 5 + Final proof 1 + `/validate-code` 2 + one score round 3 + `/review-code` 1 + one score round 2 = 17, + slack = 20. Shape: `/planning` (1 map + 1 `plan-reviewer` per round, max 3 fix rounds) + `/code` (1 `coder` per Tasks row + ≥ 1 Final proof) + `/validate-code` (0–2, by depth) + `/review-code` (1). Sensor: `hooks/dispatch-budget.sh` |
 | Writer subagents per turn | 3 (never 4+); read-only subagents are counted separately in the next row |
 | Read-only subagents per turn | 6 — each returns ≤ 150 words or one table; every one counts toward the session dispatch budget |
 | Fix Loop iterations | 3, then `QA ESCALATION` |

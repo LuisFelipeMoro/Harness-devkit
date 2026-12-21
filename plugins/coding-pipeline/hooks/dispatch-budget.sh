@@ -9,8 +9,8 @@
 # This counts, warns once at the budget, and never blocks: a pipeline legitimately
 # needs many dispatches, and a guard that stops one mid-delivery strands the work.
 # DEVKIT_DISPATCH_BUDGET tunes it (default 20). That is derived, not guessed: a plan
-# (1 map + 2 reviews = 3) + a 5-row /code run (5) + /validate-code (2) + one score round (3)
-# + /review-code (1) + one score round (2) = 16, + slack = 20. A larger plan legitimately
+# (1 map + 2 reviews = 3) + a 5-row /code run (5) + Final proof (1) + /validate-code (2)
+# + one score round (3) + /review-code (1) + one score round (2) = 17, + slack = 20. A larger plan legitimately
 # exceeds it, which is why this warns once and never blocks.
 set -u
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
