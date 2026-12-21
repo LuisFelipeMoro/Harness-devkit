@@ -81,7 +81,7 @@ check "mutation-scan: an expired time limit is unmeasured" 2 "$rc" "$out" "MUTAN
 MUTATION: UNMEASURED"
 
 out=$(cd "$ms1" && PATH="$MSB:$PATH" SEL_EXIT=1 python3 "$MS" --diff main 2>&1); rc=$?
-check "mutation-scan: a selene failure is unmeasured" 2 "$rc" "$out" "MUTATION: UNMEASURED"
+check "mutation-scan: a selene failure is unmeasured" 2 "$rc" "$out" "MUTATION: UNMEASURED — selene exited 1"
 
 out=$(cd "$ms1" && PATH="$MSB:$PATH" SEL_NOTABLE=1 python3 "$MS" --diff main 2>&1); rc=$?
 check "mutation-scan: an unreadable database is unmeasured" 2 "$rc" "$out" "MUTATION: UNMEASURED"
@@ -92,7 +92,7 @@ printf '// edited\n' >> "$ms3/p/a.go"
 mark="$W/ms3-started"
 out=$(cd "$ms3" && PATH="$MSB:$PATH" SEL_MARK="$mark" python3 "$MS" --diff main 2>&1); rc=$?
 [ ! -e "$mark" ] || rc=97   # selene must never have started
-check "mutation-scan: uncommitted Go changes are unmeasured" 2 "$rc" "$out" "MUTATION: UNMEASURED"
+check "mutation-scan: uncommitted Go changes are unmeasured" 2 "$rc" "$out" "MUTATION: UNMEASURED — uncommitted changes"
 
 ms4="$W/ms4"; mkgit "$ms4"
 ( cd "$ms4" && git checkout -q -b feat/x && printf 'x\n' > README.md )

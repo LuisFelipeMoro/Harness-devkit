@@ -149,15 +149,7 @@ def main(argv: List[str]) -> int:
     if not files:
         return unmeasured("the diff has no non-test Go file")
 
-    status = subprocess.run(
-        ["git", "status", "--porcelain", "--", *files],
-        capture_output=True, text=True, cwd=top, check=False,
-    )
-    if status.returncode != 0:
-        return unmeasured("git status failed")
-    if status.stdout.strip():
-        return unmeasured("a changed Go file has uncommitted edits; commit first so diff line numbers match")
-
+    # diff_files already refuses any uncommitted change, so the diff lines below match the files.
     if shutil.which("selene") is None:
         return unmeasured(f"selene is not on PATH; {INSTALL_HINT}")
     limit = parse_timebox()
