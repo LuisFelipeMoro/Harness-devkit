@@ -1,0 +1,205 @@
+#!/usr/bin/env python3
+"""Name the changed Go lines that no test protects, using the selene mutation tester.
+
+A coverage figure says a line ran; it does not say a test would notice the line being
+wrong. selene mutates the code, reruns the tests and records which mutants survived
+(tests still pass) or were uncovered (no test reaches the line). This script keeps only
+those on lines the diff base...HEAD added, so old debt is not charged to this change.
+
+Usage: mutation-scan.py --diff <base>
+Exit 0 = no surviving or uncovered mutant on a changed line. Exit 1 = at least one
+(one `MUTANT:` line each). Exit 2 = unmeasured (`MUTATION: UNMEASURED — <reason>`):
+the tool is missing or failed, its time limit expired, its results could not be read,
+a changed Go file has uncommitted edits, or the diff holds no non-test Go file.
+Unmeasured is never a pass. The script never installs selene.
+
+DEVKIT_MUTATION_TIMEBOX bounds selene's run (a Go duration such as 5m; default 5m).
+"""
+import importlib.util
+import json
+import os
+import re
+import shutil
+import signal
+import sqlite3
+import subprocess
+import sys
+import tempfile
+from typing import Dict, List, Optional, Set, Tuple, Union
+
+sys.dont_write_bytecode = True
+
+INSTALL_HINT = "install it with `go install github.com/danicat/selene@v0.4.0`"
+DEFAULT_TIMEBOX = "5m"
+TIMEBOX_RE = re.compile(r"^([0-9]+)(s|m|h)$")
+UNITS = {"s": 1, "m": 60, "h": 3600}
+# Slack past selene's own limit before the process group is killed, for its startup and teardown.
+KILL_GRACE_SECONDS = 60
+
+
+def _load_scan_helpers():
+    """tautology-scan.py owns base-ref validation, changed files and changed lines; reuse them."""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "tautology-scan.py")
+    spec = importlib.util.spec_from_file_location("tautology_scan", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def unmeasured(reason: str) -> int:
+    print(f"MUTATION: UNMEASURED — {reason}")
+    return 2
+
+
+def module_root(path: str, top: str) -> str:
+    """Nearest folder holding go.mod at or above the file's folder, within the repo; else the repo root."""
+    d = os.path.dirname(path)
+    while d.startswith(top) and len(d) >= len(top):
+        if os.path.isfile(os.path.join(d, "go.mod")):
+            return d
+        if d == top:
+            break
+        d = os.path.dirname(d)
+    return top
+
+
+def spellings(path: str, top: str) -> Set[str]:
+    """Every form selene may record for this file: absolute, repo-relative, module-relative."""
+    return {
+        path,
+        os.path.relpath(path, top),
+        os.path.relpath(path, module_root(path, top)),
+    }
+
+
+def parse_timebox() -> Optional[Tuple[str, int]]:
+    raw = os.environ.get("DEVKIT_MUTATION_TIMEBOX", DEFAULT_TIMEBOX)
+    m = TIMEBOX_RE.match(raw)
+    if not m:
+        return None
+    return raw, int(m.group(1)) * UNITS[m.group(2)]
+
+
+def run_selene(files: List[str], db: str, top: str, timebox: str, seconds: int) -> Tuple[Optional[str], str]:
+    """(stdout, "") on exit 0, else (None, reason). The whole process group is killed on a hard timeout."""
+    proc = subprocess.Popen(
+        ["selene", "-db", db, "-json", "-timebox", timebox, *files],
+        cwd=top, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True,
+    )
+    try:
+        out, err = proc.communicate(timeout=seconds + KILL_GRACE_SECONDS)
+    except subprocess.TimeoutExpired:
+        os.killpg(proc.pid, signal.SIGKILL)
+        proc.communicate()
+        return None, "selene did not stop within its time limit"
+    if proc.returncode != 0:
+        tail = err.decode("utf-8", errors="replace").strip().splitlines()[-1:] or [""]
+        return None, f"selene exited {proc.returncode}: {tail[0]}".rstrip(": ")
+    return out.decode("utf-8", errors="replace"), ""
+
+
+def parse_report(stdout: str) -> Optional[dict]:
+    """selene's -json report; tolerate log lines around the object."""
+    for text in (stdout, stdout[stdout.find("{"):stdout.rfind("}") + 1]):
+        try:
+            report = json.loads(text)
+        except ValueError:
+            continue
+        if isinstance(report, dict):
+            return report
+    return None
+
+
+def read_mutants(db: str) -> Union[str, list]:
+    try:
+        con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+        try:
+            return con.execute(
+                "SELECT status, file, line, mutator, function_name FROM selene "
+                "WHERE status IN ('survived', 'uncovered')"
+            ).fetchall()
+        finally:
+            con.close()
+    except sqlite3.Error as exc:
+        return f"results cannot be read: {exc}"
+
+
+def main(argv: List[str]) -> int:
+    if len(argv) != 2 or argv[0] != "--diff":
+        print("usage: mutation-scan.py --diff <base>", file=sys.stderr)
+        return 2
+    base = argv[1]
+    scan = _load_scan_helpers()
+
+    changed = scan.diff_files(base, [])
+    if isinstance(changed, str):
+        return unmeasured(changed)
+    top = subprocess.run(
+        ["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True, check=False,
+    ).stdout.strip()
+    if not top:
+        return unmeasured("not inside a git repository")
+
+    files = [
+        f for f in changed
+        if f.endswith(".go")
+        and not scan.in_skip_dir(os.path.relpath(f, top))
+        and not scan.is_test_file(f)
+    ]
+    if not files:
+        return unmeasured("the diff has no non-test Go file")
+
+    status = subprocess.run(
+        ["git", "status", "--porcelain", "--", *files],
+        capture_output=True, text=True, cwd=top, check=False,
+    )
+    if status.returncode != 0:
+        return unmeasured("git status failed")
+    if status.stdout.strip():
+        return unmeasured("a changed Go file has uncommitted edits; commit first so diff line numbers match")
+
+    if shutil.which("selene") is None:
+        return unmeasured(f"selene is not on PATH; {INSTALL_HINT}")
+    limit = parse_timebox()
+    if limit is None:
+        return unmeasured("DEVKIT_MUTATION_TIMEBOX must be a whole number plus s, m or h, such as 5m")
+
+    added: Dict[str, Set[int]] = {}
+    for f in files:
+        lines = scan.added_lines(base, f)
+        if isinstance(lines, str):
+            return unmeasured(lines)
+        added[f] = lines
+
+    with tempfile.TemporaryDirectory(prefix="mutation-scan.") as tmp:
+        db = os.path.join(tmp, "selene.db")
+        stdout, reason = run_selene(files, db, top, limit[0], limit[1])
+        if stdout is None:
+            return unmeasured(reason)
+        report = parse_report(stdout)
+        if report is None:
+            return unmeasured("selene's report cannot be read")
+        rows = read_mutants(db)
+    if isinstance(rows, str):
+        return unmeasured(rows)
+
+    by_spelling: Dict[str, str] = {}
+    for f in files:
+        for s in spellings(f, top):
+            by_spelling.setdefault(s, f)
+    found = []
+    for status_, rfile, line, mutator, function in rows:
+        key = by_spelling.get(rfile) or by_spelling.get(os.path.normpath(rfile))
+        if key is None or line not in added[key]:
+            continue
+        found.append((os.path.relpath(key, top), int(line), status_.upper(), mutator, function or ""))
+    for rel, line, st, mutator, function in sorted(found):
+        print(f"MUTANT: {st} {rel}:{line} {mutator} {function}".rstrip())
+
+    if report.get("timebox_expired"):
+        return unmeasured("selene's time limit expired before every mutant ran")
+    return 1 if found else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
