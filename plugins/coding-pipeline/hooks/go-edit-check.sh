@@ -1,0 +1,239 @@
+#!/usr/bin/env bash
+# PostToolUse(Write|Edit|MultiEdit) — tell the model what the Go toolchain thinks of the file it just wrote.
+#
+# After a `.go` write: `gofmt -l` on the file, then `go vet .` in its package folder when the file
+# parses. Findings return through additionalContext. Never edits, rolls back or blocks: exit is
+# always 0, because a rollback would break multi-file changes and a hook fault must not stop a tool call.
+# "Could not check" is never "checked and clean": a timeout, missing Go, or an environment failure
+# (no go.mod, a go directive newer than the local toolchain, build constraints excluding every file)
+# is reported as `not checked: <reason>`, never as a finding.
+# An edit must not download or rewrite anything: Go runs with GOPROXY=off, GOTOOLCHAIN=local and an
+# explicit -mod (vendor when the module vendors, else readonly).
+# Scope: .go files outside vendor/ and testdata/; at most MAX_PKGS package folders per call.
+# A repeated message for the same folder is dropped (per-session state); a clean run clears it.
+# Every path reaches a command as an argument, never through a shell.
+set -u
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=./hook-lib.sh
+. "$SCRIPT_DIR/hook-lib.sh"
+
+MAX_PKGS=3
+MAX_CHARS=1500
+
+devkit_hook_enabled "post:write:go-edit-check" || exit 0
+
+LIMIT="${DEVKIT_GO_CHECK_TIMEOUT:-15}"
+case "$LIMIT" in
+    ''|*[!0-9]*|0) LIMIT=15 ;;
+esac
+
+# run_limited <seconds> <dir> <cmd> [args...] — runs the command in its own process group, stdout and
+# stderr merged on stdout. Exit 124 when the time runs out (the whole group is killed), 127 when it
+# cannot start, else the command's own status.
+run_limited() {
+    python3 -I -c '
+import os, signal, subprocess, sys
+t, d, cmd = float(sys.argv[1]), sys.argv[2], sys.argv[3:]
+try:
+    p = subprocess.Popen(cmd, cwd=d, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                         stderr=subprocess.STDOUT, start_new_session=True)
+except OSError as e:
+    print(e)
+    sys.exit(127)
+def reap():
+    try:
+        os.killpg(p.pid, signal.SIGKILL)
+    except OSError:
+        pass
+try:
+    out, _ = p.communicate(timeout=t)
+except subprocess.TimeoutExpired:
+    reap()
+    p.communicate()
+    sys.exit(124)
+reap()
+sys.stdout.buffer.write(out)
+sys.exit(p.returncode if p.returncode >= 0 else 128 - p.returncode)
+' "$@"
+}
+
+START="$(date +%s)"
+# remaining — whole seconds left of the shared budget (0 or less: spent).
+remaining() {
+    echo $((LIMIT - ($(date +%s) - START)))
+}
+
+# find_modroot <dir> — nearest ancestor holding go.mod; empty when none.
+find_modroot() {
+    local d="$1"
+    while [ -n "$d" ]; do
+        if [ -f "$d/go.mod" ]; then printf '%s' "$d"; return 0; fi
+        [ "$d" = "/" ] && return 0
+        d="${d%/*}"
+        [ -n "$d" ] || d="/"
+    done
+}
+
+# go_flags <modroot> — the user's GOFLAGS with any -mod=… replaced by the one this hook needs.
+go_flags() {
+    local kept="" w mode="-mod=readonly"
+    for w in ${GOFLAGS:-}; do
+        case "$w" in -mod=*) ;; *) kept="$kept $w" ;; esac
+    done
+    if [ -n "$1" ] && [ -f "$1/vendor/modules.txt" ]; then mode="-mod=vendor"; fi
+    kept="${kept# }"
+    printf '%s' "${kept:+$kept }$mode"
+}
+
+# env_failure <output> — prints the reason when the output describes the environment, not the code.
+env_failure() {
+    case "$1" in
+        *"go.mod file not found"*) echo "no go.mod found for this file" ;;
+        *"requires go >="*) echo "the go directive is newer than the local toolchain (GOTOOLCHAIN=local)" ;;
+        *"build constraints exclude all Go files"*) echo "build constraints exclude every file in the package" ;;
+    esac
+}
+
+# check_folder <dir> <file>... — prints this folder's message (empty when clean).
+check_folder() {
+    local dir="$1" f out rc left msg="" fmt_bad=0 reason modroot flags
+    shift
+    for f in "$@"; do
+        left="$(remaining)"
+        if [ "$left" -le 0 ]; then
+            printf '%snot checked: time budget of %ss (DEVKIT_GO_CHECK_TIMEOUT) used up before %s' "$msg" "$LIMIT" "$f"
+            return 0
+        fi
+        out="$(run_limited "$left" "$dir" gofmt -l "$f" 2>&1)"; rc=$?
+        if [ "$rc" -eq 124 ]; then
+            printf '%snot checked: gofmt timed out (budget %ss, DEVKIT_GO_CHECK_TIMEOUT)' "$msg" "$LIMIT"
+            return 0
+        elif [ "$rc" -ne 0 ]; then
+            fmt_bad=1
+            msg="${msg}go-edit-check: $f does not parse:
+$out
+"
+        elif [ -n "$out" ]; then
+            msg="${msg}go-edit-check: $f is not gofmt-clean (run gofmt -w on it)
+"
+        fi
+    done
+    if [ "$fmt_bad" -eq 0 ]; then
+        left="$(remaining)"
+        if [ "$left" -le 0 ]; then
+            printf '%snot checked: time budget of %ss (DEVKIT_GO_CHECK_TIMEOUT) used up before go vet' "$msg" "$LIMIT"
+            return 0
+        fi
+        modroot="$(find_modroot "$dir")"
+        flags="$(go_flags "$modroot")"
+        out="$(GOPROXY=off GOTOOLCHAIN=local GOFLAGS="$flags" run_limited "$left" "$dir" go vet . 2>&1)"; rc=$?
+        if [ "$rc" -eq 124 ]; then
+            msg="${msg}not checked: go vet timed out (budget ${LIMIT}s, DEVKIT_GO_CHECK_TIMEOUT)
+"
+        elif [ "$rc" -ne 0 ]; then
+            reason="$(env_failure "$out")"
+            if [ -n "$reason" ]; then
+                msg="${msg}not checked: go vet — $reason
+"
+            else
+                msg="${msg}go-edit-check: go vet . found problems in $dir:
+$out
+"
+            fi
+        fi
+    fi
+    printf '%s' "$msg"
+}
+
+input="$(cat)"
+targets="$(devkit_field "$input" file_path)"
+cwd="$(devkit_field "$input" cwd)"
+[ -n "$cwd" ] || cwd="$PWD"
+[ -n "$targets" ] || exit 0
+
+# Collect .go files in scope (parallel lists: no associative arrays in bash 3.2).
+dirs=()
+files=()
+while IFS= read -r t; do
+    case "$t" in *.go) ;; *) continue ;; esac
+    case "$t" in /*) abs="$t" ;; *) abs="$cwd/$t" ;; esac
+    [ -f "$abs" ] || continue
+    rel="$abs"
+    case "$abs" in "$cwd"/*) rel="${abs#"$cwd"/}" ;; esac
+    case "/$rel" in */vendor/*|*/testdata/*) continue ;; esac
+    files+=("$abs")
+    dirs+=("${abs%/*}")
+done <<EOF
+$targets
+EOF
+[ "${#files[@]}" -gt 0 ] || exit 0
+
+seen_dirs=()
+msgs=()
+left_out=""
+if ! command -v go >/dev/null 2>&1 || ! command -v gofmt >/dev/null 2>&1; then
+    seen_dirs=("nogo")
+    msgs=("not checked: the Go toolchain (go, gofmt) is not on PATH")
+else
+    i=0
+    while [ "$i" -lt "${#files[@]}" ]; do
+        d="${dirs[$i]}"
+        i=$((i + 1))
+        dup=0
+        for s in ${seen_dirs[@]+"${seen_dirs[@]}"}; do
+            if [ "$s" = "$d" ]; then dup=1; break; fi
+        done
+        [ "$dup" -eq 0 ] || continue
+        if [ "${#seen_dirs[@]}" -ge "$MAX_PKGS" ]; then
+            left_out="$left_out $d"
+            continue
+        fi
+        seen_dirs+=("$d")
+        group=()
+        j=0
+        while [ "$j" -lt "${#files[@]}" ]; do
+            if [ "${dirs[$j]}" = "$d" ]; then group+=("${files[$j]}"); fi
+            j=$((j + 1))
+        done
+        msgs+=("$(check_folder "$d" "${group[@]}")")
+    done
+fi
+
+state="$(devkit_state_dir "$input")" || state=""
+if [ -n "$state" ]; then
+    state="$state/go-edit-check"
+    mkdir -p "$state" 2>/dev/null || state=""
+fi
+
+# Per folder: a clean run empties the stored hash; an unchanged message is dropped; a new one is reported.
+out=""
+k=0
+while [ "$k" -lt "${#seen_dirs[@]}" ]; do
+    d="${seen_dirs[$k]}"
+    m="${msgs[$k]}"
+    k=$((k + 1))
+    sf=""
+    if [ -n "$state" ]; then sf="$state/$(printf '%s' "$d" | cksum | tr -d ' ')"; fi
+    if [ -z "$m" ]; then
+        if [ -n "$sf" ]; then : > "$sf" 2>/dev/null; fi
+        continue
+    fi
+    h="$(printf '%s' "$m" | cksum | tr -d ' ')"
+    if [ -n "$sf" ]; then
+        if [ -f "$sf" ] && [ "$(cat "$sf" 2>/dev/null)" = "$h" ]; then continue; fi
+        printf '%s' "$h" > "$sf" 2>/dev/null
+    fi
+    out="${out}${m}
+"
+done
+if [ -n "$left_out" ]; then
+    out="${out}not checked: more than $MAX_PKGS packages in one edit; left out:$left_out
+"
+fi
+[ -n "$out" ] || exit 0
+if [ "${#out}" -gt "$MAX_CHARS" ]; then
+    out="${out:0:$MAX_CHARS}
+[go-edit-check: output cut at $MAX_CHARS characters]"
+fi
+devkit_context PostToolUse "$out"
+exit 0

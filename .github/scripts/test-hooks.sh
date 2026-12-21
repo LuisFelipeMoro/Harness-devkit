@@ -1561,5 +1561,143 @@ done
 grep -qF 'Final proof' plugins/coding-pipeline/skills/code/SKILL.md || fp_bad=1
 fp_check "dispatch budget: derivation counts final proof" "$fp_bad"
 
+# ── go-edit-check: report gofmt/go vet findings after a Go edit (AC8-AC10, SEC-1, SEC-2) ─────────
+# Fixtures live in one scratch folder; TMPDIR points there too, so the hook's per-session state is
+# removed with it. Real gofmt and go run unless a row swaps in a stub `go` ahead of them on PATH.
+GE="$(mktemp -d "${TMPDIR:-/tmp}/ge-test.XXXXXX")"; GE_HOOK="$PWD/$HOOKS/go-edit-check.sh"
+mkdir -p "$GE/tmp" "$GE/stub" "$GE/nogo"
+GE_SESS=0
+ge_clean() { printf 'package p\n\nfunc F() int { return 1 }\n'; }
+ge_vet_bad() { printf 'package p\n\nimport "fmt"\n\nfunc F() string { return fmt.Sprintf("%%s", 1) }\n'; }
+ge_mod() {           # ge_mod <dir> — a small module holding a.go (clean)
+    mkdir -p "$1"; printf 'module example.com/m\n\ngo 1.21\n' > "$1/go.mod"; ge_clean > "$1/a.go"
+}
+ge_stub() {          # ge_stub <body...> — a fake `go` ahead of the real one
+    printf '#!/bin/bash\n%s\n' "$1" > "$GE/stub/go"; chmod +x "$GE/stub/go"
+}
+ge_run() {           # ge_run <session> <cwd> <file> [env...] — hook stdout's additionalContext into GE_CTX; rc into GE_RC
+    local sess="$1" cwd="$2" file="$3" payload out; shift 3
+    payload=$(python3 -I -c 'import json,sys; print(json.dumps({"session_id": sys.argv[1], "cwd": sys.argv[2], "tool_input": {"file_path": sys.argv[3]}}))' "$sess" "$cwd" "$file")
+    out=$(printf '%s' "$payload" | env TMPDIR="$GE/tmp" "$@" bash "$GE_HOOK" 2>/dev/null); GE_RC=$?
+    GE_CTX=$(printf '%s' "$out" | python3 -I -c 'import json,sys
+t = sys.stdin.read()
+if t.strip():
+    print(json.loads(t)["hookSpecificOutput"]["additionalContext"])')
+}
+ge_check() {         # ge_check <name> <text> has|lacks|empty [needle] — plus GE_RC must be 0
+    local name="$1" text="$2" mode="$3" needle="${4:-}" ok=0
+    case "$mode" in
+        has) case "$text" in *"$needle"*) ok=1 ;; esac ;;
+        lacks) case "$text" in *"$needle"*) ;; *) ok=1 ;; esac ;;
+        empty) [ -z "$text" ] && ok=1 ;;
+    esac
+    if [ "$ok" = 1 ] && [ "$GE_RC" = 0 ]; then pass=$((pass + 1)); else echo "FAIL: $name — rc=$GE_RC, $mode '$needle', got: $text"; fail=1; fi
+}
+ge_next() { GE_SESS=$((GE_SESS + 1)); GE_S="ge$$-$GE_SESS"; }
+
+ge_mod "$GE/m1"
+ge_vet_bad > "$GE/m1/a.go"; ge_next
+ge_run "$GE_S" "$GE/m1" "$GE/m1/a.go"
+ge_check "go-edit-check: reports a vet finding" "$GE_CTX" has "wrong type"
+
+printf 'package p\nfunc F( {\n' > "$GE/m1/a.go"; ge_next
+ge_run "$GE_S" "$GE/m1" "$GE/m1/a.go"
+ge_check "go-edit-check: reports a syntax error" "$GE_CTX" has "expected"
+
+printf 'package p\nfunc  F() int {return 1}\n' > "$GE/m1/a.go"; ge_next
+ge_run "$GE_S" "$GE/m1" "$GE/m1/a.go"
+ge_check "go-edit-check: reports an unformatted file" "$GE_CTX" has "not gofmt-clean"
+
+ge_clean > "$GE/m1/a.go"; ge_next
+ge_run "$GE_S" "$GE/m1" "$GE/m1/a.go"
+ge_check "go-edit-check: silent on a clean file" "$GE_CTX" empty
+
+ge_next; printf '# notes\n' > "$GE/m1/notes.md"; mkdir -p "$GE/m1/testdata"; ge_vet_bad > "$GE/m1/testdata/b.go"
+ge_run "$GE_S" "$GE/m1" "$GE/m1/notes.md"; md_ctx="$GE_CTX"
+ge_run "$GE_S" "$GE/m1" "$GE/m1/testdata/b.go"
+ge_check "go-edit-check: silent outside its scope" "$md_ctx$GE_CTX" empty
+
+ge_next; mkdir -p "$GE/m1/vendor/x"; printf 'package x\nfunc F( {\n' > "$GE/m1/vendor/x/x.go"
+ge_run "$GE_S" "$GE/m1" "$GE/m1/vendor/x/x.go"
+ge_check "go-edit-check: silent under vendor" "$GE_CTX" empty
+
+ge_mod "$GE/m2"; ge_vet_bad > "$GE/m2/a.go"; ge_next
+before=$(cksum < "$GE/m2/a.go")
+ge_run "$GE_S" "$GE/m2" "$GE/m2/a.go"
+after=$(cksum < "$GE/m2/a.go")
+[ "$before" = "$after" ] && ge_same="unchanged" || ge_same="changed"
+ge_check "go-edit-check: leaves the file unchanged" "$ge_same" has "unchanged"
+
+# A stub go that sleeps: the hook must report the timeout and leave no child behind.
+ge_mod "$GE/m3"; ge_next
+ge_stub 'sleep 37'
+ge_run "$GE_S" "$GE/m3" "$GE/m3/a.go" PATH="$GE/stub:$PATH" DEVKIT_GO_CHECK_TIMEOUT=1
+# A killed process is reaped by init a moment later, so poll briefly instead of reading once.
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+    left=$(ps -ax -o command | grep -c '[s]leep 37')
+    [ "$left" = 0 ] && break
+    sleep 0.5
+done
+ge_check "go-edit-check: a timeout says not checked" "$GE_CTX" has "not checked"
+[ "$left" = 0 ] && ge_left="no child" || ge_left="$left child process(es) left"
+ge_check "go-edit-check: a timeout leaves no child process" "$ge_left" has "no child"
+
+# PATH with no Go: only the tools the hook itself needs are linked in.
+for tool in python3 bash env date cksum tr cat mkdir chmod dirname; do
+    ln -sf "$(command -v "$tool")" "$GE/nogo/$tool"
+done
+ge_next
+ge_run "$GE_S" "$GE/m3" "$GE/m3/a.go" PATH="$GE/nogo"; first="$GE_CTX"
+ge_run "$GE_S" "$GE/m3" "$GE/m3/a.go" PATH="$GE/nogo"
+ge_check "go-edit-check: a missing toolchain says not checked" "$first|$GE_CTX" has "not checked: the Go toolchain (go, gofmt) is not on PATH|"
+
+ge_next; ge_stub 'echo "build constraints exclude all Go files in /x"; exit 1'
+ge_run "$GE_S" "$GE/m3" "$GE/m3/a.go" PATH="$GE/stub:$PATH"
+ge_check "go-edit-check: an environment failure is not a finding" "$GE_CTX" has "not checked:"
+ge_check "go-edit-check: an environment failure is not a finding" "$GE_CTX" lacks "found problems"
+
+ge_next; ge_stub 'echo "go: go.mod file not found in current directory or any parent directory"; exit 1'
+ge_run "$GE_S" "$GE/m3" "$GE/m3/a.go" PATH="$GE/stub:$PATH"
+ge_check "go-edit-check: a missing go.mod is not a finding" "$GE_CTX" has "not checked:"
+
+ge_next; ge_stub 'echo "go: go.mod requires go >= 1.99 (running go 1.26.3; GOTOOLCHAIN=local)"; exit 1'
+ge_run "$GE_S" "$GE/m3" "$GE/m3/a.go" PATH="$GE/stub:$PATH"
+ge_check "go-edit-check: a too-new go directive is not a finding" "$GE_CTX" has "not checked:"
+
+# Dedup: the same broken file twice, then broken / clean / broken, then two packages.
+ge_mod "$GE/m4"; ge_vet_bad > "$GE/m4/a.go"; ge_next
+ge_run "$GE_S" "$GE/m4" "$GE/m4/a.go"; ge_run "$GE_S" "$GE/m4" "$GE/m4/a.go"
+ge_check "go-edit-check: does not repeat a finding" "$GE_CTX" empty
+
+ge_next
+ge_run "$GE_S" "$GE/m4" "$GE/m4/a.go"; ge_clean > "$GE/m4/a.go"
+ge_run "$GE_S" "$GE/m4" "$GE/m4/a.go"; ge_vet_bad > "$GE/m4/a.go"
+ge_run "$GE_S" "$GE/m4" "$GE/m4/a.go"
+ge_check "go-edit-check: reports again after a clean edit" "$GE_CTX" has "wrong type"
+
+ge_mod "$GE/pa"; ge_vet_bad > "$GE/pa/a.go"; ge_mod "$GE/pb"; ge_vet_bad > "$GE/pb/a.go"; ge_next
+ge_run "$GE_S" "$GE/pa" "$GE/pa/a.go"; ge_run "$GE_S" "$GE/pb" "$GE/pb/a.go"; second="$GE_CTX"
+ge_run "$GE_S" "$GE/pa" "$GE/pa/a.go"
+ge_check "go-edit-check: packages are deduplicated separately" "$second|$GE_CTX" has "wrong type int|"
+
+# SEC-1: the stub prints the environment the hook gave it.
+ge_mod "$GE/m5"; ge_next
+ge_stub 'echo "GOPROXY=$GOPROXY GOTOOLCHAIN=$GOTOOLCHAIN GOFLAGS=$GOFLAGS"; exit 1'
+ge_run "$GE_S" "$GE/m5" "$GE/m5/a.go" PATH="$GE/stub:$PATH"
+ge_check "go-edit-check: never reaches the network" "$GE_CTX" has "GOPROXY=off GOTOOLCHAIN=local GOFLAGS=-mod=readonly"
+
+ge_mod "$GE/m6"; mkdir -p "$GE/m6/vendor"; : > "$GE/m6/vendor/modules.txt"; ge_next
+ge_run "$GE_S" "$GE/m6" "$GE/m6/a.go" PATH="$GE/stub:$PATH" GOFLAGS="-mod=mod -count=1"
+ge_check "go-edit-check: a vendored module uses vendor mode" "$GE_CTX" has "GOFLAGS=-count=1 -mod=vendor"
+ge_check "go-edit-check: a vendored module uses vendor mode" "$GE_CTX" lacks "-mod=readonly"
+
+# SEC-2: a path with shell syntax in its name stays one argument.
+ge_mod "$GE/m7"; ge_clean > "$GE/m7/x; touch pwned.go"; ge_next
+ge_run "$GE_S" "$GE/m7" "$GE/m7/x; touch pwned.go" PATH="$GE/stub:$PATH"
+ge_pwn="absent"; { [ -e "$GE/m7/pwned.go" ] || [ -e "$GE/m7/pwned" ] || [ -e "$PWD/pwned" ]; } && ge_pwn="created"
+ge_check "go-edit-check: a hostile path stays an argument" "$ge_pwn" has "absent"
+
+rm -rf "$GE"
+
 echo "hook tests: $pass passed, exit=$fail"
 exit $fail
