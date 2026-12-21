@@ -1478,5 +1478,75 @@ ser_check "guard_reason_on_stderr_delivery_gate" delivery-gate.sh "$(dg_test_pay
 if grep -q "a.go.devkit-break" "$SER/err"; then pass=$((pass + 1)); else echo "FAIL: guard_reason_on_stderr_delivery_gate — clean-state finding missing from stderr: $(cat "$SER/err")"; fail=1; fi
 rm -rf "${TMPDIR:-/tmp}/harness-devkit/serdgc" "$SER"
 
+# ── advisories reach the model as JSON additionalContext (T1, AC1–AC3) ───────
+# Plain stdout from a PostToolUse or PreToolUse hook never reaches the model. Each case
+# parses the hook's whole stdout as one JSON object and checks the event name and the
+# advisory text, so a stray second object, a plain-text line or an empty message fails.
+T1D="$(mktemp -d "${TMPDIR:-/tmp}/t1-json.XXXXXX")"
+HK_ABS="$(cd "$HOOKS" && pwd)"
+t1_json() {    # t1_json <name> <stdout-file> <event> <needle>... — one object, right event, every needle in the text
+    local name="$1" file="$2" event="$3" verdict
+    shift 3
+    verdict=$(python3 -I -c '
+import json, sys
+try:
+    d = json.load(open(sys.argv[1], encoding="utf-8"))
+except Exception as e:
+    print("stdout is not one JSON object: %s" % e); sys.exit(0)
+h = d.get("hookSpecificOutput") if isinstance(d, dict) else None
+if not isinstance(h, dict) or h.get("hookEventName") != sys.argv[2]:
+    print("no hookSpecificOutput for event %s" % sys.argv[2]); sys.exit(0)
+ctx = h.get("additionalContext")
+for needle in sys.argv[3:]:
+    if not isinstance(ctx, str) or needle not in ctx:
+        print("additionalContext lacks %r" % needle); sys.exit(0)
+print("ok")
+' "$file" "$event" "$@")
+    if [ "$verdict" = ok ]; then pass=$((pass + 1)); else echo "FAIL: $name — $verdict"; fail=1; fi
+}
+t1_transcript() {    # t1_transcript <file> <used-tokens>
+    printf '{"type":"assistant","message":{"usage":{"input_tokens":2,"cache_read_input_tokens":%s,"cache_creation_input_tokens":0}}}\n' "$2" > "$1"
+}
+t1_ctx() {           # t1_ctx <session> <used-tokens> <stdout-file>
+    local sess="$1" d="$T1D/ctx-$1"
+    rm -rf "${TMPDIR:-/tmp}/harness-devkit/$sess" "$d"; mkdir -p "$d"
+    t1_transcript "$d/t.jsonl" "$2"
+    printf '{"session_id":"%s","transcript_path":"%s"}' "$sess" "$d/t.jsonl" \
+        | env DEVKIT_CONTEXT_WINDOW=100000 bash "$HOOKS/context-budget.sh" >"$3" 2>/dev/null
+    rm -rf "${TMPDIR:-/tmp}/harness-devkit/$sess"
+}
+t1_ctx t1ceil 85000 "$T1D/ceil.out"
+t1_json "hook json: context ceiling reaches the model" "$T1D/ceil.out" PostToolUse CEILING
+t1_json "hook text: ceiling does not order a push" "$T1D/ceil.out" PostToolUse "push only if the user has asked for pushes"
+t1_ctx t1warn 65000 "$T1D/warn.out"
+t1_json "hook json: context warn reaches the model" "$T1D/warn.out" PostToolUse "65% of the window"
+
+# PR comments: a fixture repo on a named branch, a stub gh that reports the comment count.
+T1PR="$T1D/pr"; mkdir -p "$T1PR/repo" "$T1PR/bin"
+git -C "$T1PR/repo" init -q && git -C "$T1PR/repo" symbolic-ref HEAD refs/heads/feat-t1
+t1_gh() {            # t1_gh <open-comment-count> — stub gh: a PR number, then the count
+    printf '#!/bin/bash\ncase "$1" in pr) echo 7 ;; api) echo %s ;; esac\n' "$1" > "$T1PR/bin/gh"
+    chmod +x "$T1PR/bin/gh"
+}
+t1_push() {          # t1_push <stdout-file> — a git push payload, run from the fixture repo
+    (cd "$T1PR/repo" && printf '%s' '{"tool_input":{"command":"git push origin feat-t1"}}' \
+        | env PATH="$T1PR/bin:$PATH" bash "$HK_ABS/pr-review-responder.sh" >"$1" 2>/dev/null)
+}
+t1_gh 2; t1_push "$T1D/pr2.out"
+t1_json "hook json: PR comments message reaches the model" "$T1D/pr2.out" PostToolUse "/pr-fix"
+t1_gh 0; t1_push "$T1D/pr0.out"
+if [ ! -s "$T1D/pr0.out" ]; then pass=$((pass + 1)); else echo "FAIL: hook json: no PR comments prints nothing — got: $(cat "$T1D/pr0.out")"; fail=1; fi
+
+# Dispatch: the prompt-size and session-count warnings land in one object on the same call.
+t1_dispatch() {      # t1_dispatch <session> <json-payload> — stdout to the file named by $3
+    printf '%s' "$2" | env DEVKIT_DISPATCH_BUDGET=1 bash "$HOOKS/dispatch-budget.sh" >"$3" 2>/dev/null
+}
+rm -rf "${TMPDIR:-/tmp}/harness-devkit/t1dsp"
+t1_dispatch t1dsp '{"session_id":"t1dsp"}' "$T1D/dsp0.out"
+big=$(python3 -I -c 'import json; print(json.dumps({"session_id": "t1dsp", "tool_input": {"prompt": "a" * 7000}}))')
+t1_dispatch t1dsp "$big" "$T1D/dsp1.out"
+t1_json "hook json: two dispatch warnings make one object" "$T1D/dsp1.out" PreToolUse "split the task" "(budget 1)"
+rm -rf "${TMPDIR:-/tmp}/harness-devkit/t1dsp" "$T1D"
+
 echo "hook tests: $pass passed, exit=$fail"
 exit $fail

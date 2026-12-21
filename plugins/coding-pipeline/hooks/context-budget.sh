@@ -169,19 +169,19 @@ if [ "$pct" -ge "$ceiling" ]; then
     [ -f "$state/ctx-ceiling" ] && exit 0
     : > "$state/ctx-ceiling"
     : > "$state/ctx-warn"
-    echo "devkit context-budget: ${pct}% of the window used (${used} tok) — CEILING. \
+    devkit_context PostToolUse "devkit context-budget: ${pct}% of the window used (${used} tok) — CEILING. \
 Checkpoint now, then continue without waiting for the human: (1) update PROGRESS.md — \
-Done / Current State / Next, precise enough to resume from cold; (2) commit and push the \
-current branch (never main). Then carry on with the next step. When the harness compacts, \
-precompact-snapshot.sh records branch, dirty files and commits, and session-bootstrap.sh \
-re-injects them with PROGRESS.md. Past this line recall of mid-context detail drops, so \
-re-read files instead of trusting memory of them."
+Done / Current State / Next, precise enough to resume from cold; (2) commit the current \
+branch (never main); push only if the user has asked for pushes. Then carry on with the \
+next step. When the harness compacts, precompact-snapshot.sh records branch, dirty files \
+and commits, and session-bootstrap.sh re-injects them with PROGRESS.md. Past this line \
+recall of mid-context detail drops, so re-read files instead of trusting memory of them."
     exit 0
 fi
 
 if [ "$pct" -ge "$warn" ] && [ ! -f "$state/ctx-warn" ]; then
     : > "$state/ctx-warn"
-    echo "devkit context-budget: ${pct}% of the window used (${used} tok). Compact now — \
+    devkit_context PostToolUse "devkit context-budget: ${pct}% of the window used (${used} tok). Compact now — \
 drop implementation code, test files and finished tasks; keep the plan and \
 every score as one-line refs. Ceiling is ${ceiling}%."
 fi
