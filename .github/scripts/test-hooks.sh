@@ -1579,6 +1579,7 @@ ge_run() {           # ge_run <session> <cwd> <file> [env...] — hook stdout's 
     local sess="$1" cwd="$2" file="$3" payload out; shift 3
     payload=$(python3 -I -c 'import json,sys; print(json.dumps({"session_id": sys.argv[1], "cwd": sys.argv[2], "tool_input": {"file_path": sys.argv[3]}}))' "$sess" "$cwd" "$file")
     out=$(printf '%s' "$payload" | env TMPDIR="$GE/tmp" "$@" bash "$GE_HOOK" 2>/dev/null); GE_RC=$?
+    GE_RAW="$out"
     GE_CTX=$(printf '%s' "$out" | python3 -I -c 'import json,sys
 t = sys.stdin.read()
 if t.strip():
@@ -1589,7 +1590,7 @@ ge_check() {         # ge_check <name> <text> has|lacks|empty [needle] — plus 
     case "$mode" in
         has) case "$text" in *"$needle"*) ok=1 ;; esac ;;
         lacks) case "$text" in *"$needle"*) ;; *) ok=1 ;; esac ;;
-        empty) [ -z "$text" ] && ok=1 ;;
+        empty) [ -z "$text" ] && [ -z "$GE_RAW" ] && ok=1 ;;  # no JSON object at all, not an empty message
     esac
     if [ "$ok" = 1 ] && [ "$GE_RC" = 0 ]; then pass=$((pass + 1)); else echo "FAIL: $name — rc=$GE_RC, $mode '$needle', got: $text"; fail=1; fi
 }
@@ -1603,6 +1604,8 @@ ge_check "go-edit-check: reports a vet finding" "$GE_CTX" has "wrong type"
 printf 'package p\nfunc F( {\n' > "$GE/m1/a.go"; ge_next
 ge_run "$GE_S" "$GE/m1" "$GE/m1/a.go"
 ge_check "go-edit-check: reports a syntax error" "$GE_CTX" has "expected"
+ge_check "go-edit-check: reports a syntax error" "$GE_CTX" has "does not parse"
+ge_check "go-edit-check: reports a syntax error" "$GE_CTX" lacks "found problems"
 
 printf 'package p\nfunc  F() int {return 1}\n' > "$GE/m1/a.go"; ge_next
 ge_run "$GE_S" "$GE/m1" "$GE/m1/a.go"
@@ -1621,7 +1624,7 @@ ge_next; mkdir -p "$GE/m1/vendor/x"; printf 'package x\nfunc F( {\n' > "$GE/m1/v
 ge_run "$GE_S" "$GE/m1" "$GE/m1/vendor/x/x.go"
 ge_check "go-edit-check: silent under vendor" "$GE_CTX" empty
 
-ge_mod "$GE/m2"; ge_vet_bad > "$GE/m2/a.go"; ge_next
+ge_mod "$GE/m2"; printf 'package p\nimport "fmt"\nfunc  F() string {return fmt.Sprintf("%%s", 1)}\n' > "$GE/m2/a.go"; ge_next  # unformatted and vet-bad: gofmt -w would change it
 before=$(cksum < "$GE/m2/a.go")
 ge_run "$GE_S" "$GE/m2" "$GE/m2/a.go"
 after=$(cksum < "$GE/m2/a.go")
@@ -1679,6 +1682,7 @@ ge_mod "$GE/pa"; ge_vet_bad > "$GE/pa/a.go"; ge_mod "$GE/pb"; ge_vet_bad > "$GE/
 ge_run "$GE_S" "$GE/pa" "$GE/pa/a.go"; ge_run "$GE_S" "$GE/pb" "$GE/pb/a.go"; second="$GE_CTX"
 ge_run "$GE_S" "$GE/pa" "$GE/pa/a.go"
 ge_check "go-edit-check: packages are deduplicated separately" "$second|$GE_CTX" has "wrong type int|"
+ge_check "go-edit-check: packages are deduplicated separately" "$GE_CTX" empty
 
 # SEC-1: the stub prints the environment the hook gave it.
 ge_mod "$GE/m5"; ge_next
