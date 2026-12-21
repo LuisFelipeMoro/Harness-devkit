@@ -16,6 +16,7 @@
 | Gate | Command | Pass |
 |------|---------|------|
 | Vet | `rtk go vet ./...` | Zero output |
+| Tidy | `rtk go mod tidy -diff` | No diff *(needs Go ≥ 1.23; older toolchain: report `tidy: skipped (toolchain < 1.23)`)* |
 | Lint | `rtk golangci-lint run` | Zero errors |
 | Race | `rtk go test -race ./...` | No races |
 | Vuln | `rtk govulncheck ./...` | No vulnerabilities |
