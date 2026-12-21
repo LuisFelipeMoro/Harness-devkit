@@ -21,6 +21,9 @@ devkit_hook_enabled "pre:agent:dispatch-budget" || exit 0
 
 input=$(cat)
 
+# Both warnings go into one advisory: two JSON objects on stdout are not valid output.
+warn=""
+
 # ── prompt-size warning — oversized single prompts stalled dispatches ───────
 # Advisory only, per dispatch (no session latch): a prompt is either too big
 # this time or it is not. DEVKIT_PROMPT_MAX_CHARS/DEVKIT_PROMPT_MAX_FILES tune
@@ -37,23 +40,26 @@ if [ -n "$prompt" ]; then
         | grep -oE '[A-Za-z0-9_.~/-]*/[A-Za-z0-9_.-]+\.[A-Za-z0-9]+' \
         | sort -u | wc -l | tr -d ' ')
     if [ "$prompt_chars" -gt "$prompt_max_chars" ] || [ "$prompt_files" -gt "$prompt_max_files" ]; then
-        echo "devkit dispatch-budget: prompt is ${prompt_chars} chars and names ${prompt_files} distinct \
+        warn="devkit dispatch-budget: prompt is ${prompt_chars} chars and names ${prompt_files} distinct \
 file paths (limits: ${prompt_max_chars} chars / ${prompt_max_files} files) — split the task."
     fi
 fi
 
-state="$(devkit_state_dir "$input")" || exit 0
-
-printf 'x' >> "$state/dispatches"
-count=$(wc -c < "$state/dispatches" | tr -d ' ')
-budget="${DEVKIT_DISPATCH_BUDGET:-20}"
-
-[ "$count" -le "$budget" ] && exit 0
-[ -f "$state/dispatch-warned" ] && exit 0
-: > "$state/dispatch-warned"
-
-echo "devkit dispatch-budget: $count subagent dispatches this session (budget $budget). \
+# A session without a state dir still gets the prompt check; only the count is lost.
+state="$(devkit_state_dir "$input")" || state=""
+if [ -n "$state" ]; then
+    printf 'x' >> "$state/dispatches"
+    count=$(wc -c < "$state/dispatches" | tr -d ' ')
+    budget="${DEVKIT_DISPATCH_BUDGET:-20}"
+    if [ "$count" -gt "$budget" ] && [ ! -f "$state/dispatch-warned" ]; then
+        : > "$state/dispatch-warned"
+        count_warn="devkit dispatch-budget: $count subagent dispatches this session (budget $budget). \
 Each one is a separate request with its own prompt. Before the next: can a mechanical \
 check answer it — scripts/verify/*.sh, grep, or the gate output you already have? \
 Expected shape: 1 coder per Tasks row, qa + stress per round, 1 for /review-code."
+        warn="${warn:+$warn }$count_warn"
+    fi
+fi
+
+[ -n "$warn" ] && devkit_context PreToolUse "$warn"
 exit 0

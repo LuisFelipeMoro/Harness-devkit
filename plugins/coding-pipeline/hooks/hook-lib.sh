@@ -124,3 +124,16 @@ devkit_state_dir() {
     chmod 700 "${dir%/*}" 2>/dev/null
     printf '%s' "$dir"
 }
+
+# devkit_context <PreToolUse|PostToolUse> <text> — print one advisory the model reads.
+# Claude Code feeds a hook's plain stdout to the transcript, not to the model; only
+# hookSpecificOutput.additionalContext reaches it. Both arguments go to Python as argv,
+# so the text is never interpolated into code; json.dumps escapes quotes and newlines.
+# No python3: prints nothing and returns 0, because an advisory must never block a tool call.
+devkit_context() {
+    python3 -c '
+import json, sys
+event, text = sys.argv[1], sys.argv[2]
+print(json.dumps({"hookSpecificOutput": {"hookEventName": event, "additionalContext": text}}, ensure_ascii=False))
+' "$1" "$2" 2>/dev/null || return 0
+}
