@@ -26,33 +26,38 @@ LIMIT="${DEVKIT_GO_CHECK_TIMEOUT:-15}"
 case "$LIMIT" in
     ''|*[!0-9]*|0) LIMIT=15 ;;
 esac
-# The hook limit in hooks.json is 20 s; a longer budget would have the harness kill the hook mid-run.
-[ "${#LIMIT}" -le 3 ] && [ "$LIMIT" -le 19 ] || LIMIT=19
+# The hook limit in hooks.json is 20 s. Whole-second timing, interpreter start-up and the report itself
+# cost a few more, so the budget stops at 15 s: a longer one risks the harness killing the hook with
+# the advisory unsent.
+[ "${#LIMIT}" -le 3 ] && [ "$LIMIT" -le 15 ] || LIMIT=15
 
 # run_limited <seconds> <dir> <cmd> [args...] — runs the command in its own process group, stdout and
 # stderr merged on stdout. Exit 124 when the time runs out (the whole group is killed), 127 when it
-# cannot start, else the command's own status.
+# cannot start, else the command's own status. Output goes to a temp file, not a pipe: a straggler
+# that escaped the group (setsid) and keeps the descriptor open cannot hold the hook past the leader.
 run_limited() {
     python3 -I -c '
-import os, signal, subprocess, sys
+import os, signal, subprocess, sys, tempfile
 t, d, cmd = float(sys.argv[1]), sys.argv[2], sys.argv[3:]
-try:
-    p = subprocess.Popen(cmd, cwd=d, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                         stderr=subprocess.STDOUT, start_new_session=True)
-except OSError as e:
-    print(e)
-    sys.exit(127)
-try:
-    out, _ = p.communicate(timeout=t)
-except subprocess.TimeoutExpired:
-    # Killed before it is reaped: a reaped leader frees its pid (and so the group id) for reuse.
+with tempfile.TemporaryFile() as f:
     try:
-        os.killpg(p.pid, signal.SIGKILL)
-    except OSError:
-        pass
-    p.communicate()
-    sys.exit(124)
-sys.stdout.buffer.write(out)
+        p = subprocess.Popen(cmd, cwd=d, stdin=subprocess.DEVNULL, stdout=f,
+                             stderr=subprocess.STDOUT, start_new_session=True)
+    except OSError as e:
+        print(e)
+        sys.exit(127)
+    try:
+        p.wait(timeout=t)
+    except subprocess.TimeoutExpired:
+        # Killed before it is reaped: a reaped leader frees its pid (and so the group id) for reuse.
+        try:
+            os.killpg(p.pid, signal.SIGKILL)
+        except OSError:
+            pass
+        p.wait()
+        sys.exit(124)
+    f.seek(0)
+    sys.stdout.buffer.write(f.read(1 << 20))
 sys.exit(p.returncode if p.returncode >= 0 else 128 - p.returncode)
 ' "$@"
 }
@@ -65,6 +70,8 @@ remaining() {
 
 # find_modroot <dir> — nearest ancestor holding go.mod, climbing no higher than the session's working
 # directory (a go.mod planted above it must not choose what gets compiled); empty when none.
+# shortcut: a symlinked folder under cwd that points outside it is followed, accepted — the session
+# already owns everything below cwd; revisit if the hook ever runs on a tree the user does not own.
 find_modroot() {
     local d="$1"
     case "$d/" in "$cwd"/*) ;; *) return 0 ;; esac
@@ -246,7 +253,7 @@ fi
 [ -n "$out" ] || exit 0
 # gofmt/go vet text and file names are untrusted (a Go file can print what it likes through a
 # compile error): paths shown relative to cwd, control bytes dropped, long lines cut, then framed.
-out="${out//"$cwd"\//}"
+[ -z "$cwd" ] || out="${out//"$cwd"\//}" # "" is the root: stripping an empty prefix would delete every slash
 clean="$(printf '%s' "$out" | python3 -I -c '
 import re, sys
 t = sys.stdin.buffer.read().decode("utf-8", "replace")

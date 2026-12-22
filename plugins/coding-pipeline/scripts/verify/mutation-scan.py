@@ -14,6 +14,11 @@ a changed Go file has uncommitted edits, or the diff holds no non-test Go file.
 Unmeasured is never a pass. The script never installs selene.
 
 DEVKIT_MUTATION_TIMEBOX bounds selene's run (a Go duration such as 5m; default 5m).
+DEVKIT_MUTATION_MAX_OUTPUT caps what selene may print, in bytes (default 8 MiB): past it the
+group is killed and the run is unmeasured. Output goes to temp files, not pipes, so a straggler
+that escaped the group and holds the descriptor cannot stall the scan past selene's own exit.
+Known limit: SIGKILL of this script cannot be trapped, so selene (its own group) is orphaned and
+runs until its time limit; INT and TERM clean up.
 """
 import importlib.util
 import json
@@ -25,6 +30,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import time
 from typing import Dict, List, Optional, Set, Tuple, Union
 
 sys.dont_write_bytecode = True
@@ -35,6 +41,8 @@ TIMEBOX_RE = re.compile(r"^([0-9]+)(s|m|h)$")
 UNITS = {"s": 1, "m": 60, "h": 3600}
 # Slack past selene's own limit before the process group is killed, for its startup and teardown.
 KILL_GRACE_SECONDS = 60
+DEFAULT_MAX_OUTPUT = 8 * 1024 * 1024
+POLL_SECONDS = 0.2
 
 
 def _load_scan_helpers():
@@ -96,26 +104,52 @@ def printable(text: str) -> str:
     return re.sub("[\x00-\x1f\x7f-\x9f\u2028\u2029]", lambda m: named.get(m.group(), "\\x%02x" % ord(m.group())), text)
 
 
-def run_selene(files: List[str], db: str, top: str, timebox: str, seconds: int) -> Tuple[Optional[str], str]:
-    """(stdout, "") on exit 0, else (None, reason). The whole process group is killed on a hard timeout."""
+def parse_output_cap() -> Optional[int]:
+    raw = os.environ.get("DEVKIT_MUTATION_MAX_OUTPUT", str(DEFAULT_MAX_OUTPUT))
+    return int(raw) if raw.isdigit() and 0 < len(raw) <= 12 and int(raw) > 0 else None
+
+
+def run_selene(files: List[str], db: str, top: str, timebox: str, seconds: int,
+               tmp: str, cap: int) -> Tuple[Optional[str], str]:
+    """(stdout, "") on exit 0, else (None, reason). The whole process group is killed on a hard timeout
+    or when its output passes `cap` bytes."""
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
-    proc = subprocess.Popen(
-        ["selene", "-db", db, "-json", "-timebox", timebox, *files],
-        cwd=top, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True,
-    )
+    out_path, err_path = os.path.join(tmp, "selene.out"), os.path.join(tmp, "selene.err")
+    with open(out_path, "wb") as out_f, open(err_path, "wb") as err_f:
+        proc = subprocess.Popen(
+            ["selene", "-db", db, "-json", "-timebox", timebox, *files],
+            cwd=top, stdin=subprocess.DEVNULL, stdout=out_f, stderr=err_f, start_new_session=True,
+        )
+    deadline = time.monotonic() + seconds + KILL_GRACE_SECONDS
     try:
-        out, err = proc.communicate(timeout=seconds + KILL_GRACE_SECONDS)
-    except subprocess.TimeoutExpired:
-        kill_group(proc)
-        proc.communicate()
-        return None, "selene did not stop within its time limit"
+        while True:
+            try:
+                proc.wait(timeout=POLL_SECONDS)
+                break
+            except subprocess.TimeoutExpired:
+                pass
+            size = os.path.getsize(out_path) + os.path.getsize(err_path)
+            if size > cap:
+                kill_group(proc)
+                proc.wait()
+                return None, f"selene printed {size} bytes of output, over the {cap}-byte cap"
+            if time.monotonic() >= deadline:
+                kill_group(proc)
+                proc.wait()
+                return None, "selene did not stop within its time limit"
     finally:
         # Interrupt, SIGTERM or normal exit: nothing selene started may outlive this script.
         kill_group(proc)
+    size = os.path.getsize(out_path) + os.path.getsize(err_path)
+    if size > cap:
+        return None, f"selene printed {size} bytes of output, over the {cap}-byte cap"
     if proc.returncode != 0:
+        with open(err_path, "rb") as f:
+            err = f.read()
         tail = err.decode("utf-8", errors="replace").strip().splitlines()[-1:] or [""]
         return None, f"selene exited {proc.returncode}: {tail[0]}".rstrip(": ")
-    return out.decode("utf-8", errors="replace"), ""
+    with open(out_path, "rb") as f:
+        return f.read().decode("utf-8", errors="replace"), ""
 
 
 def parse_report(stdout: str) -> Optional[dict]:
@@ -172,6 +206,10 @@ def main(argv: List[str]) -> int:
     if limit is None:
         return unmeasured("DEVKIT_MUTATION_TIMEBOX must be a whole number plus s, m or h, such as 5m")
 
+    cap = parse_output_cap()
+    if cap is None:
+        return unmeasured("DEVKIT_MUTATION_MAX_OUTPUT must be a whole number of bytes above 0")
+
     added: Dict[str, Set[int]] = {}
     for f in files:
         lines = scan.added_lines(base, f)
@@ -181,7 +219,7 @@ def main(argv: List[str]) -> int:
 
     with tempfile.TemporaryDirectory(prefix="mutation-scan.") as tmp:
         db = os.path.join(tmp, "selene.db")
-        stdout, reason = run_selene(files, db, top, limit[0], limit[1])
+        stdout, reason = run_selene(files, db, top, limit[0], limit[1], tmp, cap)
         if stdout is None:
             return unmeasured(reason)
         report = parse_report(stdout)

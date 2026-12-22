@@ -15,6 +15,10 @@ while [ $# -gt 0 ]; do
     shift
 done
 [ -z "${SEL_MARK:-}" ] || : > "$SEL_MARK"
+if [ -n "${SEL_FLOOD:-}" ]; then   # prints past any cap, then idles: only a group kill ends it
+    head -c 200000 /dev/zero | tr '\0' x
+    sleep 41
+fi
 [ "${SEL_EXIT:-0}" = 0 ] || { echo "baseline failed" >&2; exit "$SEL_EXIT"; }
 python3 - "$db" "${SEL_ROWS:-}" "${SEL_NOTABLE:-}" <<'PY'
 import sqlite3, sys
@@ -82,6 +86,19 @@ MUTATION: UNMEASURED"
 
 out=$(cd "$ms1" && PATH="$MSB:$PATH" SEL_EXIT=1 python3 "$MS" --diff main 2>&1); rc=$?
 check "mutation-scan: a selene failure is unmeasured" 2 "$rc" "$out" "MUTATION: UNMEASURED — selene exited 1"
+
+# Output past the cap: the group is killed at once (not left to the 60 s grace) and the reason names the size.
+ms_t0=$(date +%s)
+out=$(cd "$ms1" && PATH="$MSB:$PATH" SEL_FLOOD=1 DEVKIT_MUTATION_MAX_OUTPUT=10000 python3 "$MS" --diff main 2>&1); rc=$?
+ms_dt=$(( $(date +%s) - ms_t0 ))
+[ "$ms_dt" -le 20 ] || rc=96   # killed on overflow, not after the grace period
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+    [ "$(ps -ax -o command | grep -c '[s]leep 41')" = 0 ] && break
+    sleep 0.5
+done
+[ "$(ps -ax -o command | grep -c '[s]leep 41')" = 0 ] || rc=95   # selene's group must be gone
+check "mutation-scan: oversized selene output is unmeasured" 2 "$rc" "$out" "MUTATION: UNMEASURED — selene printed"
+case "$out" in *"bytes of output, over the 10000-byte cap"*) ;; *) pass=$((pass - 1)); echo "FAIL: mutation-scan: oversized selene output is unmeasured — reason does not name the size: $out"; fail=1 ;; esac
 
 run_ms "$ms1" "survived|other/z.go|6|conditionals|Z"
 check "mutation-scan: rows that match no changed file are unmeasured" 2 "$rc" "$out" "MUTATION: UNMEASURED — selene's results name none of the changed Go files"
