@@ -35,9 +35,12 @@ esac
 # stderr merged on stdout. Exit 124 when the time runs out (the whole group is killed), 127 when it
 # cannot start, else the command's own status. Output goes to a temp file, not a pipe: a straggler
 # that escaped the group (setsid) and keeps the descriptor open cannot hold the hook past the leader.
+# The file is polled every 0.1 s: past 1 MiB the group is killed (output kept to that 1 MiB, exit 1),
+# so a flood cannot fill the disk for the length of the budget.
 run_limited() {
     python3 -I -c '
-import os, signal, subprocess, sys, tempfile
+import os, signal, subprocess, sys, tempfile, time
+CAP = 1 << 20  # bytes of output kept; a child past it is killed, not left to fill the disk
 t, d, cmd = float(sys.argv[1]), sys.argv[2], sys.argv[3:]
 with tempfile.TemporaryFile() as f:
     try:
@@ -46,18 +49,30 @@ with tempfile.TemporaryFile() as f:
     except OSError as e:
         print(e)
         sys.exit(127)
-    try:
-        p.wait(timeout=t)
-    except subprocess.TimeoutExpired:
-        # Killed before it is reaped: a reaped leader frees its pid (and so the group id) for reuse.
+    deadline = time.monotonic() + t
+    flooded = False
+    while True:
         try:
-            os.killpg(p.pid, signal.SIGKILL)
-        except OSError:
+            p.wait(timeout=max(0.0, min(0.1, deadline - time.monotonic())))
+            break
+        except subprocess.TimeoutExpired:
             pass
-        p.wait()
-        sys.exit(124)
+        timed_out = time.monotonic() >= deadline
+        flooded = os.fstat(f.fileno()).st_size > CAP
+        if timed_out or flooded:
+            # Killed before it is reaped: a reaped leader frees its pid (and so the group id) for reuse.
+            try:
+                os.killpg(p.pid, signal.SIGKILL)
+            except OSError:
+                pass
+            p.wait()
+            if timed_out and not flooded:
+                sys.exit(124)
+            break
     f.seek(0)
-    sys.stdout.buffer.write(f.read(1 << 20))
+    sys.stdout.buffer.write(f.read(CAP))
+if flooded:
+    sys.exit(1)
 sys.exit(p.returncode if p.returncode >= 0 else 128 - p.returncode)
 ' "$@"
 }
@@ -257,7 +272,7 @@ fi
 clean="$(printf '%s' "$out" | python3 -I -c '
 import re, sys
 t = sys.stdin.buffer.read().decode("utf-8", "replace")
-t = re.sub("[\x00-\x08\x0b-\x1f\x7f]", "", t)
+t = re.sub("[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e\u2066-\u2069]", "", t)
 sys.stdout.write("\n".join(l[:200] for l in t.split("\n")))
 ' 2>/dev/null)" || clean="$(printf '%s' "$out" | LC_ALL=C tr -d '\000-\010\013-\037\177' | cut -c1-200)"
 out="$clean"

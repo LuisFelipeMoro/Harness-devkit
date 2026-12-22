@@ -106,7 +106,7 @@ def printable(text: str) -> str:
 
 def parse_output_cap() -> Optional[int]:
     raw = os.environ.get("DEVKIT_MUTATION_MAX_OUTPUT", str(DEFAULT_MAX_OUTPUT))
-    return int(raw) if raw.isdigit() and 0 < len(raw) <= 12 and int(raw) > 0 else None
+    return int(raw) if raw.isascii() and raw.isdigit() and 0 < len(raw) <= 12 and int(raw) > 0 else None
 
 
 def run_selene(files: List[str], db: str, top: str, timebox: str, seconds: int,

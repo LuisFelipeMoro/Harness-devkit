@@ -100,6 +100,11 @@ done
 check "mutation-scan: oversized selene output is unmeasured" 2 "$rc" "$out" "MUTATION: UNMEASURED — selene printed"
 case "$out" in *"bytes of output, over the 10000-byte cap"*) ;; *) pass=$((pass - 1)); echo "FAIL: mutation-scan: oversized selene output is unmeasured — reason does not name the size: $out"; fail=1 ;; esac
 
+# A non-ASCII digit passes str.isdigit but not int(): a crash must read as a missing measurement.
+out=$(cd "$ms1" && PATH="$MSB:$PATH" DEVKIT_MUTATION_MAX_OUTPUT='²' python3 "$MS" --diff main 2>&1); rc=$?
+check "mutation-scan: a non-ASCII digit in the output cap is unmeasured" 2 "$rc" "$out" "MUTATION: UNMEASURED"
+case "$out" in *Traceback*) pass=$((pass - 1)); echo "FAIL: mutation-scan: a non-ASCII digit in the output cap is unmeasured — traceback: $out"; fail=1 ;; esac
+
 run_ms "$ms1" "survived|other/z.go|6|conditionals|Z"
 check "mutation-scan: rows that match no changed file are unmeasured" 2 "$rc" "$out" "MUTATION: UNMEASURED — selene's results name none of the changed Go files"
 run_ms "$ms1" ""
