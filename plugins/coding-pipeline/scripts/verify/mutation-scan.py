@@ -80,11 +80,20 @@ def parse_timebox() -> Optional[Tuple[str, int]]:
     return raw, int(m.group(1)) * UNITS[m.group(2)]
 
 
-def kill_group(pgid: int) -> None:
+def kill_group(proc: "subprocess.Popen[bytes]") -> None:
+    # Only while the leader is unreaped: a reaped leader frees its pid, and so the group id, for reuse.
+    if proc.poll() is not None:
+        return
     try:
-        os.killpg(pgid, signal.SIGKILL)
+        os.killpg(proc.pid, signal.SIGKILL)
     except OSError:
         pass
+
+
+def printable(text: str) -> str:
+    """Text for a MUTANT line: git-controlled names and tool output must stay on one physical line."""
+    named = {"\n": "\\n", "\r": "\\r", "\t": "\\t"}
+    return re.sub("[\x00-\x1f\x7f-\x9f\u2028\u2029]", lambda m: named.get(m.group(), "\\x%02x" % ord(m.group())), text)
 
 
 def run_selene(files: List[str], db: str, top: str, timebox: str, seconds: int) -> Tuple[Optional[str], str]:
@@ -97,12 +106,12 @@ def run_selene(files: List[str], db: str, top: str, timebox: str, seconds: int) 
     try:
         out, err = proc.communicate(timeout=seconds + KILL_GRACE_SECONDS)
     except subprocess.TimeoutExpired:
-        kill_group(proc.pid)
+        kill_group(proc)
         proc.communicate()
         return None, "selene did not stop within its time limit"
     finally:
         # Interrupt, SIGTERM or normal exit: nothing selene started may outlive this script.
-        kill_group(proc.pid)
+        kill_group(proc)
     if proc.returncode != 0:
         tail = err.decode("utf-8", errors="replace").strip().splitlines()[-1:] or [""]
         return None, f"selene exited {proc.returncode}: {tail[0]}".rstrip(": ")
@@ -197,7 +206,7 @@ def main(argv: List[str]) -> int:
             continue
         found.append((os.path.relpath(key, top), int(line), status_.upper(), mutator, function or ""))
     for rel, line, st, mutator, function in sorted(found):
-        print(f"MUTANT: {st} {rel}:{line} {mutator} {function}".rstrip())
+        print(f"MUTANT: {st} {printable(rel)}:{line} {printable(mutator)} {printable(function)}".rstrip())
 
     if report.get("timebox_expired"):
         return unmeasured("selene's time limit expired before every mutant ran")

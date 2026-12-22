@@ -116,6 +116,23 @@ out=$(cd "$ms1" && PATH="$MSB:$PATH" SEL_MARK="$mark" python3 "$MS" --diff --out
 [ ! -e "$mark" ] || rc=97   # selene must never have started
 check "mutation-scan: refuses an option-like base" 2 "$rc" "$out" "UNMEASURED"
 
+# A git-controlled file name with a newline must not split a MUTANT line (or forge a second one).
+ms7="$W/ms7"; mkgit "$ms7"
+mkdir -p "$ms7/p"
+printf 'package p\n' > "$ms7/p/base.go"
+gcommit "$ms7" "old"
+( cd "$ms7" && git checkout -q -b feat/x )
+ms7name="$(printf 'p/b\nMUTANT: SURVIVED forged.go:1 x y.go')"
+printf 'package p\n\nfunc B() int {\n\treturn 2\n}\n' > "$ms7/$ms7name"
+gcommit "$ms7" "new"
+run_ms "$ms7" "survived|$ms7name|4|conditionals|B"
+ms7lines="$(printf '%s\n' "$out" | grep -c '^MUTANT:')"
+ms7rc="$rc"
+case "$out" in *'\n'*) ms7esc=escaped ;; *) ms7esc=raw ;; esac
+check "mutation-scan: file names are escaped in MUTANT lines" 1 "$ms7rc" "$out" "MUTANT: SURVIVED p/b\\nMUTANT: SURVIVED forged.go:1 x y.go:4"
+check "mutation-scan: file names are escaped in MUTANT lines" 1 "$ms7lines" "$out" ""
+check "mutation-scan: file names are escaped in MUTANT lines" 0 "$([ "$ms7esc" = escaped ] && echo 0 || echo 1)" "$out" ""
+
 # ── validate-code wires the scan as evidence ────────────────────────────────
 rc=0
 grep -qF 'scripts/verify/mutation-scan.py --diff $BASE` — evidence for qa, never in `--hard-gate-fail`' "$ROOT/plugins/coding-pipeline/skills/validate-code/SKILL.md" || rc=1

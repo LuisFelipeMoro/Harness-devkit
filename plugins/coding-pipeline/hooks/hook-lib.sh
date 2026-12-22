@@ -135,8 +135,10 @@ devkit_state_dir() {
 # No python3: prints nothing and returns 0, because an advisory must never block a tool call.
 devkit_context() {
     python3 -c '
-import json, sys
-event, text = sys.argv[1], sys.argv[2]
+import json, os, sys
+event = sys.argv[1]
+# argv decodes bad bytes to lone surrogates, which cannot be printed: replace them visibly instead of dropping the advisory.
+text = os.fsencode(sys.argv[2]).decode("utf-8", "replace")
 print(json.dumps({"hookSpecificOutput": {"hookEventName": event, "additionalContext": text}}, ensure_ascii=False))
 ' "$1" "$2" 2>/dev/null || return 0
 }
