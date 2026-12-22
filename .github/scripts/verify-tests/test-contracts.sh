@@ -1500,7 +1500,7 @@ EOF2
     qg_on='| Tidy | `rtk go mod tidy -diff` | No diff *(needs Go ≥ 1.23; older toolchain: report `tidy: skipped (toolchain < 1.23)`)* |'
     pl_on=$(cat <<'EOF2'
 **Rules**: no design without the codebase map · nothing reaches the human that `plan-reviewer` has not read · every AC and SEC row lands in a Test Case row, every Test Case row in exactly one Tasks row · every Tasks row is independently testable and reviewable · `Language` comes from the Technology decisions, never inferred · questions the plan cannot answer go to the human, never into the code. Load each reference only at the step that names it, and only the section named: `grep -n '^## '`, then a ranged read.
-Next: `/code docs/plans/{slug}/plan.md`. Claude asks first: run it now / you run it later / stop — recommending later, in a fresh `standard`-tier session (this one carries the planning context into every `/code` turn), and printing the exact line to run there: `/model sonnet`, then `/code docs/plans/{slug}/plan.md`. Autopilot, a script rather than a skill: `python3 scripts/drive.py --plan docs/plans/{slug}/plan.md` runs code → validate → review → security headless and stops before any push (`references/headless-runs.md`).
+Next: `/code docs/plans/{slug}/plan.md`. Claude asks first: run it now / you run it later / stop — recommending later, in a fresh session (the planning context here rides every `/code` turn), printing: switch the session to the standard tier (Claude Code: `/model sonnet`), then `/code docs/plans/{slug}/plan.md`. Autopilot, a script rather than a skill: `python3 scripts/drive.py --plan docs/plans/{slug}/plan.md` runs code → validate → review → security headless and stops before any push (`references/headless-runs.md`).
 EOF2
 )
     pl_off=$(cat <<'EOF2'

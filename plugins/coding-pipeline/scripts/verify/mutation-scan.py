@@ -110,15 +110,12 @@ def run_selene(files: List[str], db: str, top: str, timebox: str, seconds: int) 
 
 
 def parse_report(stdout: str) -> Optional[dict]:
-    """selene's -json report; tolerate log lines around the object."""
-    for text in (stdout, stdout[stdout.find("{"):stdout.rfind("}") + 1]):
-        try:
-            report = json.loads(text)
-        except ValueError:
-            continue
-        if isinstance(report, dict):
-            return report
-    return None
+    """selene's -json report: one JSON object, of which only timebox_expired is read."""
+    try:
+        report = json.loads(stdout)
+    except ValueError:
+        return None
+    return report if isinstance(report, dict) else None
 
 
 def read_mutants(db: str) -> Union[str, list]:
@@ -141,7 +138,7 @@ def main(argv: List[str]) -> int:
     base = argv[1]
     scan = _load_scan_helpers()
 
-    changed = scan.diff_files(base, [])
+    changed = scan.diff_files(base, [], ["*.go"])
     if isinstance(changed, str):
         return unmeasured(changed)
     top = subprocess.run(
@@ -159,7 +156,7 @@ def main(argv: List[str]) -> int:
     if not files:
         return unmeasured("the diff has no non-test Go file")
 
-    # diff_files already refuses any uncommitted change, so the diff lines below match the files.
+    # diff_files already refuses any uncommitted Go change, so the diff lines below match the files.
     if shutil.which("selene") is None:
         return unmeasured(f"selene is not on PATH; {INSTALL_HINT}")
     limit = parse_timebox()

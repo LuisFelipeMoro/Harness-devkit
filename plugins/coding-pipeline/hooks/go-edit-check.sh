@@ -78,10 +78,13 @@ find_modroot() {
 
 # go_flags <modroot> — the user's GOFLAGS with any -mod=… replaced by the one this hook needs.
 go_flags() {
-    local kept="" w mode="-mod=readonly"
+    local kept="" w mode="-mod=readonly" globbing=1
+    case "$-" in *f*) globbing=0 ;; esac
+    set -f # GOFLAGS words are flags, never patterns
     for w in ${GOFLAGS:-}; do
         case "$w" in -mod=*) ;; *) kept="$kept $w" ;; esac
     done
+    if [ "$globbing" -eq 1 ]; then set +f; fi
     if [ -n "$1" ] && [ -f "$1/vendor/modules.txt" ]; then mode="-mod=vendor"; fi
     kept="${kept# }"
     printf '%s' "${kept:+$kept }$mode"
@@ -93,6 +96,7 @@ env_failure() {
         *"go.mod file not found"*) echo "no go.mod found for this file" ;;
         *"requires go >="*) echo "the go directive is newer than the local toolchain (GOTOOLCHAIN=local)" ;;
         *"build constraints exclude all Go files"*) echo "build constraints exclude every file in the package" ;;
+        *"module lookup disabled by GOPROXY=off"*) echo "a dependency is not in the local module cache (GOPROXY=off)" ;;
     esac
 }
 
@@ -170,12 +174,41 @@ $targets
 EOF
 [ "${#files[@]}" -gt 0 ] || exit 0
 
+state="$(devkit_state_dir "$input")" || state=""
+if [ -n "$state" ]; then
+    state="$state/go-edit-check"
+    mkdir -p "$state" 2>/dev/null || state=""
+fi
+
+out=""
+# report_folder <key> <message> — per key: a clean run empties the stored hash; an unchanged message
+# is dropped; a new one is reported. A timeout or spent budget is never dropped: the next run may be
+# the one that finishes, and silence would read as clean.
+report_folder() {
+    local key="$1" m="$2" sf="" h
+    if [ -n "$state" ]; then sf="$state/$(printf '%s' "$key" | cksum | tr -d ' ')"; fi
+    if [ -z "$m" ]; then
+        if [ -n "$sf" ]; then : > "$sf" 2>/dev/null; fi
+        return 0
+    fi
+    case "$m" in
+        *"not checked: gofmt timed out"*|*"not checked: go vet timed out"*|*"not checked: time budget"*) ;;
+        *)
+            h="$(printf '%s' "$m" | cksum | tr -d ' ')"
+            if [ -n "$sf" ]; then
+                if [ -f "$sf" ] && [ "$(cat "$sf" 2>/dev/null)" = "$h" ]; then return 0; fi
+                printf '%s' "$h" > "$sf" 2>/dev/null
+            fi
+            ;;
+    esac
+    out="${out}${m}
+"
+}
+
 seen_dirs=()
-msgs=()
 left_out=""
 if ! command -v go >/dev/null 2>&1 || ! command -v gofmt >/dev/null 2>&1; then
-    seen_dirs=("nogo")
-    msgs=("not checked: the Go toolchain (go, gofmt) is not on PATH")
+    report_folder "nogo" "not checked: the Go toolchain (go, gofmt) is not on PATH"
 else
     i=0
     while [ "$i" -lt "${#files[@]}" ]; do
@@ -197,37 +230,9 @@ else
             if [ "${dirs[$j]}" = "$d" ]; then group+=("${files[$j]}"); fi
             j=$((j + 1))
         done
-        msgs+=("$(check_folder "$d" "${group[@]}")")
+        report_folder "$d" "$(check_folder "$d" "${group[@]}")"
     done
 fi
-
-state="$(devkit_state_dir "$input")" || state=""
-if [ -n "$state" ]; then
-    state="$state/go-edit-check"
-    mkdir -p "$state" 2>/dev/null || state=""
-fi
-
-# Per folder: a clean run empties the stored hash; an unchanged message is dropped; a new one is reported.
-out=""
-k=0
-while [ "$k" -lt "${#seen_dirs[@]}" ]; do
-    d="${seen_dirs[$k]}"
-    m="${msgs[$k]}"
-    k=$((k + 1))
-    sf=""
-    if [ -n "$state" ]; then sf="$state/$(printf '%s' "$d" | cksum | tr -d ' ')"; fi
-    if [ -z "$m" ]; then
-        if [ -n "$sf" ]; then : > "$sf" 2>/dev/null; fi
-        continue
-    fi
-    h="$(printf '%s' "$m" | cksum | tr -d ' ')"
-    if [ -n "$sf" ]; then
-        if [ -f "$sf" ] && [ "$(cat "$sf" 2>/dev/null)" = "$h" ]; then continue; fi
-        printf '%s' "$h" > "$sf" 2>/dev/null
-    fi
-    out="${out}${m}
-"
-done
 if [ -n "$left_out" ]; then
     out="${out}not checked: more than $MAX_PKGS packages in one edit; left out:$left_out
 "

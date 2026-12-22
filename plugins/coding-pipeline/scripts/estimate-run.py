@@ -39,6 +39,7 @@ Exit 2 — plan missing, no Tasks table, a malformed row, a duplicate ID, an unk
          for --check, a missing or malformed budget table or a graph file with no budget.
          "Could not estimate" is never printed as an estimate.
 """
+import argparse
 import json
 import os
 import re
@@ -498,13 +499,16 @@ def guides(argv):
 def main(argv):
     if argv and argv[0] == "--guides":
         return guides(argv)
-    if len(argv) in (2, 4) and argv[0] == "--plan" and (len(argv) == 2 or argv[2] == "--main-tier"):
-        tier = argv[3] if len(argv) == 4 else None
-        if tier is not None and tier not in MAIN_PRICE:
-            fail(f"unknown --main-tier '{tier}' (use fast, standard or deep)")
-        return estimate(argv[1], tier)
-    print("usage: estimate-run.py --plan <plan.md> [--main-tier fast|standard|deep] | --guides [--root DIR] [--json] [--baseline FILE]", file=sys.stderr)
-    sys.exit(2)
+    parser = argparse.ArgumentParser(
+        prog="estimate-run.py", add_help=False, allow_abbrev=False,
+        usage="estimate-run.py --plan <plan.md> [--main-tier fast|standard|deep] | --guides [--root DIR] [--json] [--baseline FILE]",
+    )
+    parser.add_argument("--plan", required=True)
+    parser.add_argument("--main-tier", default=None)
+    args = parser.parse_args(argv)  # a usage error exits 2
+    if args.main_tier is not None and args.main_tier not in MAIN_PRICE:
+        fail(f"unknown --main-tier '{args.main_tier}' (use fast, standard or deep)")
+    return estimate(args.plan, args.main_tier)
 
 
 if __name__ == "__main__":

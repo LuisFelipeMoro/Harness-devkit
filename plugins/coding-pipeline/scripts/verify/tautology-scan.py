@@ -36,7 +36,7 @@ import os
 import re
 import subprocess
 import sys
-from typing import List, Set, Union
+from typing import List, Optional, Set, Union
 
 SKIP_DIRS = {"node_modules", "vendor", ".git", "testdata", "__pycache__", "target", "dist"}
 
@@ -116,13 +116,15 @@ SPY_READ = re.compile(
 )
 
 
-def diff_files(base: str, paths: List[str]) -> Union[List[str], str]:
+def diff_files(base: str, paths: List[str], dirty_paths: Optional[List[str]] = None) -> Union[List[str], str]:
     """Validated base ref -> NUL-safe list of changed, existing files (repo-root
     absolute), or a str UNMEASURED reason. Mirrors diff-lib.sh's diff_files():
     same charset regex, same checks in the same order, same messages, same
     "$base...HEAD" range. Every git call is a list argv; every git returncode
     that gates a decision is checked explicitly (status is read for content
-    only, matching the bash original, which never inspects its exit code)."""
+    only, matching the bash original, which never inspects its exit code).
+    dirty_paths limits the uncommitted-change check to those pathspecs (default:
+    the whole tree), for a caller that reads only some file kinds."""
     if paths and paths[0] == "--":
         paths = paths[1:]
 
@@ -145,7 +147,7 @@ def diff_files(base: str, paths: List[str]) -> Union[List[str], str]:
         return f"unknown base ref '{base}'"
 
     status = subprocess.run(
-        ["git", "status", "--porcelain", "--untracked-files=normal"],
+        ["git", "status", "--porcelain", "--untracked-files=normal", *(["--", *dirty_paths] if dirty_paths else [])],
         capture_output=True, text=True, check=False,
     )
     if status.stdout.strip():

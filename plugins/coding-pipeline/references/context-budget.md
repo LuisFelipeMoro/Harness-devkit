@@ -9,6 +9,7 @@ stage after it.
 
 `hooks/context-budget.sh` measures the real fill from the session transcript and injects the
 instruction at 60% and 80%, so the ceiling no longer depends on the model estimating itself.
+On a harness that drops hook output (OpenCode) or has no hooks (generic), the 80% checkpoint is the operator's: watch the context figure and run the checkpoint by hand.
 
 - **Between tasks**: drop implementation code, test files, and completed tasks. Retain
   the plan, `evidence.md`, and every score.

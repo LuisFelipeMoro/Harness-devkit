@@ -1677,6 +1677,17 @@ ge_next; ge_stub 'echo "go: go.mod requires go >= 1.99 (running go 1.26.3; GOTOO
 ge_run "$GE_S" "$GE/m3" "$GE/m3/a.go" PATH="$GE/stub:$PATH"
 ge_check "go-edit-check: a too-new go directive is not a finding" "$GE_CTX" has "not checked:"
 
+ge_next; ge_stub 'echo "go: module lookup disabled by GOPROXY=off"; exit 1'
+ge_run "$GE_S" "$GE/m3" "$GE/m3/a.go" PATH="$GE/stub:$PATH"
+ge_check "go-edit-check: a disabled module lookup is not a finding" "$GE_CTX" has "not checked:"
+ge_check "go-edit-check: a disabled module lookup is not a finding" "$GE_CTX" lacks "found problems"
+
+# A timeout is not a result: the same package edited twice reports "not checked" both times.
+ge_next; ge_stub 'sleep 37'
+ge_run "$GE_S" "$GE/m3" "$GE/m3/a.go" PATH="$GE/stub:$PATH" DEVKIT_GO_CHECK_TIMEOUT=1
+ge_run "$GE_S" "$GE/m3" "$GE/m3/a.go" PATH="$GE/stub:$PATH" DEVKIT_GO_CHECK_TIMEOUT=1
+ge_check "go-edit-check: a repeated timeout is reported again" "$GE_CTX" has "not checked"
+
 # Dedup: the same broken file twice, then broken / clean / broken, then two packages.
 ge_mod "$GE/m4"; ge_vet_bad > "$GE/m4/a.go"; ge_next
 ge_run "$GE_S" "$GE/m4" "$GE/m4/a.go"; ge_run "$GE_S" "$GE/m4" "$GE/m4/a.go"

@@ -99,6 +99,12 @@ out=$(cd "$ms3" && PATH="$MSB:$PATH" SEL_MARK="$mark" python3 "$MS" --diff main 
 [ ! -e "$mark" ] || rc=97   # selene must never have started
 check "mutation-scan: uncommitted Go changes are unmeasured" 2 "$rc" "$out" "MUTATION: UNMEASURED — uncommitted changes"
 
+# An untracked note outside the Go files (a plan's notes.md) must not stop the scan.
+ms6="$W/ms6"; cp -R "$ms1" "$ms6"
+mkdir -p "$ms6/docs/plans/x" && printf 'notes\n' > "$ms6/docs/plans/x/notes.md"
+out=$(cd "$ms6" && PATH="$MSB:$PATH" SEL_ROWS="survived|p/a.go|6|conditionals|B" python3 "$MS" --diff main 2>&1); rc=$?
+check "mutation-scan: untracked non-Go files do not block the scan" 1 "$rc" "$out" "MUTANT: SURVIVED p/a.go:6 conditionals B"
+
 ms4="$W/ms4"; mkgit "$ms4"
 ( cd "$ms4" && git checkout -q -b feat/x && printf 'x\n' > README.md )
 gcommit "$ms4" "docs"
