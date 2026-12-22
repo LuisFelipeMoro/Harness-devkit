@@ -89,9 +89,8 @@ def parse_timebox() -> Optional[Tuple[str, int]]:
 
 
 def kill_group(proc: "subprocess.Popen[bytes]") -> None:
-    # Only while the leader is unreaped: a reaped leader frees its pid, and so the group id, for reuse.
-    if proc.poll() is not None:
-        return
+    # Also after a normal exit: a straggler left in the group dies with the leader (ESRCH: none left).
+    # The timeout and flood paths call this before proc.wait(), while the leader's pid is still held.
     try:
         os.killpg(proc.pid, signal.SIGKILL)
     except OSError:
@@ -128,6 +127,8 @@ def run_selene(files: List[str], db: str, top: str, timebox: str, seconds: int,
                 break
             except subprocess.TimeoutExpired:
                 pass
+            # soft cap: checked once per poll interval, so the output can overshoot `cap` by what
+            # selene writes in one POLL_SECONDS.
             size = os.path.getsize(out_path) + os.path.getsize(err_path)
             if size > cap:
                 kill_group(proc)

@@ -36,12 +36,27 @@ esac
 # cannot start, else the command's own status. Output goes to a temp file, not a pipe: a straggler
 # that escaped the group (setsid) and keeps the descriptor open cannot hold the hook past the leader.
 # The file is polled every 0.1 s: past 1 MiB the group is killed (output kept to that 1 MiB, exit 1),
-# so a flood cannot fill the disk for the length of the budget.
+# so a flood cannot fill the disk for the length of the budget. The 1 MiB cap is a soft cap: the
+# overshoot is at most what the child writes in one poll interval.
 run_limited() {
     python3 -I -c '
 import os, signal, subprocess, sys, tempfile, time
 CAP = 1 << 20  # bytes of output kept; a child past it is killed, not left to fill the disk
 t, d, cmd = float(sys.argv[1]), sys.argv[2], sys.argv[3:]
+p = None  # set once the child exists; the SIGTERM handler below reads it
+
+
+def on_term(*_):
+    # A terminated hook must not leave the leader or its group behind (mirrors mutation-scan.py).
+    if p is not None:
+        try:
+            os.killpg(p.pid, signal.SIGKILL)
+        except OSError:
+            pass
+    sys.exit(143)
+
+
+signal.signal(signal.SIGTERM, on_term)
 with tempfile.TemporaryFile() as f:
     try:
         p = subprocess.Popen(cmd, cwd=d, stdin=subprocess.DEVNULL, stdout=f,
@@ -54,6 +69,11 @@ with tempfile.TemporaryFile() as f:
     while True:
         try:
             p.wait(timeout=max(0.0, min(0.1, deadline - time.monotonic())))
+            # The leader exited on its own: a straggler left in its group dies with it (ESRCH: none left).
+            try:
+                os.killpg(p.pid, signal.SIGKILL)
+            except OSError:
+                pass
             break
         except subprocess.TimeoutExpired:
             pass
@@ -274,7 +294,7 @@ import re, sys
 t = sys.stdin.buffer.read().decode("utf-8", "replace")
 t = re.sub("[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e\u2066-\u2069]", "", t)
 sys.stdout.write("\n".join(l[:200] for l in t.split("\n")))
-' 2>/dev/null)" || clean="$(printf '%s' "$out" | LC_ALL=C tr -d '\000-\010\013-\037\177' | cut -c1-200)"
+' 2>/dev/null)" || clean="not checked: the output sanitiser (python3) failed, so the findings are withheld rather than shown unstripped"
 out="$clean"
 if [ "${#out}" -gt "$MAX_CHARS" ]; then
     out="${out:0:$MAX_CHARS}

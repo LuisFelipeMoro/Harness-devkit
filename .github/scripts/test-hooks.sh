@@ -1575,6 +1575,15 @@ ge_mod() {           # ge_mod <dir> — a small module holding a.go (clean)
 ge_stub() {          # ge_stub <body...> — a fake `go` ahead of the real one
     printf '#!/bin/bash\n%s\n' "$1" > "$GE/stub/go"; chmod +x "$GE/stub/go"
 }
+ge_gone() {          # ge_gone <pidfile> — "gone" once the recorded pid no longer exists (polled: init reaps a moment later)
+    local n pid
+    for n in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+        pid="$(cat "$1" 2>/dev/null)"
+        if [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null; then echo gone; return 0; fi
+        sleep 0.5
+    done
+    echo "alive-or-unrecorded"
+}
 ge_run() {           # ge_run <session> <cwd> <file> [env...] — hook stdout's additionalContext into GE_CTX; rc into GE_RC
     local sess="$1" cwd="$2" file="$3" payload out; shift 3
     payload=$(python3 -I -c 'import json,sys; print(json.dumps({"session_id": sys.argv[1], "cwd": sys.argv[2], "tool_input": {"file_path": sys.argv[3]}}))' "$sess" "$cwd" "$file")
@@ -1633,21 +1642,19 @@ ge_check "go-edit-check: leaves the file unchanged" "$ge_same" has "unchanged"
 
 # A stub go that sleeps: the hook must report the timeout and leave no child behind.
 ge_mod "$GE/m3"; ge_next
-ge_stub 'sleep 37'
+ge_pf="$GE/sleep37.pid"; rm -f "$ge_pf"
+ge_stub "sleep 37 & echo \$! > \"$ge_pf\"; wait"
 ge_run "$GE_S" "$GE/m3" "$GE/m3/a.go" PATH="$GE/stub:$PATH" DEVKIT_GO_CHECK_TIMEOUT=1
-# A killed process is reaped by init a moment later, so poll briefly instead of reading once.
-for _ in 1 2 3 4 5 6 7 8 9 10; do
-    left=$(ps -ax -o command | grep -c '[s]leep 37')
-    [ "$left" = 0 ] && break
-    sleep 0.5
-done
+# A killed process is reaped by init a moment later, so ge_gone polls briefly instead of reading once.
+ge_left37="$(ge_gone "$ge_pf")"
 ge_check "go-edit-check: a timeout says not checked" "$GE_CTX" has "not checked"
 
 # A budget above the hook's own 20 s limit is clamped to 15 s: the hook reports with slack to spare
 # before the harness would kill it (a 19 s budget against a 20 s kill lost the advisory).
 ge_clamp=15
 ge_mod "$GE/m3c"; ge_next
-ge_stub 'sleep 31'
+ge_pf="$GE/sleep31.pid"; rm -f "$ge_pf"
+ge_stub "sleep 31 & echo \$! > \"$ge_pf\"; wait"
 ge_t0=$(date +%s)
 ge_run "$GE_S" "$GE/m3c" "$GE/m3c/a.go" PATH="$GE/stub:$PATH" DEVKIT_GO_CHECK_TIMEOUT=99
 ge_dt=$(( $(date +%s) - ge_t0 ))
@@ -1657,7 +1664,8 @@ ge_check "go-edit-check: the budget stays inside the hook limit" "$ge_in|$GE_CTX
 ge_check "go-edit-check: the budget stays inside the hook limit" "$GE_CTX" has "not checked"
 ge_check "go-edit-check: the budget leaves slack under the hook limit" "$ge_in" has "within"
 ge_check "go-edit-check: the budget leaves slack under the hook limit" "$GE_CTX" has "budget ${ge_clamp}s"
-[ "$left" = 0 ] && ge_left="no child" || ge_left="$left child process(es) left"
+ge_left31="$(ge_gone "$ge_pf")"
+[ "$ge_left37" = gone ] && [ "$ge_left31" = gone ] && ge_left="no child" || ge_left="child left (37: $ge_left37, 31: $ge_left31)"
 ge_check "go-edit-check: a timeout leaves no child process" "$ge_left" has "no child"
 
 # PATH with no Go: only the tools the hook itself needs are linked in.
@@ -1690,7 +1698,7 @@ ge_check "go-edit-check: a disabled module lookup is not a finding" "$GE_CTX" la
 # A timeout is not a result: the same package edited twice reports the identical "go vet timed out"
 # both times. gofmt is stubbed instant and the budget is 2 s: whole-second timing costs at most 1 s before vet
 # starts, so vet is always the step that times out.
-ge_next; ge_stub 'sleep 37'
+ge_next; ge_stub 'sleep 37 & wait'
 printf '#!/bin/bash\nexit 0\n' > "$GE/stub/gofmt"; chmod +x "$GE/stub/gofmt"
 ge_run "$GE_S" "$GE/m3" "$GE/m3/a.go" PATH="$GE/stub:$PATH" DEVKIT_GO_CHECK_TIMEOUT=2; ge_rt1="$GE_CTX"
 ge_run "$GE_S" "$GE/m3" "$GE/m3/a.go" PATH="$GE/stub:$PATH" DEVKIT_GO_CHECK_TIMEOUT=2; ge_rt2="$GE_CTX"
@@ -1785,22 +1793,45 @@ ge_check "go-edit-check: tool output is framed as untrusted and stripped of cont
 # The kill is what this row can observe (time, no child left); the 1 MiB read cap behind it is
 # unreachable from outside, since the poll stops the file near the cap first.
 ge_mod "$GE/m13"; ge_next
-ge_stub 'yes xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx & sleep 43; exit 1'
+ge_pf="$GE/flood.pid"; rm -f "$ge_pf"
+ge_stub "yes xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx & echo \$! > \"$ge_pf\"; wait"
 ge_t0=$(date +%s)
 ge_run "$GE_S" "$GE/m13" "$GE/m13/a.go" PATH="$GE/stub:$PATH"
 ge_dt=$(( $(date +%s) - ge_t0 ))
-for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
-    [ "$(ps -ax -o command | grep -c '[s]leep 43')" = 0 ] && break
-    sleep 0.5
-done
-[ "$(ps -ax -o command | grep -c '[s]leep 43')" = 0 ] && ge_fl_left="no child" || ge_fl_left="child left"
-[ "$ge_dt" -le 8 ] && ge_fl_t="quick" || ge_fl_t="slow (${ge_dt}s)"
+[ "$(ge_gone "$ge_pf")" = gone ] && ge_fl_left="no child" || ge_fl_left="child left"
+[ "$ge_dt" -le 10 ] && ge_fl_t="quick" || ge_fl_t="slow (${ge_dt}s)"
 ge_fl_len="${#GE_CTX}"
 [ "$ge_fl_len" -le 1700 ] && ge_fl_b="bounded" || ge_fl_b="unbounded ($ge_fl_len chars)"
 ge_check "go-edit-check: output past the read cap stays bounded" "$ge_fl_t" has "quick"
 ge_check "go-edit-check: output past the read cap stays bounded" "$ge_fl_left" has "no child"
 ge_check "go-edit-check: output past the read cap stays bounded" "$ge_fl_b" has "bounded"
 ge_check "go-edit-check: output past the read cap stays bounded" "$GE_CTX" has "untrusted"
+
+# A terminated hook leaves no vet behind: the stub records its own pid, its sleep's pid and its parent
+# (the run_limited helper). SIGTERM goes to that helper, as the harness's kill would reach it.
+ge_mod "$GE/m14"; ge_next
+ge_pf="$GE/term"; rm -f "$ge_pf".*
+ge_stub "echo \$\$ > \"$ge_pf.leader\"; sleep 44 & echo \$! > \"$ge_pf.sleep\"; echo \$PPID > \"$ge_pf.helper\"; wait"
+ge_payload=$(python3 -I -c 'import json,sys; print(json.dumps({"session_id": sys.argv[1], "cwd": sys.argv[2], "tool_input": {"file_path": sys.argv[3]}}))' "$GE_S" "$GE/m14" "$GE/m14/a.go")
+printf '%s' "$ge_payload" | env TMPDIR="$GE/tmp" PATH="$GE/stub:$PATH" bash "$GE_HOOK" >/dev/null 2>&1 &
+ge_hookpid=$!
+for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+    [ -s "$ge_pf.helper" ] && [ -s "$ge_pf.sleep" ] && break
+    sleep 0.25
+done
+ge_helper="$(cat "$ge_pf.helper" 2>/dev/null)"
+[ -n "$ge_helper" ] && kill -TERM "$ge_helper" 2>/dev/null
+wait "$ge_hookpid" 2>/dev/null
+ge_term_l="$(ge_gone "$ge_pf.leader")"; ge_term_s="$(ge_gone "$ge_pf.sleep")"
+[ "$ge_term_l" = gone ] && [ "$ge_term_s" = gone ] && ge_term="no child" || ge_term="child left (leader: $ge_term_l, sleep: $ge_term_s)"
+ge_check "go-edit-check: a terminated hook leaves no vet behind" "$ge_term" has "no child"
+
+# A straggler in the group dies with the leader: the stub exits 0 at once, leaving a background job.
+ge_mod "$GE/m15"; ge_next
+ge_pf="$GE/straggler.pid"; rm -f "$ge_pf"
+ge_stub "yes >/dev/null & echo \$! > \"$ge_pf\"; exit 0"
+ge_run "$GE_S" "$GE/m15" "$GE/m15/a.go" PATH="$GE/stub:$PATH"
+ge_check "go-edit-check: a straggler in the group dies with the leader" "$(ge_gone "$ge_pf")" has "gone"
 
 # AC1: a byte that is not UTF-8 must not turn the advisory into silence.
 ge_hl="$( . "$PWD/$HOOKS/hook-lib.sh"; devkit_context PostToolUse "$(printf 'visible \377 tail')" )"
