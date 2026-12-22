@@ -17,6 +17,10 @@ accumulating beside its replacement. Anything else in settings.json is left alon
 It also sets top-level "autoCompactWindow" when the key is absent, so a flat install
 checkpoints before Claude Code compacts. An existing value is never overwritten.
 
+DEVKIT_MAIN_MODEL, when set to a valid model name, writes "model" once: only when the key is absent.
+An existing "model" is the operator's choice and is never changed. Unset, no "model" key is written.
+An invalid value fails closed (exit 1) before anything is written.
+
 --remove is the uninstall direction: it drops the same devkit-owned entries and writes nothing
 else, so foreign hooks and every other key survive. AUTO_COMPACT_WINDOW is left in place.
 
@@ -31,6 +35,10 @@ import sys
 # ceiling checkpoints room to fire first. The number is stated once in
 # plugins/coding-pipeline/references/thresholds.md ("Auto-compact window (flat install)").
 AUTO_COMPACT_WINDOW = 300000
+
+# A model alias or id: lower-case letters, digits, . and -, optionally ending in [1m]. Anything else
+# (spaces, a leading dash, shell metacharacters) is refused, because the value is written into a config file.
+MAIN_MODEL_RE = re.compile(r"[a-z][a-z0-9.-]{0,39}(\[1m\])?")
 
 
 def load_hook_graph(plugin_dir, hooks_home):
@@ -178,6 +186,12 @@ def main():
     merge(settings, graph, hooks_home, shipped)
     count = sum(len(v) for v in settings["hooks"].values())
 
+    main_model = os.environ.get("DEVKIT_MAIN_MODEL", "")
+    if main_model and not MAIN_MODEL_RE.fullmatch(main_model):
+        print(f"DEVKIT_MAIN_MODEL {main_model[:64]!r} is not a model name — settings.json was not changed.",
+              file=sys.stderr)
+        return 1
+
     window_set = "autoCompactWindow" not in settings
     if window_set:
         settings["autoCompactWindow"] = AUTO_COMPACT_WINDOW
@@ -185,14 +199,21 @@ def main():
         f"set autoCompactWindow to {AUTO_COMPACT_WINDOW}" if window_set
         else f"autoCompactWindow already {settings['autoCompactWindow']} — left unchanged"
     )
+    model_note = ""
+    if main_model:
+        if "model" in settings:
+            model_note = f"; model already {settings['model']!r} — left unchanged"
+        else:
+            settings["model"] = main_model
+            model_note = f"; set model to {main_model}"
 
     if dry_run:
         print(f"would wire {count} hook entr{'y' if count == 1 else 'ies'} into {settings_path}")
-        print(f"would {window_note}")
+        print(f"would {window_note}{model_note}")
         return 0
 
     write_settings(settings_path, settings)
-    print(f"✓ settings.json — {count} hook entries wired; {window_note}")
+    print(f"✓ settings.json — {count} hook entries wired; {window_note}{model_note}")
     return 0
 
 

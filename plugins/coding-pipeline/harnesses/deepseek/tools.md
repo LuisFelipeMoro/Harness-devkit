@@ -3,6 +3,8 @@
 Action ids are the neutral verbs of the action vocabulary (references/harness-actions.md). Hook matchers are
 written in Claude tool names; the DSH bridge lower-cases the tool names it reports, so the installer maps them
 (`harness.json` `tool_names`).
+Bridge behaviour (read from `@deepseek-ai/dsh-hooks-claude-code` 0.0.1-rc.5): exit 2 blocks with stderr; PostToolUse
+`additionalContext` JSON reaches the model; PreToolUse `additionalContext` is ignored; plain stdout is not delivered.
 
 | Item | Value |
 |---|---|

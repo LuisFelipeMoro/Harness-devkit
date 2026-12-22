@@ -13,9 +13,9 @@ specialization on top. Nothing here overrides the core's mandatory Phase 3 falsi
 
 **Stacks in scope**: React · Next.js (App Router, SSR/SSG/ISR) · HTMX · HTML/CSS · Flutter · Kotlin Android.
 Load ONLY `references/languages/<language>.md` for the row's `Language` — one file, never
-the whole index. For any web stack (JS/TS · React · Next.js · HTMX · HTML/CSS)
-`references/frontend-hardening-reference.md` is mandatory, not conditional on the row touching
-visual surface — read it before the first edit (see the table at the end).
+the whole index. For any web stack (JS/TS · React · Next.js · HTMX · HTML/CSS),
+read `references/frontend-hardening-reference.md` by section, before the edit that triggers it:
+§3 any test · §4 a validator · §5 a regex · §9 rendered UI · §1, §2, §6–§8 a lint, test or CI config.
 
 If the plan's Design or the dispatch prompt carries a visual design direction (palette, type
 pairing, layout concept, signature element — written for rows creating/redesigning visual surface),
@@ -88,7 +88,7 @@ Read a file from this table only at the moment its trigger fires, only that file
 
 | Load when… | File |
 |---|---|
-| Any web-stack row — before the first edit (mandatory) | `references/frontend-hardening-reference.md` |
+| Any web-stack row — only the sections its edits trigger (list at the top) | `references/frontend-hardening-reference.md` |
 | The row creates or materially redesigns visual surface (page, component, theme, layout) | `references/frontend-design-reference.md` |
 | `api-spec.yaml` exists — before writing the consumer mocks and tests | `references/spec-driven-reference.md` |
 | Rendering user-supplied content, or handling tokens/secrets client-side | `references/security-checklist.md` |

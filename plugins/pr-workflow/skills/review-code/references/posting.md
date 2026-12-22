@@ -58,10 +58,10 @@ The summary paragraph comes first, then one short paragraph per finding with its
 
 ## Summary (top of `body`)
 
-A short paragraph: what has to change, what is worth a look, and what couldn't be checked. Leave out any part with nothing to say, except that a sensor that did not run or a review with no spec is always stated. No score, severity counts or gate table; those stay in the terminal.
+A short paragraph: what has to change and what is worth a look, the way a colleague would say it. Leave out any part with nothing to say. What the review could not do — a gate or sensor that did not run, a missing spec — never reaches the PR: it was printed in the terminal, and it is the reviewer's problem, not the author's. No score, severity counts or gate table; those stay in the terminal too.
 
 ```text
-The retry loop needs to change before merge, because it can charge a customer twice. The cart total is worth a look too. I couldn't run the security scan here, so that part is unchecked.
+The retry loop needs to change before merge, because it can charge a customer twice. The cart total is worth a look too.
 ```
 
 ## Gaps

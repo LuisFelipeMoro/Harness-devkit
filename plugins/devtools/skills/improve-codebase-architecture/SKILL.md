@@ -18,12 +18,12 @@ Any refactor that follows is protected by a characterization test first: pin tod
    - Vocabulary: naming a cohesion, coupling or connascence finding: read `coding-pipeline/references/connascence.md` (once). Naming a finding or applying the deletion test to a suspected shallow module: read `references/deep-modules.md` (once) and use its vocabulary — module, interface, depth, seam, adapter, leverage, locality — in every finding from here on.
    - A credential-looking magic value (key, token, password, connection string) is cited by `file:symbol` only; its value is never quoted.
 3. **Cohesion.** Pick 2–3 recent `feat`/`fix` commits from `git log` that change business-rule code. Name each (short sha + subject) and state the count of files and folders that changed together, with their paths. No usable history → say `git history unavailable` and trace the domain's files by reading the code, labelled an estimate. Fewer than 2 business rules → count what exists and say so.
-4. **Rank and score.** Impact starts from the examples in the table below and moves one step up when it crosses a module boundary. Keep at most 7 findings in priority order; ties break by places affected, then lower effort. Each shows `file:symbol`, the cost as the project grows, the minimum fix, Effort (low/medium/high) and Impact (low/medium/high). More than 7 → keep the top 7 and one line naming the pattern behind the rest.
+4. **Rank and score.** Impact starts from the examples in the table below and moves one step up when it crosses a module boundary. Keep at most 7 findings in priority order; ties break by places affected, then lower effort. Each shows `file:symbol`, its simplify lens (reuse · simplification · efficiency · altitude), the cost as the project grows, the minimum fix named as the simpler form (delete, reuse `file:line`, stdlib, inline), Effort (low/medium/high) and Impact (low/medium/high). More than 7 → keep the top 7 and one line naming the pattern behind the rest.
 
    | Impact | Examples |
    |---|---|
    | high | domain logic in HTTP/DB layer · circular imports · unhandled errors on a mutation path · 3+ callers duplicating logic · file > 500 lines · cross-feature deep imports |
-   | medium | file 300–500 lines · inconsistent patterns in one layer · magic values |
+   | medium | file 300–500 lines · inconsistent patterns in one layer · magic values · redundant state · work repeated per request on a hot path |
    | low | naming inconsistency · minor duplication · dead code |
 
    Score 0–10: read `references/arch-report-reference.md` § Score rubric at this step, pick the anchor the evidence fits, adjust by at most ±1, clamped to 0–10, and justify in at most 3 sentences; do not inflate.

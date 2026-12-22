@@ -428,7 +428,13 @@ RC="$ROOT/plugins/pr-workflow/skills/review-code"
 out=$(cat "$RC/references/posting.md")
 check "review voice: posting.md leads with what breaks" 0 0 "$out" "Start with what actually breaks, then say how to fix it."
 check "review voice: seriousness is carried by wording" 0 0 "$out" "this needs to change before merge because"
-check "review voice: a skipped sensor is still stated in the summary" 0 0 "$out" "a sensor that did not run or a review with no spec is always stated"
+test_unrun_gates_out_of_pr() {  # the posted summary never names an unrun gate: the old 'always stated' sentence and 'I couldn't run' are gone
+    grep -qF -- 'never reaches the PR' "$RC/references/posting.md" &&
+        ! grep -qF -- 'a sensor that did not run or a review with no spec is always stated' "$RC/references/posting.md" &&
+        ! grep -qF -- "I couldn't run" "$RC/references/posting.md"
+}
+test_unrun_gates_out_of_pr; rc=$?
+check "review voice: unrun gates stay out of the PR" 0 "$rc"
 check "review voice: severity still decides the review event" 0 0 "$out" '`event`: `REQUEST_CHANGES` if any CRITICAL or hard-gate FAIL, else `COMMENT`'
 LC_ALL=C grep -qE '\[Standards\]|\[Spec\]|\[OWASP|Terse|Conventional Comments|score \{X\}|CRITICAL \{a\}|\xF0\x9F\x9F|\xF0\x9F\x94\xB4' "$RC/references/posting.md"; rc=$?
 check "review voice: posting.md has no label, emoji, old style or score template" 1 "$rc"
@@ -787,8 +793,8 @@ check "languages: error handling gaps filled" 0 "$rc"
 
 check_changelog_340() {  # the 3.4.0 section names the source paper and the resume protocol
     local sec bad=0 n
-    sec=$(awk '/^## \[3\.4\.0\]/{f=1;next} /^## \[/{f=0} f' "$ROOT/CHANGELOG.md")
-    [ -n "$sec" ] || { echo "no ## [3.4.0] section"; return 1; }
+    sec=$(grep -F -- '- **3.4.0**' "$ROOT/CHANGELOG.md")  # folded into Earlier releases since 5.1.0
+    [ -n "$sec" ] || { echo "no 3.4.0 line in Earlier releases"; return 1; }
     for n in effective-harnesses-for-long-running-agents tasks.json Resume; do
         printf '%s\n' "$sec" | grep -qF -- "$n" || { echo "[3.4.0] does not name $n"; bad=1; }
     done
@@ -819,7 +825,7 @@ check_gate_timeout_docs() {  # check_gate_timeout_docs <row> — the stall rule 
     miss="$miss$(gate_timeout_missing "$R/plugins/coding-pipeline/skills/code/references/loop.md" '`</dev/null`' '10 minutes is a stall')"
     miss="$miss$(gate_timeout_missing "$R/plugins/coding-pipeline/skills/validate-code/references/execution-and-report.md" '`</dev/null`' '10 minutes is a stall')"
     miss="$miss$(gate_timeout_missing "$R/plugins/coding-pipeline/references/thresholds.md" '`DEVKIT_GATE_TIMEOUT`, positive integer; unset or invalid → 900' '10 s per line (`DEVKIT_PUSH_STDIN_TIMEOUT`' 'Background run stall | 10 minutes with no change to its output file')"
-    sec=$(awk '/^## \[3\.4\.0\]/{f=1;next} /^## \[/{f=0} f' "$R/CHANGELOG.md")
+    sec=$(grep -F -- '- **3.4.0**' "$R/CHANGELOG.md")
     printf '%s\n' "$sec" | grep -qF -- 'DEVKIT_GATE_TIMEOUT' || miss="${miss}[CHANGELOG [3.4.0]: DEVKIT_GATE_TIMEOUT] "
     miss="$miss$(gate_timeout_missing "$R/README.md" 'DEVKIT_GATE_TIMEOUT')"
     if [ -z "$miss" ]; then pass=$((pass + 1)); else echo "FAIL: $row — missing: $miss"; fail=1; fi
@@ -1223,7 +1229,7 @@ check "verify parts: the moved suite passes unchanged" 0 "$rc"
 # hide in a file the runner never discovers or run twice.
 rc=0
 for part in bench break-run checkpoint-m classify-diff contracts debt-ledger diff-lib drive \
-    estimate-run falsification harness-metrics headless lang-detect security-scan spec-coverage \
+    estimate-run falsification harness-metrics headless lang-detect mutation-scan security-scan spec-coverage \
     tasks-state tautology-scan verdict; do
     [ -f "$ROOT/.github/scripts/verify-tests/test-$part.sh" ] || rc=1
 done
@@ -1450,3 +1456,115 @@ test_ci_actions_sha_pinned() {  # the real ci.yml pins every uses: to a SHA, and
 }
 test_ci_actions_sha_pinned; rc=$?
 check "hd_ci_actions_sha_pinned" 0 "$rc"
+
+# ── guides: T4 cost wording and the go tidy gate (devkit-cost-and-go-checks T4, AC7 · AC14 · AC19): prose rows ──
+pin_lines() {  # pin_lines <rel-to-plugin> <present|absent> <lines> — each non-empty line is, as a whole line, present or absent
+    local rel="$1" want="$2" line bad=0
+    while IFS= read -r line; do
+        [ -n "$line" ] || continue
+        if [ "$want" = present ]; then
+            grep -qxF -- "$line" "$ROOT/plugins/coding-pipeline/$rel" || { echo "$rel: missing '$line'"; bad=1; }
+        else
+            grep -qxF -- "$line" "$ROOT/plugins/coding-pipeline/$rel" && { echo "$rel: still has '$line'"; bad=1; }
+        fi
+    done <<< "$3"
+    [ "$bad" = 0 ]
+}
+test_guide_cost_pins() {  # every T4 wording line is in its guide, every replaced line is gone, STANDARDS.md within 6,098 tokens
+    local bad=0 std_on std_off fe_on fe_off rote_on rote_off qg_on pl_on pl_off va_on va_off tok
+    std_on=$(cat <<'EOF2'
+  (Explore, Plan: the checkable case); `explorer` always runs at tier `fast`. The dispatching
+  session attests that no prompt or command mutates state. They may fan out wider, up to the
+EOF2
+)
+    std_off=$(cat <<'EOF2'
+  (Explore, Plan: the checkable case). The dispatching session attests that each prompt forbids
+  mutation and that no shell command mutates state. Such subagents may fan out wider, up to the
+EOF2
+)
+    fe_on=$(cat <<'EOF2'
+the whole index. For any web stack (JS/TS · React · Next.js · HTMX · HTML/CSS),
+read `references/frontend-hardening-reference.md` by section, before the edit that triggers it:
+§3 any test · §4 a validator · §5 a regex · §9 rendered UI · §1, §2, §6–§8 a lint, test or CI config.
+| Any web-stack row — only the sections its edits trigger (list at the top) | `references/frontend-hardening-reference.md` |
+EOF2
+)
+    fe_off=$(cat <<'EOF2'
+the whole index. For any web stack (JS/TS · React · Next.js · HTMX · HTML/CSS)
+`references/frontend-hardening-reference.md` is mandatory, not conditional on the row touching
+visual surface — read it before the first edit (see the table at the end).
+| Any web-stack row — before the first edit (mandatory) | `references/frontend-hardening-reference.md` |
+EOF2
+)
+    rote_on='model: haiku'; rote_off='model: sonnet'
+    qg_on='| Tidy | `rtk go mod tidy -diff` | No diff *(needs Go ≥ 1.23; older toolchain: report `tidy: skipped (toolchain < 1.23)`)* |'
+    pl_on=$(cat <<'EOF2'
+**Rules**: no design without the codebase map · nothing reaches the human that `plan-reviewer` has not read · every AC and SEC row lands in a Test Case row, every Test Case row in exactly one Tasks row · every Tasks row is independently testable and reviewable · `Language` comes from the Technology decisions, never inferred · questions the plan cannot answer go to the human, never into the code. Load each reference only at the step that names it, and only the section named: `grep -n '^## '`, then a ranged read.
+Next: `/code docs/plans/{slug}/plan.md`. Claude asks first: run it now / you run it later / stop — recommending later, in a fresh session (the planning context here rides every `/code` turn), printing: switch the session to the standard tier (Claude Code: `/model sonnet`), then `/code docs/plans/{slug}/plan.md`. Autopilot, a script rather than a skill: `python3 scripts/drive.py --plan docs/plans/{slug}/plan.md` runs code → validate → review → security headless and stops before any push (`references/headless-runs.md`).
+EOF2
+)
+    pl_off=$(cat <<'EOF2'
+**Rules**: no design without the codebase map · nothing reaches the human that `plan-reviewer` has not read · every AC and SEC row lands in a Test Case row, every Test Case row in exactly one Tasks row · every Tasks row is independently testable and reviewable · `Language` comes from the Technology decisions, never inferred · questions the plan cannot answer go to the human, never into the code. Load each reference only at the step that names it.
+Next: `/code docs/plans/{slug}/plan.md`. Claude asks first: run it now / you run it later / stop. Autopilot, a script rather than a skill: `python3 scripts/drive.py --plan docs/plans/{slug}/plan.md` runs code → validate → review → security headless and stops before any push (`references/headless-runs.md`).
+EOF2
+)
+    va_on='**Rules**: every gate must pass before a change counts as done — a single failing gate blocks; duplication (≤ 3% introduced) runs once for the whole repo regardless of stack, because a duplicate passes every other gate; tests + coverage is the mandatory sensor and coverage is a floor, never the goal; exit 2 from any sensor is UNENFORCED, never a pass; an unmitigated CRITICAL security finding is always NOT READY; depth only ever escalates — `classify-diff.sh` sets the floor, `--full` raises it, nothing lowers it, and an unmeasured classification is full depth. Load each reference only at the step that names it, and only the section named: `grep -n '"'"'^## '"'"'`, then a ranged read.'
+    va_off='**Rules**: every gate must pass before a change counts as done — a single failing gate blocks; duplication (≤ 3% introduced) runs once for the whole repo regardless of stack, because a duplicate passes every other gate; tests + coverage is the mandatory sensor and coverage is a floor, never the goal; exit 2 from any sensor is UNENFORCED, never a pass; an unmitigated CRITICAL security finding is always NOT READY; depth only ever escalates — `classify-diff.sh` sets the floor, `--full` raises it, nothing lowers it, and an unmeasured classification is full depth. Load each reference only at the step that names it.'
+    pin_lines STANDARDS.md present "$std_on" || bad=1
+    pin_lines STANDARDS.md absent "$std_off" || bad=1
+    pin_lines agents/coder-frontend.md present "$fe_on" || bad=1
+    pin_lines agents/coder-frontend.md absent "$fe_off" || bad=1
+    pin_lines agents/rote-analytics.md present "$rote_on" || bad=1
+    pin_lines agents/rote-analytics.md absent "$rote_off" || bad=1
+    pin_lines references/quality-gate-reference.md present "$qg_on" || bad=1
+    pin_lines skills/planning/SKILL.md present "$pl_on" || bad=1
+    pin_lines skills/planning/SKILL.md absent "$pl_off" || bad=1
+    pin_lines skills/validate-code/SKILL.md present "$va_on" || bad=1
+    pin_lines skills/validate-code/SKILL.md absent "$va_off" || bad=1
+    tok=$(python3 "$ROOT/plugins/coding-pipeline/scripts/estimate-run.py" --guides --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["always_on"])') || return 1
+    [ "$tok" -le 6098 ] || { echo "STANDARDS.md $tok tokens > 6098"; bad=1; }
+    [ "$bad" = 0 ]
+}
+test_guide_cost_pins; rc=$?
+check "guides: cost rules are pinned" 0 "$rc"
+
+test_go_tidy_gate_listed() {  # the Go gate table names the tidy gate with its command and the Go 1.23 floor
+    local row
+    row=$(grep -F -- 'go mod tidy -diff' "$ROOT/plugins/coding-pipeline/references/quality-gate-reference.md") || return 1
+    case "$row" in *1.23*) ;; *) return 1 ;; esac
+}
+test_go_tidy_gate_listed; rc=$?
+check "guides: go tidy gate is listed" 0 "$rc"
+
+# --- /review-code simplify lens (T8, AC20–AC22): findings only, never applied
+test_reviewer_simplify_lens() {  # the lens names its four reads and the no-finding rule; the closing line and the three new smells are present
+    local R="$ROOT/plugins/coding-pipeline"
+    grep -qF -- 'Simplify lens' "$R/agents/reviewer.md" &&
+        grep -qF -- '**reuse**' "$R/agents/reviewer.md" && grep -qF -- '**simplification**' "$R/agents/reviewer.md" &&
+        grep -qF -- '**efficiency**' "$R/agents/reviewer.md" && grep -qF -- '**altitude**' "$R/agents/reviewer.md" &&
+        grep -qF -- 'no simpler form, no finding' "$R/agents/reviewer.md" &&
+        grep -qF -- 'Simplify: reuse {R} · simplification {S} · efficiency {E} · altitude {A}' "$R/agents/reviewer.md" &&
+        grep -qF -- '| **Redundant State** |' "$R/references/code-smells.md" &&
+        grep -qF -- '| **Needless Work** |' "$R/references/code-smells.md" &&
+        grep -qF -- '| **Dead Parameter** |' "$R/references/code-smells.md"
+}
+test_reviewer_simplify_lens; rc=$?
+check "review lens: reviewer carries the simplify lens" 0 "$rc"
+
+test_review_code_never_applies() {  # the Rules line, not elsewhere in the file, says the lens is in the Standards axis and is never applied
+    local rules
+    rules=$(grep -F -- '**Rules**' "$ROOT/plugins/pr-workflow/skills/review-code/SKILL.md") || return 1
+    case "$rules" in *'simplify lens'*'never applies them'*) ;; *) return 1 ;; esac
+}
+test_review_code_never_applies; rc=$?
+check "review lens: review-code says it never applies" 0 "$rc"
+
+# --- /improve-codebase-architecture simplify lens (T9, AC23): each finding names the simpler form
+test_arch_simplify_lens() {  # the rank step names the simpler form, the medium impact row names redundant state, the map prompt has list 10
+    local D="$ROOT/plugins/devtools/skills/improve-codebase-architecture"
+    grep -qF -- 'simpler form' "$D/SKILL.md" &&
+        grep -F -- '| medium |' "$D/SKILL.md" | grep -qF -- 'redundant state' &&
+        grep -qF -- '10. Simplify:' "$D/references/arch-report-reference.md"
+}
+test_arch_simplify_lens; rc=$?
+check "review lens: architecture findings name the simpler form" 0 "$rc"

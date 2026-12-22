@@ -25,15 +25,21 @@ when no run of that mode is recorded.
 --guides --check gates each guide's own size against the `## Guide budgets` table in
 thresholds.md (CI runs it). Exit 1 — a guide is over its budget.
 
-Usage: estimate-run.py --plan <docs/plans/{slug}/plan.md>
+--main-tier <fast|standard|deep> prices the main session: Inline's work runs at the main
+tier's price, a coder's at fast's. Inline is recommended only when the size rule holds and its
+price-weighted cost is no higher than Sequential's. Without the flag the recommendation is the
+token rule alone, and the output says price not considered.
+
+Usage: estimate-run.py --plan <docs/plans/{slug}/plan.md> [--main-tier fast|standard|deep]
        estimate-run.py --guides [--root DIR] [--json] [--baseline FILE]
        estimate-run.py --guides --check [--root DIR] [--budgets FILE]
 Exit 0 — table printed, or within budget.
-Exit 2 — plan missing, no Tasks table, a malformed row, a duplicate ID or an unknown
-         dependency; for --guides, a guide file in the dispatch graph that cannot be read;
+Exit 2 — plan missing, no Tasks table, a malformed row, a duplicate ID, an unknown
+         dependency or an unknown --main-tier; for --guides, a guide file in the dispatch graph that cannot be read;
          for --check, a missing or malformed budget table or a graph file with no budget.
          "Could not estimate" is never printed as an estimate.
 """
+import argparse
 import json
 import os
 import re
@@ -98,6 +104,13 @@ PARALLEL_MERGE_PER_ROW = Const(6_000, 0)
 SPREAD = Const((0.7, 1.4), 0)
 MAX_WRITERS = 3          # STANDARDS.md Sub-agent Discipline: never 4+ writers in a turn
 SINGLE_CODER_WARN_ROWS = 4
+
+# Relative price per token of each main tier, and of a coder (always fast). Dated constant:
+# list prices checked 2026-12-21 (Haiku 5.5 over 100k $0.50/$2.50, Sonnet 5.5 $2/$10,
+# Opus 5.5 $4/$20 — ratio 1:4:8). Haiku's over-100k rate is used so the comparison does not
+# flatter the coder. Re-check when the prices change.
+MAIN_PRICE = {"fast": 5, "standard": 20, "deep": 40}
+CODER_PRICE = MAIN_PRICE["fast"]
 
 
 def fail(msg):
@@ -176,9 +189,9 @@ def rng(n, spread):
     return f"{fmt(n * low)}–{fmt(n * high)}"
 
 
-def estimate(argv):
+def estimate(plan, main_tier):
     try:
-        rows = tasks_state.parse(argv[1])
+        rows = tasks_state.parse(plan)
     except tasks_state.TableError as e:
         fail(str(e))
     n = len(rows)
@@ -201,7 +214,18 @@ def estimate(argv):
     parallel = sequential + PARALLEL_MERGE_PER_ROW.value * len(safe)
     parallel_k = sequential_k + [PARALLEL_MERGE_PER_ROW]
 
-    if n <= 2 and files <= 4:
+    fits = n <= 2 and files <= 4
+    if main_tier is None:
+        price_note = "Price: price not considered (no --main-tier; token rule only)"
+        inline_ok = fits
+    else:
+        w = MAIN_PRICE[main_tier]
+        inline_cost = inline * w
+        seq_cost = main_rows * w + CODER_DISPATCH.value * n * CODER_PRICE
+        inline_ok = fits and inline_cost <= seq_cost
+        price_note = (f"Price: main tier {main_tier} (×{w}) — Inline {fmt(inline_cost)} vs "
+                      f"Sequential {fmt(seq_cost)} price-weighted tokens")
+    if inline_ok:
         rec = "Inline"
     elif len(safe) >= 2:
         rec = "Parallel coders"
@@ -221,7 +245,7 @@ def estimate(argv):
     ]
     options.sort(key=lambda o: o[0] != rec)
 
-    print(f"Plan: {argv[1]} · {n} rows · {files} files · {tests} test rows")
+    print(f"Plan: {plan} · {n} rows · {files} files · {tests} test rows")
     print()
     runs = headless.load_runs(".")
     print("| Mode | Coder dispatches | Tokens | Basis | Measured $ | Notes |")
@@ -229,6 +253,9 @@ def estimate(argv):
     for name, d, t, spread, used, note in options:
         mark = " (recommended)" if name == rec else ""
         print(f"| {name}{mark} | {d} | {rng(t, spread)} | {basis(used)} | {measured_cost(name, runs)} | {note} |")
+    print()
+    print(price_note)
+    print("Final proof adds at least 1 coder dispatch (falsification of every row, on the final tree), not in the rows above.")
     print()
     print("Parallel-safe: " + (", ".join(safe) if safe else "none"))
     for rid, why in reasons.items():
@@ -472,10 +499,16 @@ def guides(argv):
 def main(argv):
     if argv and argv[0] == "--guides":
         return guides(argv)
-    if len(argv) != 2 or argv[0] != "--plan":
-        print("usage: estimate-run.py --plan <plan.md> | --guides [--root DIR] [--json] [--baseline FILE]", file=sys.stderr)
-        sys.exit(2)
-    return estimate(argv)
+    parser = argparse.ArgumentParser(
+        prog="estimate-run.py", add_help=False, allow_abbrev=False,
+        usage="estimate-run.py --plan <plan.md> [--main-tier fast|standard|deep] | --guides [--root DIR] [--json] [--baseline FILE]",
+    )
+    parser.add_argument("--plan", required=True)
+    parser.add_argument("--main-tier", default=None)
+    args = parser.parse_args(argv)  # a usage error exits 2
+    if args.main_tier is not None and args.main_tier not in MAIN_PRICE:
+        fail(f"unknown --main-tier '{args.main_tier}' (use fast, standard or deep)")
+    return estimate(args.plan, args.main_tier)
 
 
 if __name__ == "__main__":

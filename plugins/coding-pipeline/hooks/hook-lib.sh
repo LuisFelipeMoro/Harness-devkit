@@ -117,10 +117,28 @@ devkit_state_dir() {
     # Session ids come from the harness; keep only path-safe characters.
     sid="$(printf '%s' "$sid" | tr -cd 'A-Za-z0-9_-')"
     local dir="${TMPDIR:-/tmp}/harness-devkit/${sid:-nosession}"
+    # A pre-planted symlink or a folder another user owns would redirect or leak the writes.
+    if [ -L "${dir%/*}" ] || [ -L "$dir" ]; then return 1; fi
     mkdir -p "$dir" 2>/dev/null || return 1
+    if [ ! -O "$dir" ] || [ ! -O "${dir%/*}" ]; then return 1; fi
     # Snapshots hold branch names, file paths and commit subjects; TMPDIR is not
     # per-user on every system.
     chmod 700 "$dir" 2>/dev/null
     chmod 700 "${dir%/*}" 2>/dev/null
     printf '%s' "$dir"
+}
+
+# devkit_context <PreToolUse|PostToolUse> <text> — print one advisory the model reads.
+# Claude Code feeds a hook's plain stdout to the transcript, not to the model; only
+# hookSpecificOutput.additionalContext reaches it. Both arguments go to Python as argv,
+# so the text is never interpolated into code; json.dumps escapes quotes and newlines.
+# No python3: prints nothing and returns 0, because an advisory must never block a tool call.
+devkit_context() {
+    python3 -c '
+import json, os, sys
+event = sys.argv[1]
+# argv decodes bad bytes to lone surrogates, which cannot be printed: replace them visibly instead of dropping the advisory.
+text = os.fsencode(sys.argv[2]).decode("utf-8", "replace")
+print(json.dumps({"hookSpecificOutput": {"hookEventName": event, "additionalContext": text}}, ensure_ascii=False))
+' "$1" "$2" 2>/dev/null || return 0
 }
