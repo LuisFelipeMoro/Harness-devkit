@@ -244,7 +244,7 @@ function toolHooks(config, deps, cwd) {
       pending.set(event.callID, { args: event.input ?? event.args, advisories });
     },
     after: async (event, sink) => {
-      const before = event.callID === undefined ? undefined : pending.get(event.callID);
+      const before = pending.get(event.callID);
       pending.delete(event.callID);
       const args = event.input ?? event.args ?? before?.args;
       const { advisories } = await runEntries(config.hooks.PostToolUse, { ...event, args }, cwd, config, deps, false);

@@ -70,6 +70,8 @@ with tempfile.TemporaryFile() as f:
         try:
             p.wait(timeout=max(0.0, min(0.1, deadline - time.monotonic())))
             # The leader exited on its own: a straggler left in its group dies with it (ESRCH: none left).
+            # shortcut: the leader is already reaped, so its pgid could in theory belong to a new process; the window is
+            # microseconds and a group id is not reused while any member lives, upgrade to waitid(WNOWAIT) if Python gains it on macOS.
             try:
                 os.killpg(p.pid, signal.SIGKILL)
             except OSError:

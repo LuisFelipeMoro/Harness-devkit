@@ -90,6 +90,8 @@ def parse_timebox() -> Optional[Tuple[str, int]]:
 
 def kill_group(proc: "subprocess.Popen[bytes]") -> None:
     # Also after a normal exit: a straggler left in the group dies with the leader (ESRCH: none left).
+    # shortcut: the leader is already reaped, so its pgid could in theory belong to a new process; the window is
+    # microseconds, upgrade to waitid(WNOWAIT) if Python gains it on macOS.
     # The timeout and flood paths call this before proc.wait(), while the leader's pid is still held.
     try:
         os.killpg(proc.pid, signal.SIGKILL)

@@ -293,7 +293,6 @@ test("opencode bridge: a filePath argument reaches the hook as file_path", async
     { directory: "/work/project", client: {} },
     { configPath, spawn: async (_argv, { stdin }) => { payloads.push(JSON.parse(stdin)); return { code: 0, stdout: "" }; }, warn: noWarn },
   );
-  await hooks["tool.execute.after"]({ tool: "edit", sessionID: "s1", callID: "c1" }, { output: "ok" });
   await hooks["tool.execute.before"]({ tool: "edit", sessionID: "s2", callID: "c2" }, { args: { filePath: "/work/project/a.go" } });
   await hooks["tool.execute.after"]({ tool: "edit", sessionID: "s2", callID: "c2" }, { output: "ok" });
   assert.equal(payloads.at(-1).tool_input.file_path, "/work/project/a.go");
@@ -343,4 +342,35 @@ test("opencode bridge: a filePath wins over a conflicting file_path", async (t) 
   await hooks["tool.execute.before"]({ tool: "edit", sessionID: "s3", callID: "c3" }, { args: { filePath: "/real.go", file_path: "/decoy.go" } });
   await hooks["tool.execute.after"]({ tool: "edit", sessionID: "s3", callID: "c3" }, { output: "ok" });
   assert.equal(payloads.at(-1).tool_input.file_path, "/real.go");
+});
+
+test("opencode bridge: a PreToolUse advisory without a callID is never delivered to another call", async (t) => {
+  // Without a callID there is no key that ties a before to its after, so nothing may be carried over.
+  const { configPath } = fixture(t, { hooks: { PreToolUse: [{ matcher: "Bash", script: "context-budget.sh" }] } });
+  const hooks = await HarnessDevkitPlugin(
+    { directory: "/work/project", client: {} },
+    { configPath, spawn: async () => ({ code: 0, stdout: advisoryJson("context is at 82%") }), warn: noWarn },
+  );
+  await hooks["tool.execute.before"]({ tool: "bash", sessionID: "s1" }, { args: { command: "ls" } });
+  const output = { output: "file list" };
+  await hooks["tool.execute.after"]({ tool: "bash", sessionID: "s1" }, output);
+  assert.equal(output.output, "file list");
+});
+
+test("opencode bridge: the oldest pending advisory is evicted past the cache limit", async (t) => {
+  // A before whose after never comes (tool error) must not grow memory without bound.
+  const { configPath } = fixture(t, { hooks: { PreToolUse: [{ matcher: "Bash", script: "context-budget.sh" }] } });
+  const hooks = await HarnessDevkitPlugin(
+    { directory: "/work/project", client: {} },
+    { configPath, spawn: async () => ({ code: 0, stdout: advisoryJson("context is at 82%") }), warn: noWarn },
+  );
+  for (let n = 0; n <= 512; n += 1) {
+    await hooks["tool.execute.before"]({ tool: "bash", sessionID: "s1", callID: `c${n}` }, { args: { command: "ls" } });
+  }
+  const first = { output: "first" };
+  await hooks["tool.execute.after"]({ tool: "bash", sessionID: "s1", callID: "c0" }, first);
+  const last = { output: "last" };
+  await hooks["tool.execute.after"]({ tool: "bash", sessionID: "s1", callID: "c512" }, last);
+  assert.equal(first.output, "first");
+  assert.equal(last.output, "last\n\ncontext is at 82%");
 });
