@@ -1642,6 +1642,16 @@ for _ in 1 2 3 4 5 6 7 8 9 10; do
     sleep 0.5
 done
 ge_check "go-edit-check: a timeout says not checked" "$GE_CTX" has "not checked"
+
+# A budget above the hook's own 20 s limit is clamped: the hook reports before the harness would kill it.
+ge_mod "$GE/m3c"; ge_next
+ge_stub 'sleep 31'
+ge_t0=$(date +%s)
+ge_run "$GE_S" "$GE/m3c" "$GE/m3c/a.go" PATH="$GE/stub:$PATH" DEVKIT_GO_CHECK_TIMEOUT=99
+ge_dt=$(( $(date +%s) - ge_t0 ))
+[ "$ge_dt" -le 21 ] && ge_in="within" || ge_in="over (${ge_dt}s)"
+ge_check "go-edit-check: the budget stays inside the hook limit" "$ge_in|$GE_CTX" has "within|not checked"
+ge_check "go-edit-check: the budget stays inside the hook limit" "$GE_CTX" has "not checked"
 [ "$left" = 0 ] && ge_left="no child" || ge_left="$left child process(es) left"
 ge_check "go-edit-check: a timeout leaves no child process" "$ge_left" has "no child"
 
@@ -1695,11 +1705,41 @@ ge_run "$GE_S" "$GE/m6" "$GE/m6/a.go" PATH="$GE/stub:$PATH" GOFLAGS="-mod=mod -c
 ge_check "go-edit-check: a vendored module uses vendor mode" "$GE_CTX" has "GOFLAGS=-count=1 -mod=vendor"
 ge_check "go-edit-check: a vendored module uses vendor mode" "$GE_CTX" lacks "-mod=readonly"
 
-# SEC-2: a path with shell syntax in its name stays one argument.
+# SEC-2: a path with shell syntax in its name reaches gofmt as exactly one argument, and no shell runs it.
 ge_mod "$GE/m7"; ge_clean > "$GE/m7/x; touch pwned.go"; ge_next
+ge_rec="$GE/argv.rec"; rm -f "$ge_rec"
+printf '#!/bin/bash\n{ printf "gofmt cwd=%%s argc=%%s\\n" "$PWD" "$#"; for a in "$@"; do printf "arg=[%%s]\\n" "$a"; done; } >> "%s"\n' "$ge_rec" > "$GE/stub/gofmt"
+chmod +x "$GE/stub/gofmt"
+ge_stub "true"
 ge_run "$GE_S" "$GE/m7" "$GE/m7/x; touch pwned.go" PATH="$GE/stub:$PATH"
+rm -f "$GE/stub/gofmt"
 ge_pwn="absent"; { [ -e "$GE/m7/pwned.go" ] || [ -e "$GE/m7/pwned" ] || [ -e "$PWD/pwned" ]; } && ge_pwn="created"
+ge_argv="$(cat "$ge_rec" 2>/dev/null)"
 ge_check "go-edit-check: a hostile path stays an argument" "$ge_pwn" has "absent"
+ge_check "go-edit-check: a hostile path stays an argument" "$ge_argv" has "argc=2
+arg=[-l]
+arg=[$GE/m7/x; touch pwned.go]"
+ge_check "go-edit-check: a hostile path stays an argument" "$ge_argv" has "gofmt cwd=$(cd "$GE/m7" && pwd -P)"
+
+# A codex apply_patch payload names the file in the patch body; the hook must check that file.
+ge_mod "$GE/m8"; ge_vet_bad > "$GE/m8/a.go"; ge_next
+ge_patch=$(python3 -I -c 'import json,sys; print(json.dumps({"session_id": sys.argv[1], "cwd": sys.argv[2], "tool_name": "apply_patch", "tool_input": {"command": "*** Begin Patch\n*** Add File: a.go\n+package p\n*** End Patch\n"}}))' "$GE_S" "$GE/m8")
+ge_out=$(printf '%s' "$ge_patch" | env TMPDIR="$GE/tmp" bash "$GE_HOOK" 2>/dev/null); GE_RC=$?
+GE_RAW="$ge_out"
+GE_CTX=$(printf '%s' "$ge_out" | python3 -I -c 'import json,sys
+t = sys.stdin.read()
+if t.strip():
+    print(json.loads(t)["hookSpecificOutput"]["additionalContext"])')
+ge_check "go-edit-check: a codex patch is checked" "$GE_CTX" has "wrong type"
+
+# A state folder that is a symlink is refused: the hook still exits 0 and writes nothing through the link.
+ge_mod "$GE/m10"; ge_vet_bad > "$GE/m10/a.go"
+mkdir -p "$GE/tmp/harness-devkit" "$GE/linktarget"
+ln -s "$GE/linktarget" "$GE/tmp/harness-devkit/gelink"
+ge_run "gelink" "$GE/m10" "$GE/m10/a.go"
+ge_thru="$(find "$GE/linktarget" -mindepth 1 2>/dev/null | head -1)"
+ge_check "hook-lib: a symlinked state folder is refused" "${ge_thru:-nothing written}" has "nothing written"
+ge_check "hook-lib: a symlinked state folder is refused" "$GE_CTX" has "wrong type"
 
 rm -rf "$GE"
 

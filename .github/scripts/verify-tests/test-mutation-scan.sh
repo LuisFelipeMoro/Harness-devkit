@@ -83,6 +83,11 @@ MUTATION: UNMEASURED"
 out=$(cd "$ms1" && PATH="$MSB:$PATH" SEL_EXIT=1 python3 "$MS" --diff main 2>&1); rc=$?
 check "mutation-scan: a selene failure is unmeasured" 2 "$rc" "$out" "MUTATION: UNMEASURED — selene exited 1"
 
+run_ms "$ms1" "survived|other/z.go|6|conditionals|Z"
+check "mutation-scan: rows that match no changed file are unmeasured" 2 "$rc" "$out" "MUTATION: UNMEASURED — selene's results name none of the changed Go files"
+run_ms "$ms1" ""
+check "mutation-scan: an empty result for a Go diff is unmeasured" 2 "$rc" "$out" "MUTATION: UNMEASURED — selene recorded no mutants for this diff"
+
 out=$(cd "$ms1" && PATH="$MSB:$PATH" SEL_NOTABLE=1 python3 "$MS" --diff main 2>&1); rc=$?
 check "mutation-scan: an unreadable database is unmeasured" 2 "$rc" "$out" "MUTATION: UNMEASURED"
 

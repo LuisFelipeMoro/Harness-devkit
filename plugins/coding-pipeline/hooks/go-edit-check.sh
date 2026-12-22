@@ -26,6 +26,8 @@ LIMIT="${DEVKIT_GO_CHECK_TIMEOUT:-15}"
 case "$LIMIT" in
     ''|*[!0-9]*|0) LIMIT=15 ;;
 esac
+# The hook limit in hooks.json is 20 s; a longer budget would have the harness kill the hook mid-run.
+[ "${#LIMIT}" -le 3 ] && [ "$LIMIT" -le 19 ] || LIMIT=19
 
 # run_limited <seconds> <dir> <cmd> [args...] — runs the command in its own process group, stdout and
 # stderr merged on stdout. Exit 124 when the time runs out (the whole group is killed), 127 when it

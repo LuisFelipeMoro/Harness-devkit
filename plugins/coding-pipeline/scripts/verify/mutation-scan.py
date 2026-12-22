@@ -80,8 +80,16 @@ def parse_timebox() -> Optional[Tuple[str, int]]:
     return raw, int(m.group(1)) * UNITS[m.group(2)]
 
 
+def kill_group(pgid: int) -> None:
+    try:
+        os.killpg(pgid, signal.SIGKILL)
+    except OSError:
+        pass
+
+
 def run_selene(files: List[str], db: str, top: str, timebox: str, seconds: int) -> Tuple[Optional[str], str]:
     """(stdout, "") on exit 0, else (None, reason). The whole process group is killed on a hard timeout."""
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
     proc = subprocess.Popen(
         ["selene", "-db", db, "-json", "-timebox", timebox, *files],
         cwd=top, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True,
@@ -89,9 +97,12 @@ def run_selene(files: List[str], db: str, top: str, timebox: str, seconds: int) 
     try:
         out, err = proc.communicate(timeout=seconds + KILL_GRACE_SECONDS)
     except subprocess.TimeoutExpired:
-        os.killpg(proc.pid, signal.SIGKILL)
+        kill_group(proc.pid)
         proc.communicate()
         return None, "selene did not stop within its time limit"
+    finally:
+        # Interrupt, SIGTERM or normal exit: nothing selene started may outlive this script.
+        kill_group(proc.pid)
     if proc.returncode != 0:
         tail = err.decode("utf-8", errors="replace").strip().splitlines()[-1:] or [""]
         return None, f"selene exited {proc.returncode}: {tail[0]}".rstrip(": ")
@@ -115,8 +126,7 @@ def read_mutants(db: str) -> Union[str, list]:
         con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
         try:
             return con.execute(
-                "SELECT status, file, line, mutator, function_name FROM selene "
-                "WHERE status IN ('survived', 'uncovered')"
+                "SELECT status, file, line, mutator, function_name FROM selene"
             ).fetchall()
         finally:
             con.close()
@@ -180,9 +190,13 @@ def main(argv: List[str]) -> int:
         for s in spellings(f, top):
             by_spelling.setdefault(s, f)
     found = []
+    matched = 0
     for status_, rfile, line, mutator, function in rows:
         key = by_spelling.get(rfile) or by_spelling.get(os.path.normpath(rfile))
-        if key is None or line not in added[key]:
+        if key is None:
+            continue
+        matched += 1
+        if status_ not in ("survived", "uncovered") or line not in added[key]:
             continue
         found.append((os.path.relpath(key, top), int(line), status_.upper(), mutator, function or ""))
     for rel, line, st, mutator, function in sorted(found):
@@ -190,6 +204,12 @@ def main(argv: List[str]) -> int:
 
     if report.get("timebox_expired"):
         return unmeasured("selene's time limit expired before every mutant ran")
+    # A clean run still records its killed mutants: no rows, or rows for none of the scanned files,
+    # means the results were not about this diff, so "no survivors" would be an empty claim.
+    if not rows:
+        return unmeasured("selene recorded no mutants for this diff")
+    if matched == 0:
+        return unmeasured("selene's results name none of the changed Go files")
     return 1 if found else 0
 
 
