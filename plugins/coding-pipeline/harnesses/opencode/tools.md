@@ -3,7 +3,7 @@
 Action ids are the neutral verbs of the action vocabulary (references/harness-actions.md). OpenCode has no
 `AskUserQuestion`, `Agent` or `TaskCreate` tools under those names; each row names what OpenCode does instead.
 Hook matchers are written in Claude tool names; the plugin maps OpenCode tool names to them before matching, and `filePath` arguments to `file_path`.
-A hook advisory (`additionalContext` JSON) is appended to the tool result text, because that text is what the model reads next.
+A hook advisory (`additionalContext` JSON) is appended to the tool result text, because that text is what the model reads next. This holds for hosts that load the `HarnessDevkitPlugin` export; the `{id, setup}` plugin shape receives no result text, so it delivers none.
 
 | Action | OpenCode | Fallback (degradable) |
 |---|---|---|

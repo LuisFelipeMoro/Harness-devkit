@@ -45,7 +45,7 @@ const toClaudeName = (ocName, toolMap) =>
 function toClaudeInput(raw) {
   if (raw === null || typeof raw !== "object" || !Object.hasOwn(raw, "filePath")) return raw ?? {};
   const { filePath, ...rest } = raw;
-  return { file_path: filePath, ...rest };
+  return { ...rest, file_path: filePath };
 }
 
 function toClaudePayload(event, sessionId, cwd, toolMap = DEFAULT_TOOL_MAP) {
@@ -219,9 +219,14 @@ async function runEntries(entries, event, cwd, config, deps, blocking) {
 
 // appendAdvisories — OpenCode has no additionalContext channel; the tool result text is what the
 // model reads next, so advisories are appended to it. A sink without a text result is left alone.
+// The text is model-visible, so it is stripped of control and bidi characters and capped in total.
+const ADVISORY_CAP = 8192;
+const CONTROL_CHARS = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g;
 function appendAdvisories(sink, advisories) {
   if (advisories.length === 0 || sink === null || typeof sink !== "object" || typeof sink.output !== "string") return;
-  sink.output = [sink.output, ...advisories].filter((part) => part !== "").join("\n\n");
+  let text = advisories.map((a) => a.replace(CONTROL_CHARS, "")).join("\n\n");
+  if (text.length > ADVISORY_CAP) text = `${text.slice(0, ADVISORY_CAP)}\n[advisory truncated]`;
+  sink.output = [sink.output, text].filter((part) => part !== "").join("\n\n");
 }
 
 // toolHooks — the PreToolUse/PostToolUse bridge, shared by the V2 setup and the V1 named export.
@@ -229,18 +234,18 @@ function appendAdvisories(sink, advisories) {
 // and the call's args are kept until the same call's `after`, which delivers it with the result.
 function toolHooks(config, deps, cwd) {
   const pending = new Map();
-  const keyOf = (event) => event.callID ?? `${event.sessionID ?? ""}:${event.tool}`;
+  // Only a callID ties a `before` to its `after`; without one a pending entry could reach another call's result.
   return {
     before: async (event) => {
       const { blocked, advisories } = await runEntries(config.hooks.PreToolUse, event, cwd, config, deps, true);
       if (blocked !== null) throw new Error(blocked);
+      if (event.callID === undefined) return;
       if (pending.size >= CHILD_SESSION_CACHE_MAX) pending.delete(pending.keys().next().value);
-      pending.set(keyOf(event), { args: event.input ?? event.args, advisories });
+      pending.set(event.callID, { args: event.input ?? event.args, advisories });
     },
     after: async (event, sink) => {
-      const key = keyOf(event);
-      const before = pending.get(key);
-      pending.delete(key);
+      const before = event.callID === undefined ? undefined : pending.get(event.callID);
+      pending.delete(event.callID);
       const args = event.input ?? event.args ?? before?.args;
       const { advisories } = await runEntries(config.hooks.PostToolUse, { ...event, args }, cwd, config, deps, false);
       appendAdvisories(sink, [...(before?.advisories ?? []), ...advisories]);

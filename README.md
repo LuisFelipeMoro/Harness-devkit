@@ -450,9 +450,9 @@ Some limits differ by harness:
 - **OpenCode permissions:** OpenCode headless stages pass no approve-all flag, so tools run under your OpenCode
   permission config ([permissions](https://opencode.ai/docs/permissions)). A `deny` rule holds in a headless run,
   and an `ask` that nobody answers waits until the stage timeout stops it.
-- **Hook output:** advisories are JSON `additionalContext`. Claude Code and Codex read it from stdout (PostToolUse
-  everywhere; PreToolUse on both). OpenCode has no such channel, so its plugin appends each advisory to the tool result
-  text. DeepSeek's bridge (read from its source, not run) delivers it on PostToolUse and ignores it on PreToolUse, so
+- **Hook output:** advisories are JSON `additionalContext`. Claude Code and Codex read it from stdout on both events.
+  OpenCode has no such channel, so its plugin appends each advisory to the tool result text (hosts that load the
+  named `HarnessDevkitPlugin` export; the other plugin shape passes no result text and gets none). DeepSeek's bridge (read from its source, not run) delivers it on PostToolUse and ignores it on PreToolUse, so
   `dispatch-budget` is dropped there. Codex has no dispatch hook, so `dispatch-budget` never runs under it. The generic
   harness wires no hooks: the 80% context checkpoint is yours to run by hand.
 

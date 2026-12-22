@@ -72,9 +72,9 @@ def hooks_doc(spec: HarnessSpec, core: Path, notes: list[str], dialect: HookDial
             for hook in group.get("hooks", []):
                 script = script_of(event, hook)
                 source = source_text(core / "hooks" / script)
-                # A script that prints a JSON advisory on stdout (devkit_context) must keep stdout: Codex reads
+                # A script that calls devkit_context (a JSON advisory on stdout, not a mention in a comment) must keep stdout: Codex reads
                 # additionalContext there and ignores plain stdout, so a stderr wrapper would drop the advisory.
-                wrapped = event in dialect.stderr_events and "devkit_context" not in source
+                wrapped = event in dialect.stderr_events and not re.search(r"^\s*devkit_context\b", source, re.M)
                 entry: dict[str, object] = {"type": "command", "command": hook_command(script) + (" 1>&2" if wrapped else "")}
                 if "timeout" in hook:
                     entry["timeout"] = hook["timeout"]

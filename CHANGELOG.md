@@ -25,7 +25,7 @@ A cheaper main session, compiler feedback after each Go edit, mutation evidence 
 ### Fixed
 
 - **Codex advisories were dropped.** The Codex adapter redirected every PreToolUse command to stderr, which moved the new JSON advisories off stdout, the only place Codex reads `additionalContext` from. A script that emits `additionalContext` is no longer wrapped; blocking guards keep the wrapper.
-- **OpenCode now delivers advisories and file paths.** The plugin appends hook advisories (PostToolUse, and PreToolUse for the same call) to the tool result, and passes OpenCode's `filePath` argument as `file_path`, so `go-edit-check` sees the edited file.
+- **OpenCode now delivers advisories and file paths.** On hosts that load the `HarnessDevkitPlugin` export, the plugin appends hook advisories (PostToolUse, and PreToolUse for the same call) to the tool result, and passes OpenCode's `filePath` argument as `file_path`, so `go-edit-check` sees the edited file.
 
 ### Verified
 

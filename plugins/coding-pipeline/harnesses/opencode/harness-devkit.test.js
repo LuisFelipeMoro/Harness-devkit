@@ -315,3 +315,32 @@ test("opencode bridge: a PreToolUse advisory is delivered with the same call res
   assert.equal(other.output, "other result");
   assert.equal(output.output, "file list\n\ncontext is at 82%");
 });
+
+test("opencode bridge: advisories are capped and stripped of control characters in total", async (t) => {
+  // Several hooks each under the per-hook cap must not flood the model's context together.
+  const { configPath } = fixture(t, { hooks: { PostToolUse: [
+    { matcher: "Bash", script: "a.sh" }, { matcher: "Bash", script: "b.sh" }, { matcher: "Bash", script: "c.sh" },
+  ] } });
+  const hooks = await HarnessDevkitPlugin(
+    { directory: "/work/project", client: {} },
+    { configPath, spawn: async () => ({ code: 0, stdout: advisoryJson(`ok\u001b[2J\u202e${"x".repeat(5000)}`) }), warn: noWarn },
+  );
+  const output = { output: "r" };
+  await hooks["tool.execute.after"]({ tool: "bash", sessionID: "s1", callID: "c1" }, output);
+  assert.ok(output.output.length <= 1 + 2 + 8192 + 22, `appended ${output.output.length} chars`);
+  assert.ok(output.output.endsWith("[advisory truncated]"));
+  assert.equal(/[\u001b\u202e]/.test(output.output), false);
+});
+
+test("opencode bridge: a filePath wins over a conflicting file_path", async (t) => {
+  // The path the hook checks must be the one OpenCode acts on, which is filePath.
+  const { configPath } = fixture(t, { hooks: postWrite });
+  const payloads = [];
+  const hooks = await HarnessDevkitPlugin(
+    { directory: "/work/project", client: {} },
+    { configPath, spawn: async (_argv, { stdin }) => { payloads.push(JSON.parse(stdin)); return { code: 0, stdout: "" }; }, warn: noWarn },
+  );
+  await hooks["tool.execute.before"]({ tool: "edit", sessionID: "s3", callID: "c3" }, { args: { filePath: "/real.go", file_path: "/decoy.go" } });
+  await hooks["tool.execute.after"]({ tool: "edit", sessionID: "s3", callID: "c3" }, { output: "ok" });
+  assert.equal(payloads.at(-1).tool_input.file_path, "/real.go");
+});
