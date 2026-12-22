@@ -269,3 +269,49 @@ test("sl1_output_capped: hook stdout is capped and keeps the head", async (t) =>
   assert.ok(result.stdout.length <= 64 * 1024, `stdout not capped: ${result.stdout.length} chars`);
   assert.ok(result.stdout.startsWith("HEAD"), "the head of the output must be kept");
 });
+
+const postWrite = { PostToolUse: [{ matcher: "Write|Edit", script: "go-edit-check.sh" }] };
+const advisoryJson = (text) => JSON.stringify({ hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: text } });
+
+test("opencode bridge: a PostToolUse advisory reaches the tool output", async (t) => {
+  // OpenCode has no additionalContext channel; the tool result text is the one text it shows the model.
+  const { configPath } = fixture(t, { hooks: postWrite });
+  const hooks = await HarnessDevkitPlugin(
+    { directory: "/work/project", client: {} },
+    { configPath, spawn: async () => ({ code: 0, stdout: advisoryJson("go vet: a.go:3 problem") }), warn: noWarn },
+  );
+  const output = { output: "wrote a.go" };
+  await hooks["tool.execute.after"]({ tool: "edit", sessionID: "s1", callID: "c1" }, output);
+  assert.equal(output.output, "wrote a.go\n\ngo vet: a.go:3 problem");
+});
+
+test("opencode bridge: a filePath argument reaches the hook as file_path", async (t) => {
+  // go-edit-check reads tool_input.file_path; OpenCode names the same argument filePath.
+  const { configPath } = fixture(t, { hooks: postWrite });
+  const payloads = [];
+  const hooks = await HarnessDevkitPlugin(
+    { directory: "/work/project", client: {} },
+    { configPath, spawn: async (_argv, { stdin }) => { payloads.push(JSON.parse(stdin)); return { code: 0, stdout: "" }; }, warn: noWarn },
+  );
+  await hooks["tool.execute.after"]({ tool: "edit", sessionID: "s1", callID: "c1" }, { output: "ok" });
+  await hooks["tool.execute.before"]({ tool: "edit", sessionID: "s2", callID: "c2" }, { args: { filePath: "/work/project/a.go" } });
+  await hooks["tool.execute.after"]({ tool: "edit", sessionID: "s2", callID: "c2" }, { output: "ok" });
+  assert.equal(payloads.at(-1).tool_input.file_path, "/work/project/a.go");
+  assert.equal(Object.hasOwn(payloads.at(-1).tool_input, "filePath"), false);
+});
+
+test("opencode bridge: a PreToolUse advisory is delivered with the same call result", async (t) => {
+  // OpenCode cannot add context before a tool runs, so the advisory waits for that call's result.
+  const { configPath } = fixture(t, { hooks: { PreToolUse: [{ matcher: "Bash", script: "context-budget.sh" }] } });
+  const hooks = await HarnessDevkitPlugin(
+    { directory: "/work/project", client: {} },
+    { configPath, spawn: async () => ({ code: 0, stdout: advisoryJson("context is at 82%") }), warn: noWarn },
+  );
+  await hooks["tool.execute.before"]({ tool: "bash", sessionID: "s1", callID: "c9" }, { args: { command: "ls" } });
+  const other = { output: "other result" };
+  await hooks["tool.execute.after"]({ tool: "bash", sessionID: "s1", callID: "c8" }, other);
+  const output = { output: "file list" };
+  await hooks["tool.execute.after"]({ tool: "bash", sessionID: "s1", callID: "c9" }, output);
+  assert.equal(other.output, "other result");
+  assert.equal(output.output, "file list\n\ncontext is at 82%");
+});

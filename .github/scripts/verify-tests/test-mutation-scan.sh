@@ -15,6 +15,10 @@ while [ $# -gt 0 ]; do
     shift
 done
 [ -z "${SEL_MARK:-}" ] || : > "$SEL_MARK"
+if [ -n "${SEL_STRAGGLER:-}" ]; then   # leaves a long job in selene's group, then carries on and exits 0
+    sleep 43 >/dev/null 2>&1 &
+    echo $! > "$SEL_STRAGGLER"
+fi
 if [ -n "${SEL_FLOOD:-}" ]; then   # prints past any cap, then idles: only a group kill ends it
     head -c 200000 /dev/zero | tr '\0' x
     sleep 41
@@ -99,6 +103,18 @@ done
 [ "$(ps -ax -o command | grep -c '[s]leep 41')" = 0 ] || rc=95   # selene's group must be gone
 check "mutation-scan: oversized selene output is unmeasured" 2 "$rc" "$out" "MUTATION: UNMEASURED — selene printed"
 case "$out" in *"bytes of output, over the 10000-byte cap"*) ;; *) pass=$((pass - 1)); echo "FAIL: mutation-scan: oversized selene output is unmeasured — reason does not name the size: $out"; fail=1 ;; esac
+
+# A job selene leaves running in its group must not outlive the scan, even when selene itself exits 0.
+ms_pf="$W/ms-straggler.pid"; rm -f "$ms_pf"
+out=$(cd "$ms1" && PATH="$MSB:$PATH" SEL_STRAGGLER="$ms_pf" SEL_ROWS="survived|p/a.go|6|conditionals|B" python3 "$MS" --diff main 2>&1); rc=$?
+ms_pid="$(cat "$ms_pf" 2>/dev/null)"
+for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+    [ -n "$ms_pid" ] && ! kill -0 "$ms_pid" 2>/dev/null && break
+    sleep 0.5
+done
+if [ -n "$ms_pid" ] && kill -0 "$ms_pid" 2>/dev/null; then rc=94; kill -KILL "$ms_pid" 2>/dev/null; fi   # straggler left alive
+[ -n "$ms_pid" ] || rc=93   # the stub never recorded a pid
+check "mutation-scan: a straggler in selene's group dies with the leader" 1 "$rc" "$out" "MUTANT: SURVIVED"
 
 # A non-ASCII digit passes str.isdigit but not int(): a crash must read as a missing measurement.
 out=$(cd "$ms1" && PATH="$MSB:$PATH" DEVKIT_MUTATION_MAX_OUTPUT='²' python3 "$MS" --diff main 2>&1); rc=$?

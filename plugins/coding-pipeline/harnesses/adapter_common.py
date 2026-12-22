@@ -41,7 +41,8 @@ def script_of(event: str, hook: dict[str, Any]) -> str:
 class HookDialect:
     """How one harness re-emits hooks.json. skip_label prefixes the note for each event keep() rejects;
     map_token turns one Claude matcher token into the harness's name (None drops it); stderr_events are the
-    events whose command is wrapped to stderr (Codex reads a PreToolUse block reason from there)."""
+    events whose command is wrapped to stderr (Codex reads a PreToolUse block reason from there), except for
+    a script that emits a JSON advisory on stdout."""
     skip_label: str
     keep: Callable[[str], bool]
     map_token: Callable[[str], str | None]
@@ -70,12 +71,14 @@ def hooks_doc(spec: HarnessSpec, core: Path, notes: list[str], dialect: HookDial
             hooks: list[dict[str, object]] = []
             for hook in group.get("hooks", []):
                 script = script_of(event, hook)
-                suffix = " 1>&2" if event in dialect.stderr_events else ""
-                entry: dict[str, object] = {"type": "command", "command": hook_command(script) + suffix}
+                source = source_text(core / "hooks" / script)
+                # A script that prints a JSON advisory on stdout (devkit_context) must keep stdout: Codex reads
+                # additionalContext there and ignores plain stdout, so a stderr wrapper would drop the advisory.
+                wrapped = event in dialect.stderr_events and "devkit_context" not in source
+                entry: dict[str, object] = {"type": "command", "command": hook_command(script) + (" 1>&2" if wrapped else "")}
                 if "timeout" in hook:
                     entry["timeout"] = hook["timeout"]
                 hooks.append(entry)
-                source = source_text(core / "hooks" / script)
                 for capability in spec.hooks.unsupported_capabilities:
                     if capability in source:
                         notes.append(f"{script[:-3]}: {capability} unsupported (no-op)")

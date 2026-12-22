@@ -349,6 +349,32 @@ s=$?
 if [ "$cx_rc" = 0 ] && [ "$s" = 0 ]; then r=0; else r=1; fi
 check "codex_pretooluse_stderr_wrap" "a PreToolUse command lacks ' 1>&2', or a SessionStart command has it" $r
 
+# codex adapter: a JSON advisory hook is not stderr-wrapped — Codex reads additionalContext from stdout JSON
+# and ignores plain stdout. Built on a fixture core: Codex maps no tool for the real PreToolUse advisory
+# (dispatch-budget matches Agent|Task), so the real install cannot exercise the path.
+FX="$(newhome)"
+mkdir -p "$FX/hooks"
+printf '{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"bash \\"${CLAUDE_PLUGIN_ROOT}/hooks/advisory.sh\\""},{"type":"command","command":"bash \\"${CLAUDE_PLUGIN_ROOT}/hooks/guard.sh\\""}]}]}}' > "$FX/hooks/hooks.json"
+printf '#!/usr/bin/env bash\ndevkit_context PreToolUse "note"\n' > "$FX/hooks/advisory.sh"
+printf '#!/usr/bin/env bash\necho blocked >&2\nexit 2\n' > "$FX/hooks/guard.sh"
+python3 -I - "$PLUGIN/harnesses" "$FX" <<'PY'
+import sys, types
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from adapter_common import HookDialect, hooks_doc
+spec = types.SimpleNamespace(name="codex", hooks=types.SimpleNamespace(unsupported_capabilities=()))
+dialect = HookDialect(skip_label="skipped hooks", keep=lambda event: True, map_token=lambda token: token,
+                      stderr_events=frozenset({"PreToolUse"}))
+doc = hooks_doc(spec, Path(sys.argv[2]), [], dialect)
+cmds = [h["command"] for g in doc["hooks"]["PreToolUse"] for h in g["hooks"]]
+ok = len(cmds) == 2 and not cmds[0].endswith(" 1>&2") and cmds[1].endswith(" 1>&2")
+sys.exit(0 if ok else 1)
+PY
+s=$?
+if [ "$s" = 0 ]; then r=0; else r=1; fi
+check "codex adapter: a JSON advisory hook is not stderr-wrapped" "the advisory script was stderr-wrapped, or the blocking guard lost its wrapper" $r
+rm -rf "$FX"
+
 # codex_hook_commands_static — every generated command is a fixed string, the script path only (SEC-1).
 python3 -I - "$CX/.codex/hooks.json" <<'PY'
 import json, re, sys

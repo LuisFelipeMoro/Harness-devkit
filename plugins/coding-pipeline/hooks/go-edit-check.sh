@@ -103,16 +103,30 @@ remaining() {
     echo $((LIMIT - ($(date +%s) - START)))
 }
 
-# find_modroot <dir> — nearest ancestor holding go.mod, climbing no higher than the session's working
-# directory (a go.mod planted above it must not choose what gets compiled); empty when none.
-# shortcut: a symlinked folder under cwd that points outside it is followed, accepted — the session
-# already owns everything below cwd; revisit if the hook ever runs on a tree the user does not own.
+# repo_bound — the highest directory the go.mod climb may reach: the git toplevel of the working directory,
+# else the working directory itself (not a git repo, or git missing). It is derived from `--show-prefix` and
+# stripped off the logical cwd, so a symlinked cwd (macOS /var vs /private/var) still compares as a string.
+repo_bound() {
+    local prefix
+    prefix="$(git -C "${cwd:-/}" rev-parse --show-prefix 2>/dev/null)" || prefix=""
+    prefix="${prefix%/}"
+    case "$prefix" in
+        "") printf '%s' "$cwd" ;;
+        *) case "$cwd" in *"/$prefix") printf '%s' "${cwd%"/$prefix"}" ;; *) printf '%s' "$cwd" ;; esac ;;
+    esac
+}
+
+# find_modroot <dir> — nearest ancestor holding go.mod, climbing no higher than $bound (the repository the
+# session works in; a go.mod planted above it must not choose what gets compiled); empty when none.
+# shortcut: a symlinked folder under the bound that points outside it is followed, and a .git planted above the
+# session widens the bound to it — accepted, the session already owns its tree; revisit if the hook ever runs
+# on a tree the user does not own.
 find_modroot() {
     local d="$1"
-    case "$d/" in "$cwd"/*) ;; *) return 0 ;; esac
+    case "$d/" in "$bound"/*) ;; *) return 0 ;; esac
     while [ -n "$d" ]; do
         if [ -f "$d/go.mod" ]; then printf '%s' "$d"; return 0; fi
-        [ "$d" = "$cwd" ] && return 0
+        [ "$d" = "$bound" ] && return 0
         [ "$d" = "/" ] && return 0
         d="${d%/*}"
         [ -n "$d" ] || d="/"
@@ -175,7 +189,7 @@ $out
         fi
         modroot="$(find_modroot "$dir")"
         if [ -z "$modroot" ]; then
-            printf '%snot checked: go vet — no go.mod at or below the session working directory' "$msg"
+            printf '%snot checked: go vet — no go.mod between the file and the repository root (or the session working directory outside a repository)' "$msg"
             return 0
         fi
         flags="$(go_flags "$modroot")"
@@ -203,6 +217,7 @@ targets="$(devkit_field "$input" file_path)"
 cwd="$(devkit_field "$input" cwd)"
 [ -n "$cwd" ] || cwd="$PWD"
 cwd="${cwd%/}" # "" for "/": the climb then ends at the filesystem root
+bound="$(repo_bound)"
 [ -n "$targets" ] || exit 0
 
 # Collect .go files in scope (parallel lists: no associative arrays in bash 3.2).

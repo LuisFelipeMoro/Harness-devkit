@@ -41,10 +41,17 @@ const toClaudeName = (ocName, toolMap) =>
 
 // toClaudePayload — the Claude Code PreToolUse/PostToolUse stdin shape the scripts read.
 // v2 hosts name the tool input `input`; v1 hosts name it `args`.
+// OpenCode names the edited path `filePath`; the scripts read Claude's `file_path`.
+function toClaudeInput(raw) {
+  if (raw === null || typeof raw !== "object" || !Object.hasOwn(raw, "filePath")) return raw ?? {};
+  const { filePath, ...rest } = raw;
+  return { file_path: filePath, ...rest };
+}
+
 function toClaudePayload(event, sessionId, cwd, toolMap = DEFAULT_TOOL_MAP) {
   return {
     tool_name: toClaudeName(event.tool, toolMap),
-    tool_input: event.input ?? event.args ?? {},
+    tool_input: toClaudeInput(event.input ?? event.args),
     session_id: sessionId,
     cwd,
   };
@@ -178,35 +185,65 @@ async function runGuarded(scriptPath, payload, pluginRoot, deps) {
   }
 }
 
-// runEntries — runs every matching hook entry in order. With `blocking`, the first exit 2
-// returns its message; otherwise all entries run and nothing is returned.
+// advisoryOf — the model-visible text a hook printed as {"hookSpecificOutput":{"additionalContext":"..."}}.
+// Anything else on stdout (plain text, other JSON) is not an advisory.
+function advisoryOf(stdout) {
+  try {
+    const text = JSON.parse(stdout)?.hookSpecificOutput?.additionalContext;
+    return typeof text === "string" && text !== "" ? text : null;
+  } catch {
+    return null;
+  }
+}
+
+// runEntries — runs every matching hook entry in order and collects their advisories. With
+// `blocking`, the first exit 2 returns its message in `blocked`.
 async function runEntries(entries, event, cwd, config, deps, blocking) {
+  const advisories = [];
   try {
     const payload = toClaudePayload(event, event.sessionID ?? "", cwd, deps.toolMap);
     for (const entry of list(entries)) {
       if (!matches(entry.matcher, event.tool, deps.toolMap)) continue;
       const result = await runGuarded(join(config.devkit_home, "hooks", entry.script), payload, config.devkit_home, deps);
       if (blocking && result?.code === EXIT_BLOCK) {
-        return result.stdout.trim() || result.stderr.trim() || `blocked by ${entry.script}`;
+        return { blocked: result.stdout.trim() || result.stderr.trim() || `blocked by ${entry.script}`, advisories };
       }
+      const advisory = result?.code === 0 ? advisoryOf(result.stdout) : null;
+      if (advisory !== null) advisories.push(advisory);
     }
-    return null;
   } catch (err) {
     deps.warn(`harness-devkit: hook dispatch failed open: ${err.message}`);
-    return null;
   }
+  return { blocked: null, advisories };
+}
+
+// appendAdvisories — OpenCode has no additionalContext channel; the tool result text is what the
+// model reads next, so advisories are appended to it. A sink without a text result is left alone.
+function appendAdvisories(sink, advisories) {
+  if (advisories.length === 0 || sink === null || typeof sink !== "object" || typeof sink.output !== "string") return;
+  sink.output = [sink.output, ...advisories].filter((part) => part !== "").join("\n\n");
 }
 
 // toolHooks — the PreToolUse/PostToolUse bridge, shared by the V2 setup and the V1 named export.
-// `before` throws on exit 2, which is the documented block in both hosts.
+// `before` throws on exit 2, which is the documented block in both hosts. A PreToolUse advisory
+// and the call's args are kept until the same call's `after`, which delivers it with the result.
 function toolHooks(config, deps, cwd) {
+  const pending = new Map();
+  const keyOf = (event) => event.callID ?? `${event.sessionID ?? ""}:${event.tool}`;
   return {
     before: async (event) => {
-      const message = await runEntries(config.hooks.PreToolUse, event, cwd, config, deps, true);
-      if (message !== null) throw new Error(message);
+      const { blocked, advisories } = await runEntries(config.hooks.PreToolUse, event, cwd, config, deps, true);
+      if (blocked !== null) throw new Error(blocked);
+      if (pending.size >= CHILD_SESSION_CACHE_MAX) pending.delete(pending.keys().next().value);
+      pending.set(keyOf(event), { args: event.input ?? event.args, advisories });
     },
-    after: async (event) => {
-      await runEntries(config.hooks.PostToolUse, event, cwd, config, deps, false);
+    after: async (event, sink) => {
+      const key = keyOf(event);
+      const before = pending.get(key);
+      pending.delete(key);
+      const args = event.input ?? event.args ?? before?.args;
+      const { advisories } = await runEntries(config.hooks.PostToolUse, { ...event, args }, cwd, config, deps, false);
+      appendAdvisories(sink, [...(before?.advisories ?? []), ...advisories]);
     },
   };
 }
@@ -280,7 +317,8 @@ export default {
 };
 
 // HarnessDevkitPlugin — the V1 server-style export. V1 hosts discover it by name and receive
-// the hook object back. V1 passes the tool input on `output.args` of the before hook.
+// the hook object back. V1 passes the tool input on `output.args` of the before hook and the
+// tool result text on `output.output` of the after hook.
 export const HarnessDevkitPlugin = async (ctx, overrides = {}) => {
   const deps = { ...defaultDeps, ...overrides };
   const config = loadConfig(deps.configPath, deps.warn);
@@ -291,9 +329,9 @@ export const HarnessDevkitPlugin = async (ctx, overrides = {}) => {
 
   return {
     "tool.execute.before": async (input, output) =>
-      tools.before({ tool: input.tool, sessionID: input.sessionID, args: output?.args }),
-    "tool.execute.after": async (input) =>
-      tools.after({ tool: input.tool, sessionID: input.sessionID }),
+      tools.before({ tool: input.tool, sessionID: input.sessionID, callID: input.callID, args: output?.args }),
+    "tool.execute.after": async (input, output) =>
+      tools.after({ tool: input.tool, sessionID: input.sessionID, callID: input.callID, args: input.args }, output),
     "experimental.chat.messages.transform": async (_input, output) => {
       if (bootstrap === "" || !output?.messages?.length) return;
       const firstUser = output.messages.find((m) => m.info?.role === "user");

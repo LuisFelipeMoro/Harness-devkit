@@ -366,8 +366,8 @@ ids is [`references/session-hooks.md`](plugins/coding-pipeline/references/sessio
 | `delivery-gate.sh` | Stop | Refuses to call a session done when source changed and no test, lint or type-check ran; reports rows still `in_progress` |
 
 Known limits: `go-edit-check` reports `not checked` on a cold build cache, when `go vet` outruns its budget. Once the
-cache is warm, the next edit is checked in full. Per harness, OpenCode drops PostToolUse output and Codex has no
-dispatch hook (see [Harness support](#harness-support)).
+cache is warm, the next edit is checked in full. Per-harness delivery of hook output is in
+[Harness support](#harness-support).
 
 The `strict` profile blocks a given session only once: a Stop hook that blocks forever traps the
 operator rather than the mistake.
@@ -450,9 +450,11 @@ Some limits differ by harness:
 - **OpenCode permissions:** OpenCode headless stages pass no approve-all flag, so tools run under your OpenCode
   permission config ([permissions](https://opencode.ai/docs/permissions)). A `deny` rule holds in a headless run,
   and an `ask` that nobody answers waits until the stage timeout stops it.
-- **Hook output:** OpenCode's plugin discards PostToolUse output, so `go-edit-check`, the context advisories and the
-  PR-comment prompt do not reach the model there. Codex has no dispatch hook, so `dispatch-budget` never runs under it.
-- **DeepSeek:** the bridge's handling of hook output is not verified. Treat its advisories as unconfirmed until checked.
+- **Hook output:** advisories are JSON `additionalContext`. Claude Code and Codex read it from stdout (PostToolUse
+  everywhere; PreToolUse on both). OpenCode has no such channel, so its plugin appends each advisory to the tool result
+  text. DeepSeek's bridge (read from its source, not run) delivers it on PostToolUse and ignores it on PreToolUse, so
+  `dispatch-budget` is dropped there. Codex has no dispatch hook, so `dispatch-budget` never runs under it. The generic
+  harness wires no hooks: the 80% context checkpoint is yours to run by hand.
 
 Per-harness notes: [Claude Code](plugins/coding-pipeline/harnesses/claude/tools.md) ·
 [OpenCode](plugins/coding-pipeline/harnesses/opencode/tools.md) ·

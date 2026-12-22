@@ -1644,7 +1644,8 @@ ge_check "go-edit-check: leaves the file unchanged" "$ge_same" has "unchanged"
 ge_mod "$GE/m3"; ge_next
 ge_pf="$GE/sleep37.pid"; rm -f "$ge_pf"
 ge_stub "sleep 37 & echo \$! > \"$ge_pf\"; wait"
-ge_run "$GE_S" "$GE/m3" "$GE/m3/a.go" PATH="$GE/stub:$PATH" DEVKIT_GO_CHECK_TIMEOUT=1
+# 3 s, not 1: with whole-second budgets a loaded machine can kill the stub before it records its child, which reads as "child left".
+ge_run "$GE_S" "$GE/m3" "$GE/m3/a.go" PATH="$GE/stub:$PATH" DEVKIT_GO_CHECK_TIMEOUT=3
 # A killed process is reaped by init a moment later, so ge_gone polls briefly instead of reading once.
 ge_left37="$(ge_gone "$ge_pf")"
 ge_check "go-edit-check: a timeout says not checked" "$GE_CTX" has "not checked"
@@ -1847,6 +1848,15 @@ ge_stub "echo called >> \"$ge_gorec\"; exit 0"
 ge_run "$GE_S" "$GE/m12/work" "$GE/m12/work/sub/a.go" PATH="$GE/stub:$PATH"
 ge_check "go-edit-check: a go.mod outside the working tree is not adopted" "$GE_CTX" has "not checked"
 ge_check "go-edit-check: a go.mod outside the working tree is not adopted" "$(cat "$ge_gorec" 2>/dev/null || echo no-call)" has "no-call"
+
+# AC8: a session started in a subfolder of a repository whose go.mod sits at the repository root is still checked.
+ge_mod "$GE/m16"; mkdir -p "$GE/m16/sub"; ge_clean > "$GE/m16/sub/a.go"; ge_next
+git -C "$GE/m16" init -q 2>/dev/null
+ge_gorec="$GE/go16.rec"; rm -f "$ge_gorec"
+ge_stub "echo called >> \"$ge_gorec\"; exit 0"
+ge_run "$GE_S" "$GE/m16/sub" "$GE/m16/sub/a.go" PATH="$GE/stub:$PATH"
+ge_check "go-edit-check: a go.mod above the working directory but inside the repository is adopted" "$(cat "$ge_gorec" 2>/dev/null || echo no-call)" has "called"
+ge_check "go-edit-check: a go.mod above the working directory but inside the repository is adopted" "$GE_CTX" lacks "no go.mod"
 
 # A root working directory: stripping an empty cwd prefix must not delete every slash.
 ge_mod "$GE/rootm/x"; ge_next

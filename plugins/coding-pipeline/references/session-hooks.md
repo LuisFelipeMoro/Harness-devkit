@@ -1,6 +1,6 @@
 # Session hooks
 
-The session-level sensors. Each row is a hook in `hooks/hooks.json`: deterministic, no model in the loop. Advisories are delivered as JSON `additionalContext`; a harness that does not read it drops them (OpenCode drops PostToolUse output). Dial them with `DEVKIT_HOOK_PROFILE` or `DEVKIT_DISABLED_HOOKS` (see `STANDARDS.md` § Harness Model).
+The session-level sensors. Each row is a hook in `hooks/hooks.json`: deterministic, no model in the loop. Advisories are delivered as JSON `additionalContext`; a harness that does not read it drops them. Delivery per harness: Codex reads it from stdout JSON of PreToolUse and PostToolUse (plain stdout is ignored, so the adapter never stderr-wraps a script that prints it); DeepSeek's bridge reads it for PostToolUse only and ignores it on PreToolUse; the OpenCode plugin appends it to the tool result text, a PreToolUse advisory arriving with the same call's result. Dial them with `DEVKIT_HOOK_PROFILE` or `DEVKIT_DISABLED_HOOKS` (see `STANDARDS.md` § Harness Model).
 
 | Hook | Event | Id (for `DEVKIT_DISABLED_HOOKS`) | Does |
 |---|---|---|---|

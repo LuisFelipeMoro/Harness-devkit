@@ -3,6 +3,8 @@
 Action ids are the neutral verbs of the action vocabulary (references/harness-actions.md). Each row names the
 Codex CLI tool that carries the action, and the fallback when that tool is not available.
 Subagent dispatch needs `[features] multi_agent = true` in `~/.codex/config.toml`.
+Blocking PreToolUse guards are wrapped to stderr (exit 2 plus stderr blocks). A hook that prints `additionalContext`
+JSON keeps stdout, which is where Codex reads it; Codex ignores plain stdout.
 
 | Action | Codex CLI | Fallback (degradable) |
 |---|---|---|

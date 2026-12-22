@@ -1,6 +1,6 @@
 # Changelog
 
-## [5.1.0] — 2026-12-21
+## [5.1.0] — 2026-12-22
 
 A cheaper main session, compiler feedback after each Go edit, mutation evidence for Go changes, and a simplify lens in the two review skills. Not breaking: the installer changes the main-session model only on a yes, and nothing else in an existing install moves.
 
@@ -22,11 +22,21 @@ A cheaper main session, compiler feedback after each Go edit, mutation evidence 
 - **Guide wording is trimmed** within each guide's token budget (`references/thresholds.md`). `STANDARDS.md` does not grow.
 - **Unrun gates stay out of PR text.** A comment `/review-code` posts never names a gate or sensor the review could not run; those lines stay in the terminal output.
 
+### Fixed
+
+- **Codex advisories were dropped.** The Codex adapter redirected every PreToolUse command to stderr, which moved the new JSON advisories off stdout, the only place Codex reads `additionalContext` from. A script that emits `additionalContext` is no longer wrapped; blocking guards keep the wrapper.
+- **OpenCode now delivers advisories and file paths.** The plugin appends hook advisories (PostToolUse, and PreToolUse for the same call) to the tool result, and passes OpenCode's `filePath` argument as `file_path`, so `go-edit-check` sees the edited file.
+
+### Verified
+
+- `mutation-scan.py` was run end to end against a real selene v0.4.0 on a scratch Go module: surviving and uncovered mutants are reported with exit 1, a clean or empty diff reports `UNMEASURED` or passes.
+- The Codex and DeepSeek delivery rules above were read from the Codex hooks documentation and the DeepSeek bridge source; neither harness was run.
+
 ### Known limits
 
-- OpenCode discards PostToolUse output, so `go-edit-check` and the context advisories do not reach the model there.
+- OpenCode has no `additionalContext` channel, so the plugin appends each advisory to the tool result text; a tool whose host passes no result text gets none.
+- DeepSeek's bridge (`@deepseek-ai/dsh-hooks-claude-code` 0.0.1-rc.5, read from its source) delivers PostToolUse `additionalContext` and ignores it on PreToolUse, so a PreToolUse advisory is dropped there.
 - Codex has no dispatch hook, so `dispatch-budget` never runs there.
-- The DeepSeek bridge's output handling is unverified.
 - `go-edit-check` reports `not checked` on a cold build cache when `go vet` runs past its 15 s budget.
 - The mutation scan is evidence only; its 5-minute timebox and the rule for promoting it to a gate are in `references/thresholds.md`.
 
